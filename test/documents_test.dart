@@ -32,8 +32,7 @@ class FakeDocs extends NativeBridge {
   Future<List<Map<String, Object?>>> searchDocuments(
     String? modelPath,
     List<String> ids,
-    String query,
-    int limit, {
+    String query, {
     bool perDocument = false,
   }) async {
     searches++;
@@ -43,18 +42,15 @@ class FakeDocs extends NativeBridge {
     final order = [for (var i = 0; i < passages.length; i++) i]
       ..sort((a, b) => hits(passages[b]).compareTo(hits(passages[a])));
     return [
-      for (final i in order.where((i) => hits(passages[i]) > 0).take(limit))
+      for (final i
+          in order.where((i) => hits(passages[i]) > 0).take(passages.length))
         _passage(i),
     ];
   }
 
   @override
-  Future<List<Map<String, Object?>>> passagesInOrder(
-    List<String> ids,
-    int limit,
-  ) async => [
-    for (var i = 0; i < passages.length && i < limit; i++) _passage(i),
-  ];
+  Future<List<Map<String, Object?>>> passagesInOrder(List<String> ids) async =>
+      [for (var i = 0; i < passages.length; i++) _passage(i)];
 }
 
 const doc = DocInfo(
@@ -72,6 +68,24 @@ Future<List<int>> words(List<String> texts) async => [
 ];
 
 void main() {
+  test('two documents with one name get distinct source tags', () {
+    DocInfo named(String id, String name) => DocInfo(
+      id: id,
+      name: name,
+      mime: 'application/pdf',
+      pages: 1,
+      paged: true,
+      chars: 1,
+    );
+    final names = tagNames([
+      named('a', 'scan.pdf'),
+      named('b', 'scan.pdf'),
+      named('c', 'lease.pdf'),
+    ]);
+    expect(names, {'a': 'scan.pdf (1)', 'b': 'scan.pdf (2)', 'c': 'lease.pdf'});
+    expect(passageHeader(names['a']!, 1), isNot(passageHeader(names['b']!, 1)));
+  });
+
   group('documents in the prompt', () {
     test('a document that fits is given whole, with page headers', () async {
       final native = FakeDocs(['Ferry at nine.', 'Return at six.'], const []);

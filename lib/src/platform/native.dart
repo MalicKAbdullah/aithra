@@ -448,11 +448,9 @@ class NativeBridge {
   Future<List<Map<String, Object?>>> pendingSummaries() =>
       _rows('doc.pendingSummaries', const {});
 
-  /// Up to [limit] passages of [ids] in reading order.
-  Future<List<Map<String, Object?>>> passagesInOrder(
-    List<String> ids,
-    int limit,
-  ) => _rows('doc.passagesInOrder', {'ids': ids, 'limit': limit});
+  /// The passages of [ids] in reading order.
+  Future<List<Map<String, Object?>>> passagesInOrder(List<String> ids) =>
+      _rows('doc.passagesInOrder', {'ids': ids});
 
   Future<Map<String, Object?>?> passage(String docId, int ord) async => _optMap(
     await _channel.invokeMethod<Object?>('doc.passage', {
@@ -487,22 +485,25 @@ class NativeBridge {
     required bool withPassages,
   }) => _rows('doc.unprepared', {'withPassages': withPassages});
 
-  /// The [limit] passages of [ids] that best answer [query], by meaning
-  /// (with the embedding model at [modelPath]) and by its exact words;
-  /// per document with [perDocument].
+  /// The passages of [ids] that match [query], best first, by meaning (with
+  /// the embedding model at [modelPath]) and by its exact words; ranked per
+  /// document with [perDocument].
   Future<List<Map<String, Object?>>> searchDocuments(
     String? modelPath,
     List<String> ids,
-    String query,
-    int limit, {
+    String query, {
     bool perDocument = false,
   }) => _rows('doc.search', {
     'modelPath': modelPath,
     'ids': ids,
     'query': query,
-    'limit': limit,
     'perDocument': perDocument,
   });
+
+  /// Indexes the passages of one document stored before the exact-term
+  /// index existed; how many it did (0 once all are in).
+  Future<int> backfillPassageTerms() async =>
+      (await _channel.invokeMethod<int>('doc.backfillTerms'))!;
 
   Future<void> putCitations(int msgId, List<Map<String, Object?>> cites) =>
       _channel.invokeMethod('doc.putCitations', {

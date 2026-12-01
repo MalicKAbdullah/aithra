@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../chat/prompts.dart';
 import '../platform/native.dart';
 
@@ -139,6 +141,23 @@ class Source {
   String get label => page > 0 ? 'p.$page' : 'part ${ord + 1}';
 }
 
+/// The name each of [docs] goes by in source tags: its own, or, when two
+/// share a name, the name with its position among them ("scan.pdf (2)"), so
+/// a tag never points at the wrong document.
+Map<String, String> tagNames(List<DocInfo> docs) {
+  final seen = <String, int>{};
+  final total = <String, int>{};
+  for (final d in docs) {
+    total[d.name] = (total[d.name] ?? 0) + 1;
+  }
+  return {
+    for (final d in docs)
+      d.id: total[d.name]! == 1
+          ? d.name
+          : '${d.name} (${seen[d.name] = (seen[d.name] ?? 0) + 1})',
+  };
+}
+
 /// The heading a passage carries in the prompt: "[report.pdf · p.3]".
 String passageHeader(String name, int page) =>
     page > 0 ? '[$name · p.$page]' : '[$name]';
@@ -200,11 +219,6 @@ class DocumentContext {
 /// system message (see systemBudget) and the reply.
 int documentBudget(int contextTokens) => (contextTokens * 0.35).floor();
 
-/// Passages worth fetching for a [budget]: a passage is at most 1200
-/// characters, which no tokenizer spends fewer than about 100 tokens on, so
-/// no more than this many can fit.
-int passageCandidates(int budget) => budget ~/ 100 + 1;
-
 String documentBlock(
   List<({String header, String text})> parts, {
   bool compare = false,
@@ -220,6 +234,9 @@ String documentBlock(
   }
   return b.toString().trimRight();
 }
+
+/// Passages measured per round trip while filling a budget.
+const int _costBatch = 16;
 
 /// Chooses what of [docs] goes into the prompt for [question] within
 /// [budget] tokens: every page when they all fit, otherwise the passages
@@ -238,13 +255,13 @@ Future<DocumentContext?> readDocuments({
   bool compare = false,
 }) async {
   if (docs.isEmpty || budget <= 0) return null;
-  final names = {for (final d in docs) d.id: d.name};
+  final names = tagNames(docs);
   final tagsOf = <String, DocTag>{};
   final pages = <({String header, String text})>[];
   for (final d in docs) {
     for (final p in await native.documentPages(d.id)) {
       final page = d.paged ? p['page']! as int : 0;
-      final header = passageHeader(d.name, page);
+      final header = passageHeader(names[d.id]!, page);
       tagsOf[header] = DocTag(d.id, page);
       pages.add((header: header, text: p['text']! as String));
     }
@@ -263,7 +280,6 @@ Future<DocumentContext?> readDocuments({
     );
   }
   final ids = [for (final d in docs) d.id];
-  final limit = passageCandidates(budget);
   final searchable = question.trim().isNotEmpty;
   final found = searchable
       ? [
@@ -271,7 +287,6 @@ Future<DocumentContext?> readDocuments({
             embedderPath,
             ids,
             question,
-            limit,
             perDocument: compare && docs.length > 1,
           ))
             Passage.fromMap(r),
@@ -280,26 +295,34 @@ Future<DocumentContext?> readDocuments({
   final searched = found.isNotEmpty;
   final candidates = searched
       ? (compare && docs.length > 1 ? _rotate(found, ids) : found)
-      : [
-          for (final r in await native.passagesInOrder(ids, limit))
-            Passage.fromMap(r),
-        ];
+      : [for (final r in await native.passagesInOrder(ids)) Passage.fromMap(r)];
   ({String header, String text}) part(Passage p) =>
       (header: passageHeader(names[p.docId]!, p.page), text: p.text);
-  final each = await costs([
-    for (final p in candidates) documentBlock([part(p)], compare: compare),
-  ]);
   final header = (await costs([
     documentBlock(const [], compare: compare),
   ])).single;
+  // Passages are taken best first by their real token cost until the budget
+  // is spent: measured a few at a time, and no more once a batch adds none.
   final chosen = <Passage>[];
   var used = header;
-  for (var i = 0; i < candidates.length; i++) {
-    // Each passage's own cost includes the block's heading once more.
-    final cost = each[i] - header;
-    if (used + cost > budget) continue;
-    chosen.add(candidates[i]);
-    used += cost;
+  for (var at = 0; at < candidates.length; at += _costBatch) {
+    final slice = candidates.sublist(
+      at,
+      min(at + _costBatch, candidates.length),
+    );
+    final each = await costs([
+      for (final p in slice) documentBlock([part(p)], compare: compare),
+    ]);
+    var added = false;
+    for (var i = 0; i < slice.length; i++) {
+      // Each passage's own cost includes the block's heading once more.
+      final cost = each[i] - header;
+      if (used + cost > budget) continue;
+      chosen.add(slice[i]);
+      used += cost;
+      added = true;
+    }
+    if (!added) break;
   }
   if (chosen.isEmpty) return null;
   final order = [for (final d in docs) d.id];

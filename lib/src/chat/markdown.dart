@@ -1096,6 +1096,7 @@ class IncrementalMarkdown {
     var end = from;
     String? fence;
     var math = false;
+    var bracketMath = false;
     var at = from;
     while (at < text.length) {
       final nl = text.indexOf('\n', at);
@@ -1114,6 +1115,10 @@ class IncrementalMarkdown {
         if (line.contains(r'$$')) math = false;
         continue;
       }
+      if (bracketMath) {
+        if (line.contains(r'\]')) bracketMath = false;
+        continue;
+      }
       final open = _fenceOpen.firstMatch(line);
       if (open != null && _fenceInfoOk(line)) {
         fence = open[2]!;
@@ -1122,6 +1127,10 @@ class IncrementalMarkdown {
       final trimmed = line.trim();
       if (trimmed.startsWith(r'$$') && !trimmed.substring(2).contains(r'$$')) {
         math = true;
+        continue;
+      }
+      if (trimmed.startsWith(r'\[') && !trimmed.contains(r'\]')) {
+        bracketMath = true;
         continue;
       }
       if (trimmed.isEmpty) end = at;

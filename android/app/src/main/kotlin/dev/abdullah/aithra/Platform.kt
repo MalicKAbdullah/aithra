@@ -184,7 +184,13 @@ object Media {
         }
         out["runtime"] = if (gguf) "llamacpp" else "litertlm"
         if (size > free) return fail("Not enough storage: this file needs ${size / (1 shl 20)} MB and ${free / (1 shl 20)} MB is free.")
-        if (!gguf) return out
+        if (!gguf) {
+            // The bundle must describe itself (its real context, thinking support, sampler).
+            val problem = context.contentResolver.openFileDescriptor(uri, "r")!!.use {
+                LiteRtModelInfo.of(File("/proc/self/fd/${it.fd}"))["problem"] as String?
+            }
+            return if (problem != null) fail(problem) else out
+        }
         val info = try {
             context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it, if (size >= 0) size else Long.MAX_VALUE) }
         } catch (e: java.io.IOException) {

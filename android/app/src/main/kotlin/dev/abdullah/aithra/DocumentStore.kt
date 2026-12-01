@@ -289,12 +289,12 @@ class DocumentStore(private val chat: ChatDb) {
         "score" to score,
     )
 
-    /** Passages of [ids] in reading order, as many as [limit]. */
-    fun passagesInOrder(ids: List<String>, limit: Int): List<Map<String, Any?>> {
+    /** Passages of [ids] in reading order. */
+    fun passagesInOrder(ids: List<String>): List<Map<String, Any?>> {
         if (ids.isEmpty()) return emptyList()
         val marks = ids.joinToString(",") { "?" }
         return readable.rawQuery(
-            "SELECT doc_id, ord, page, text FROM doc_chunks WHERE doc_id IN ($marks) ORDER BY doc_id, page, ord LIMIT $limit",
+            "SELECT doc_id, ord, page, text FROM doc_chunks WHERE doc_id IN ($marks) ORDER BY doc_id, page, ord",
             ids.toTypedArray(),
         ).use { c -> buildList { while (c.moveToNext()) add(passage(c, null)) } }
     }
@@ -360,15 +360,15 @@ class DocumentStore(private val chat: ChatDb) {
      * with the ones holding the query's exact words ([PassageTerms]).
      * Passages not yet embedded are embedded first, so a question asked
      * right after attaching still searches the whole document. With
-     * [perDocument], [limit] applies to each document, so several are
-     * represented fairly.
+     * [perDocument], the passages are ranked within each document, so
+     * several are represented fairly. Every passage that matches is returned,
+     * best first: how many fit is for the caller's token budget to say.
      */
     fun search(
         embedder: TextEmbedder,
         modelPath: String?,
         ids: List<String>,
         query: String,
-        limit: Int,
         perDocument: Boolean,
     ): List<Map<String, Any?>> {
         if (ids.isEmpty()) return emptyList()
@@ -385,11 +385,7 @@ class DocumentStore(private val chat: ChatDb) {
         val embedded = System.nanoTime()
         val lexical = lexicalRank(ids, query)
         val fused = PassageTerms.fuse(listOf(semantic, lexical))
-        val chosen = if (perDocument) {
-            fused.groupBy { it.substringBefore('#') }.values.flatMap { it.take(limit) }
-        } else {
-            fused.take(limit)
-        }
+        val chosen = fused
         val found = chosen.mapNotNull { key ->
             passage(key.substringBefore('#'), key.substringAfter('#').toInt())
         }

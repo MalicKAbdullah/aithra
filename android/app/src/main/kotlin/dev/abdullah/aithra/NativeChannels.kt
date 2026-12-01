@@ -443,7 +443,7 @@ class NativeChannels(
             "doc.pendingSummaries" -> onDb(result) { docs.pendingSummaries() }
             "doc.backfillTerms" -> onDb(result) { docs.backfillPassageTerms() }
             "doc.passagesInOrder" -> onDb(result) {
-                docs.passagesInOrder(call.argument<List<String>>("ids")!!, call.argument<Int>("limit")!!)
+                docs.passagesInOrder(call.argument<List<String>>("ids")!!)
             }
             "doc.passage" -> onDb(result) { docs.passage(call.argument<String>("docId")!!, call.argument<Int>("ord")!!) }
             "doc.search" -> onEmbed(result) {
@@ -452,7 +452,6 @@ class NativeChannels(
                     call.argument<String>("modelPath"),
                     call.argument<List<String>>("ids")!!,
                     call.argument<String>("query")!!,
-                    call.argument<Int>("limit")!!,
                     call.argument<Boolean>("perDocument")!!,
                 )
             }

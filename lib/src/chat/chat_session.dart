@@ -158,6 +158,10 @@ class ChatSession extends ChangeNotifier {
   /// Documents sent with each user message, by message id.
   final Map<int, List<DocInfo>> attachments = {};
 
+  /// The name each document goes by in the source tags of replies, by
+  /// document id (see [tagNames]).
+  final Map<String, String> tagName = {};
+
   /// The passages each reply was given, by message id: its Sources row.
   final Map<int, List<Source>> sources = {};
 
@@ -294,6 +298,9 @@ class ChatSession extends ChangeNotifier {
   /// The chat's documents and citations, which are few: all at once.
   Future<void> _loadDocuments(String convId) async {
     final docs = await _native.documentsOf(convId);
+    tagName
+      ..clear()
+      ..addAll(tagNames([for (final d in docs) DocInfo.fromMap(d)]));
     final cites = await _native.citations(convId);
     attachments.clear();
     sources.clear();
@@ -783,6 +790,9 @@ class ChatSession extends ChangeNotifier {
         );
       }
       if (reading != null) {
+        tagName
+          ..clear()
+          ..addAll(tagNames(docs));
         await _recordSources(saved['id']! as int, conv.id, reading, text);
       }
       if (_documentNotice(docs, reading, spec) case final notice?) {

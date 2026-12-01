@@ -737,6 +737,25 @@ void main() {
     );
   });
 
+  group('editing', () {
+    test('a message edited down to nothing is left as it was, so no branch is '
+        'archived with nothing live to page from', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Name a colour', const []));
+      await h.settle();
+      h.native.finish('Red.');
+      await h.settle();
+      final asked = a.messages.last;
+      await a.edit(asked, '   ');
+      expect(h.native.archivedBranches, isEmpty);
+      expect(
+        [for (final m in a.messages) m.content],
+        ['Red.', 'Name a colour'],
+      );
+    });
+  });
+
   group('compare', () {
     test('belongs to the message that asked, not to its position, so an edit '
         'of it is an ordinary question', () async {

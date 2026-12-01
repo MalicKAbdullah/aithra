@@ -414,9 +414,13 @@ class _ChatViewState extends State<ChatView> {
         : CitationScope(
             open: {
               for (final src in sources) ...{
-                passageHeader(src.name, src.page): () =>
+                passageHeader(
+                  _session.tagName[src.docId] ?? src.name,
+                  src.page,
+                ): () =>
                     showSource(context, src),
-                passageHeader(src.name, 0): () => showSource(context, src),
+                passageHeader(_session.tagName[src.docId] ?? src.name, 0): () =>
+                    showSource(context, src),
               },
             },
             child: turn,

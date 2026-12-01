@@ -248,6 +248,7 @@ void main() {
       r'Roots of $ax^2$ are'
           '\n\n\$\$\nx = \\frac{a}{b}\n\n\$\$\n\n'
           '```plot\n{"fn":["x"]}\n\n```\n\nand done.',
+      'An equation:\n\n\\[\nx = 1\n\n+ 2\n\\]\n\nand then more text.',
       '````md\n```python\nprint("hi")\n\n```\n````\n\n```chart\n{"a":1}\n```\nDone.',
     ];
 
