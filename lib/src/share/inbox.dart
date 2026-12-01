@@ -10,10 +10,6 @@ import '../docs/documents.dart';
 import '../platform/native.dart';
 import 'shared_item.dart';
 
-/// Shared text up to this length goes into the composer; longer text is
-/// attached as a document, which the composer would not hold well.
-const int composerTextLimit = 4000;
-
 /// Takes what MainActivity received for the app: a share from another app
 /// opens a new chat holding it, a chat continued from the Ask sheet opens
 /// that chat. Read once when the app starts and again on every `inbox`
@@ -83,20 +79,8 @@ class Inbox {
       m['subject'] as String?,
       m['text'] as String?,
     ].nonNulls.where((t) => t.trim().isNotEmpty).toSet().join('\n\n');
-    final long = text.length > composerTextLimit;
-    if (long) {
-      final name = (m['subject'] as String?)?.trim();
-      docs.add(
-        DocInfo.fromMap(
-          await _native.importTextDocument(
-            name == null || name.isEmpty ? 'Shared text' : name,
-            text,
-          ),
-        ),
-      );
-    }
     final item = SharedItem(
-      text: long ? '' : text,
+      text: text,
       images: [for (final i in m['images']! as List) i! as Uint8List],
       documents: docs,
     );

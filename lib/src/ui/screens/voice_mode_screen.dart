@@ -30,6 +30,7 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
   late final Services _s;
   late final ChatSession _session;
   StreamSubscription<String>? _finals;
+  StreamSubscription<Object?>? _bargeIn;
   VoicePhase _phase = VoicePhase.paused;
   String _heard = '';
   String _reply = '';
@@ -45,6 +46,9 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
     _session.streaming.addListener(_onReplyText);
     _s.speech.addListener(_onSpeech);
     _finals = _s.speech.finals.listen(_onHeard);
+    _bargeIn = _s.native.eventsOf('bargein').listen((_) {
+      if (_phase == VoicePhase.speaking) _interrupt();
+    });
     _s.assistant.warmUp();
     _listen();
   }
@@ -53,6 +57,8 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
   void dispose() {
     _closing = true;
     _finals?.cancel();
+    _bargeIn?.cancel();
+    unawaited(_s.native.stopBargeIn());
     _s.speech.removeListener(_onSpeech);
     _session.streaming.removeListener(_onReplyText);
     _s.speech.cancel();
@@ -62,6 +68,7 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
   }
 
   Future<void> _listen() async {
+    unawaited(_s.native.stopBargeIn());
     if (_closing) return;
     setState(() {
       _phase = VoicePhase.listening;
@@ -125,6 +132,7 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
     setState(() {
       if (reader.started && _phase == VoicePhase.thinking) {
         _phase = VoicePhase.speaking;
+        unawaited(_s.native.startBargeIn(language: _s.speech.language));
       }
       _reply = text;
     });
@@ -132,6 +140,7 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
 
   Future<void> _interrupt() async {
     HapticFeedback.mediumImpact();
+    unawaited(_s.native.stopBargeIn());
     switch (_phase) {
       case VoicePhase.thinking:
       case VoicePhase.speaking:

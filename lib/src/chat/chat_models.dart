@@ -18,6 +18,7 @@ class ConversationInfo {
     required this.preview,
     required this.previewFromUser,
     required this.private,
+    required this.direct,
   });
 
   factory ConversationInfo.fromMap(Map<String, Object?> m) => ConversationInfo(
@@ -37,6 +38,7 @@ class ConversationInfo {
     },
     previewFromUser: m['previewRole'] == 'user',
     private: m['private']! as bool,
+    direct: m['direct']! as bool,
   );
 
   final String id;
@@ -63,11 +65,16 @@ class ConversationInfo {
   /// it, nothing is recalled into it, and it is never recalled elsewhere.
   final bool private;
 
+  /// Direct mode: frank answers without the cautious defaults (see
+  /// [PromptTier] texts in prompts.dart).
+  final bool direct;
+
   ConversationInfo copyWith({
     String? title,
     bool? pinned,
     DateTime? updated,
     bool? private,
+    bool? direct,
   }) => ConversationInfo(
     id: id,
     title: title ?? this.title,
@@ -82,6 +89,7 @@ class ConversationInfo {
     preview: preview,
     previewFromUser: previewFromUser,
     private: private ?? this.private,
+    direct: direct ?? this.direct,
   );
 }
 

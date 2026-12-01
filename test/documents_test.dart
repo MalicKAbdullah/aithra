@@ -30,26 +30,27 @@ class FakeDocs extends NativeBridge {
 
   @override
   Future<List<Map<String, Object?>>> searchDocuments(
-    String modelPath,
+    String? modelPath,
     List<String> ids,
-    String query,
-    int limit,
-  ) async {
+    String query, {
+    bool perDocument = false,
+  }) async {
     searches++;
+    // Without the embedding model only passages sharing words are found.
     final words = query.toLowerCase().split(' ');
     int hits(String t) => words.where(t.toLowerCase().contains).length;
     final order = [for (var i = 0; i < passages.length; i++) i]
       ..sort((a, b) => hits(passages[b]).compareTo(hits(passages[a])));
-    return [for (final i in order.take(limit)) _passage(i)];
+    return [
+      for (final i
+          in order.where((i) => hits(passages[i]) > 0).take(passages.length))
+        _passage(i),
+    ];
   }
 
   @override
-  Future<List<Map<String, Object?>>> passagesInOrder(
-    List<String> ids,
-    int limit,
-  ) async => [
-    for (var i = 0; i < passages.length && i < limit; i++) _passage(i),
-  ];
+  Future<List<Map<String, Object?>>> passagesInOrder(List<String> ids) async =>
+      [for (var i = 0; i < passages.length; i++) _passage(i)];
 }
 
 const doc = DocInfo(
@@ -67,6 +68,24 @@ Future<List<int>> words(List<String> texts) async => [
 ];
 
 void main() {
+  test('two documents with one name get distinct source tags', () {
+    DocInfo named(String id, String name) => DocInfo(
+      id: id,
+      name: name,
+      mime: 'application/pdf',
+      pages: 1,
+      paged: true,
+      chars: 1,
+    );
+    final names = tagNames([
+      named('a', 'scan.pdf'),
+      named('b', 'scan.pdf'),
+      named('c', 'lease.pdf'),
+    ]);
+    expect(names, {'a': 'scan.pdf (1)', 'b': 'scan.pdf (2)', 'c': 'lease.pdf'});
+    expect(passageHeader(names['a']!, 1), isNot(passageHeader(names['b']!, 1)));
+  });
+
   group('documents in the prompt', () {
     test('a document that fits is given whole, with page headers', () async {
       final native = FakeDocs(['Ferry at nine.', 'Return at six.'], const []);
@@ -101,7 +120,7 @@ void main() {
         native: native,
         docs: const [doc],
         question: 'ferry tickets',
-        budget: 40,
+        budget: 100,
         embedderPath: '/embed.gguf',
         costs: words,
       ))!;
@@ -109,7 +128,7 @@ void main() {
       expect(r.searched, isTrue);
       expect([for (final p in r.cited) p.ord], [1, 3]);
       expect(r.text.indexOf('pier two'), lessThan(r.text.indexOf('twelve')));
-      expect(r.tokens, lessThanOrEqualTo(40));
+      expect(r.tokens, lessThanOrEqualTo(100));
     });
 
     test(
@@ -124,13 +143,13 @@ void main() {
           native: native,
           docs: const [doc],
           question: 'anything',
-          budget: 30,
+          budget: 130,
           embedderPath: null,
           costs: words,
         ))!;
         expect(r.searched, isFalse);
         expect([for (final p in r.cited) p.ord], [0, 1]);
-        expect(native.searches, 0);
+        expect(native.searches, 1);
       },
     );
 

@@ -171,12 +171,6 @@ class PendingMemory {
 }
 
 abstract final class MemoryPolicy {
-  /// Lines a section may grow to through the model; the user may add more.
-  static const int sectionCap = 8;
-
-  static const int minChars = 3;
-  static const int maxChars = 160;
-
   /// Existing lines one rewrite may change or drop.
   static const int maxChanged = 2;
 

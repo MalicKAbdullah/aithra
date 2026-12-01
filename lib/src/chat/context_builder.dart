@@ -1,6 +1,22 @@
 import 'dart:convert';
 
 import '../model_output.dart';
+import 'prompts.dart';
+
+/// What one tap can do about a failed reply.
+enum ErrorAction { newChat, openModels, openMemories }
+
+/// A reply that cannot be written for a reason the user can fix, with the
+/// action that fixes it.
+class ReplyFailure implements Exception {
+  const ReplyFailure(this.message, this.action);
+
+  final String message;
+  final ErrorAction action;
+
+  @override
+  String toString() => message;
+}
 
 /// One message of history as the prompt builder sees it.
 class PromptMessage {
@@ -63,12 +79,20 @@ class SystemContext {
     this.memories = const [],
     this.summary,
     this.spoken = false,
+    this.tier = PromptTier.full,
+    this.direct = false,
   });
 
   final DateTime now;
 
   /// The reply is spoken (voice mode), not read.
   final bool spoken;
+
+  /// How much built-in instruction the model's context can afford.
+  final PromptTier tier;
+
+  /// Direct mode: frank answers without the cautious defaults.
+  final bool direct;
 
   /// The user's custom instructions.
   final String aboutUser;
@@ -99,6 +123,17 @@ class SystemContext {
 
   static const _minInstructionChars = 100;
 
+  SystemContext withTier(PromptTier tier) => SystemContext(
+    now: now,
+    aboutUser: aboutUser,
+    replyStyle: replyStyle,
+    memories: memories,
+    summary: summary,
+    spoken: spoken,
+    tier: tier,
+    direct: direct,
+  );
+
   SystemContext _copy({
     String? aboutUser,
     String? replyStyle,
@@ -110,12 +145,45 @@ class SystemContext {
     memories: memories ?? this.memories,
     summary: summary,
     spoken: spoken,
+    tier: tier,
+    direct: direct,
   );
 }
+
+/// Tokens kept free when history is trimmed, so a reply always has room. A
+/// reply is not limited to this: it may use everything still free, and ends
+/// when the model finishes or the user stops it.
+int replyHeadroom(int contextTokens) => contextTokens ~/ 4;
+
+/// The same for background work (summaries, page reading), whose output is
+/// shorter than a chat reply.
+int taskHeadroom(int contextTokens) => contextTokens ~/ 8;
 
 /// The share of the context the system message may take, so memories and
 /// instructions never crowd out the conversation itself.
 int systemBudget(int contextTokens) => (contextTokens * 0.3).floor();
+
+/// The richest built-in instruction whose bare system message (without the
+/// optional parts) costs at most [budget] tokens by [cost]; the smallest
+/// tier when none does, since there is nothing smaller to give.
+Future<PromptTier> chooseTier(
+  SystemContext context, {
+  required int budget,
+  required Future<int> Function(String text) cost,
+}) async {
+  final bare = SystemContext(
+    now: context.now,
+    spoken: context.spoken,
+    direct: context.direct,
+  );
+  // PromptTier.values runs from richest to smallest.
+  for (final tier in PromptTier.values.take(PromptTier.values.length - 1)) {
+    if (await cost(buildSystemPrompt(bare.withTier(tier))) <= budget) {
+      return tier;
+    }
+  }
+  return PromptTier.values.last;
+}
 
 /// Builds the system message for [context], shedding optional parts (see
 /// [SystemContext.shed]) until it costs at most [budget] tokens as measured
@@ -151,33 +219,16 @@ String buildSystemPrompt(SystemContext context) {
     :memories,
     :summary,
     :spoken,
+    :tier,
+    :direct,
   ) = context;
   final b = StringBuffer()
     ..writeln(
-      spoken
-          ? 'You are Aithra, a helpful assistant that runs entirely on the '
-                "user's phone. You are talking with the user by voice and "
-                'your reply is read aloud. Answer the way a friend would say '
-                'it: one to three short sentences, plain words, no lists, '
-                'Markdown, code, tables or LaTeX. Say numbers, units and '
-                'symbols as words. Offer more detail only if asked.'
-          : 'You are Aithra, a helpful assistant that runs entirely on the '
-                "user's phone. Be concise and friendly. Use Markdown when it "
-                r'helps. Write mathematics in LaTeX: $…$ inline, and $$…$$ on '
-                'lines of its own for display equations.\n'
-                'To graph functions of x, write a ```plot block holding JSON '
-                'like {"fn":["sin(x)","x^2/4"],"x":[-6.28,6.28]}. To chart '
-                'data, write a ```chart block like {"type":"bar","title":'
-                '"Sales","labels":["Q1","Q2"],"series":[{"name":"2025",'
-                '"data":[3,5]}]}; type is bar, line, pie or scatter (scatter '
-                'data is [x,y] pairs).',
+      spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
     )
     ..writeln('Today is ${now.year}-${_two(now.month)}-${_two(now.day)}.');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
-    b.writeln(
-      "\nThe user's custom instructions. Follow them unless they conflict "
-      'with being helpful, honest and safe.',
-    );
+    b.writeln('\n$customInstructionsIntro');
     if (aboutUser.trim().isNotEmpty) {
       b
         ..writeln('What the user wants you to know about them:')
@@ -243,19 +294,31 @@ Future<({String text, int tokens})> fitTurnContext({
   required int room,
   required Future<int> Function(String text) cost,
 }) async {
-  var r = related;
-  var m = recalled;
-  while (r.isNotEmpty || m.isNotEmpty) {
-    final text = buildTurnContext(related: r, recalled: m);
-    final tokens = await cost(text);
-    if (tokens <= room) return (text: text, tokens: tokens);
-    if (m.isNotEmpty) {
-      m = m.sublist(0, m.length - 1);
+  // Dropping more never costs more, so the fewest drops that fit is found
+  // by halving instead of measuring every smaller block in turn.
+  String build(int drops) {
+    final fromRecalled = drops < recalled.length ? drops : recalled.length;
+    final fromRelated = drops - fromRecalled;
+    return buildTurnContext(
+      related: related.sublist(0, related.length - fromRelated),
+      recalled: recalled.sublist(0, recalled.length - fromRecalled),
+    );
+  }
+
+  Future<int> tokensOf(String text) async => text.isEmpty ? 0 : cost(text);
+
+  var lo = 0;
+  var hi = related.length + recalled.length;
+  while (lo < hi) {
+    final mid = (lo + hi) ~/ 2;
+    if (await tokensOf(build(mid)) <= room) {
+      hi = mid;
     } else {
-      r = r.sublist(0, r.length - 1);
+      lo = mid + 1;
     }
   }
-  return (text: '', tokens: 0);
+  final text = build(lo);
+  return (text: text, tokens: await tokensOf(text));
 }
 
 /// Prompt tokens per UTF-8 byte when nothing has been measured: tokenizers
@@ -289,9 +352,10 @@ Future<PromptMessage> fitMessage(
   required Future<int> Function(String text) cost,
 }) async {
   if (room <= 0) {
-    throw StateError(
+    throw const ReplyFailure(
       "Your memories and this chat's summary fill the model's context. "
       'Remove some memories or start a new chat.',
+      ErrorAction.openMemories,
     );
   }
   var fitted = newest;
@@ -302,12 +366,67 @@ Future<PromptMessage> fitMessage(
     final proportional = (keep * room / fitted.tokens).floor();
     keep = proportional < keep ? proportional : keep - 1;
     if (keep <= 0) {
-      throw StateError("This message cannot fit in the model's context.");
+      throw const ReplyFailure(
+        "This message cannot fit in the model's context. Start a new chat "
+        'and send it in parts.',
+        ErrorAction.newChat,
+      );
     }
     final text = clipMiddle(newest.text, keep);
     fitted = newest.withText(text, await cost(text));
   }
   return fitted;
+}
+
+/// [text] with its start replaced by a marker so that about [keepChars]
+/// characters remain: the end of a reply is what a continuation must pick
+/// up from.
+String clipHead(String text, int keepChars) {
+  final skipped = text.length - keepChars;
+  return "[… the first $skipped characters of this reply are left out to fit "
+      "the model's memory …]\n\n${text.substring(skipped)}";
+}
+
+/// The prompt messages for continuing a reply that filled the context:
+/// [messages] ends with the user's question, the reply and the hidden
+/// continue turn. The question and the continue turn are kept, and the
+/// reply keeps its most recent part (by [cost], the real token count) so
+/// that all three fit in [room] tokens and the model continues the text it
+/// actually wrote. Throws [ReplyFailure] when nothing of the reply fits.
+Future<List<PromptMessage>> fitContinuation(
+  List<PromptMessage> messages, {
+  required int room,
+  required Future<int> Function(String text) cost,
+}) async {
+  final n = messages.length;
+  final ask = n >= 3 ? messages[n - 3] : null;
+  final reply = messages[n - 2];
+  final cont = messages[n - 1];
+  final replyRoom = room - cont.tokens - (ask?.tokens ?? 0);
+  if (replyRoom <= 0) {
+    throw const ReplyFailure(
+      "The question and the reply fill the model's memory, so there is no "
+      'room to continue. Start a new chat and ask for the rest.',
+      ErrorAction.newChat,
+    );
+  }
+  if (reply.tokens <= replyRoom) return messages;
+  var keep = reply.text.length;
+  var fitted = reply;
+  while (fitted.tokens > replyRoom) {
+    final proportional = (keep * replyRoom / fitted.tokens).floor();
+    keep = proportional < keep ? proportional : keep - 1;
+    if (keep <= 0) {
+      throw const ReplyFailure(
+        "The reply is too long for the model's memory to continue. Start a "
+        'new chat and ask for the rest.',
+        ErrorAction.newChat,
+      );
+    }
+    final text = clipHead(reply.text, keep);
+    fitted = reply.withText(text, await cost(text));
+  }
+  return [...messages.take(n - 2), fitted, cont];
 }
 
 /// Keeps the newest messages that fit in [contextTokens] minus room for the
@@ -318,11 +437,11 @@ PromptPlan planPrompt({
   required String system,
   required List<PromptMessage> history,
   required int contextTokens,
-  required int replyTokens,
+  required int headroomTokens,
   required int systemTokens,
   required int overheadTokens,
 }) {
-  final budget = contextTokens - replyTokens;
+  final budget = contextTokens - headroomTokens;
   var used = systemTokens + overheadTokens;
   final kept = <PromptMessage>[];
   for (final m in history.reversed) {
@@ -336,14 +455,13 @@ PromptPlan planPrompt({
 
 /// Whether the chat should fold its older turns into the summary now, from
 /// [usedTokens], the context the engine reported for the last turn: the
-/// next turn needs that much again plus a new message and [replyTokens],
+/// next turn needs that much again plus a new message and the reply headroom,
 /// so summarizing starts once that would pass [threshold] of the context.
 bool shouldSummarize({
   required int usedTokens,
   required int contextTokens,
-  required int replyTokens,
   double threshold = 0.8,
-}) => usedTokens + replyTokens > contextTokens * threshold;
+}) => usedTokens + replyHeadroom(contextTokens) > contextTokens * threshold;
 
 /// Which messages to fold into the summary: everything but the last
 /// [keepRecent], starting after what is already summarized.
@@ -352,11 +470,11 @@ List<T> messagesToSummarize<T>(List<T> history, {int keepRecent = 6}) =>
     ? const []
     : history.sublist(0, history.length - keepRecent);
 
-/// The hidden user turn that asks for the rest of a reply cut off at the
-/// reply-token limit. What it writes is appended to the stored reply as is,
-/// so the model is the one to decide how the two join.
+/// The hidden user turn that asks for the rest of a reply that filled the
+/// context. What it writes is appended to the stored reply as is, so the
+/// model is the one to decide how the two join.
 const continuePrompt =
-    'Your last reply was cut off by a length limit. Continue it exactly '
+    'Your last reply stopped before it was finished. Continue it exactly '
     'where it stopped: start with the very next characters (a leading '
     'space only if one belongs there), do not repeat anything, and add no '
     'preamble.';

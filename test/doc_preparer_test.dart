@@ -74,6 +74,7 @@ class FakeDocNative extends NativeBridge with FakeReplies {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
     'contextSize': 4096,
     'loadMs': 1.0,
@@ -85,11 +86,14 @@ class FakeDocNative extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) async {
     generations.add(requestId);
     _events.add({

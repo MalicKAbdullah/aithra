@@ -239,11 +239,11 @@ Java_dev_abdullah_aithra_engine_LlamaNative_nativeCountTokens(JNIEnv *env, jobje
 }
 
 // Returns [promptTokens, prefillMs, ttftMs, decodeTokens, decodeMs,
-// aborted, reusedTokens]; promptTokens counts the reused ones too.
+// aborted, reusedTokens, contextFull]; promptTokens counts the reused ones too.
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_dev_abdullah_aithra_engine_LlamaNative_nativeGenerate(
         JNIEnv *env, jobject, jlong handle, jobjectArray roles, jobjectArray contents,
-        jint max_tokens, jboolean ignore_eos, jfloat temperature, jboolean keep_context, jobject callback) {
+        jint max_tokens, jboolean ignore_eos, jfloat temperature, jint top_k, jfloat top_p, jboolean keep_context, jobject callback) {
     auto *s = reinterpret_cast<Session *>(handle);
     const llama_vocab *vocab = llama_model_get_vocab(s->model);
 
@@ -253,7 +253,9 @@ Java_dev_abdullah_aithra_engine_LlamaNative_nativeGenerate(
         return nullptr;
     }
     std::vector<llama_token> tokens = tokenize(vocab, prompt, true);
-    if ((int) tokens.size() + max_tokens > s->n_ctx) {
+    // No limit asked: the reply may use whatever the context has left.
+    if (max_tokens < 0) max_tokens = s->n_ctx - (int) tokens.size();
+    if (max_tokens <= 0 || (int) tokens.size() + max_tokens > s->n_ctx) {
         throw_java(env, "Prompt of " + std::to_string(tokens.size()) + " tokens does not fit the " +
                         std::to_string(s->n_ctx) + "-token context");
         return nullptr;
@@ -266,8 +268,8 @@ Java_dev_abdullah_aithra_engine_LlamaNative_nativeGenerate(
     if (temperature <= 0.0f) {
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(top_k));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
@@ -347,10 +349,12 @@ Java_dev_abdullah_aithra_engine_LlamaNative_nativeGenerate(
     llama_sampler_free(smpl);
     restore();
 
-    double out[7] = {(double) tokens.size(), prefill_ms, ttft_ms, (double) decoded, decode_ms,
-                     s->abort ? 1.0 : 0.0, (double) reused};
-    jdoubleArray result = env->NewDoubleArray(7);
-    env->SetDoubleArrayRegion(result, 0, 7, out);
+    // The loop left because the tokens ran out while the model had more to say.
+    bool context_full = decoded >= max_tokens && !stop && !s->abort && (int) tokens.size() + decoded >= s->n_ctx;
+    double out[8] = {(double) tokens.size(), prefill_ms, ttft_ms, (double) decoded, decode_ms,
+                     s->abort ? 1.0 : 0.0, (double) reused, context_full ? 1.0 : 0.0};
+    jdoubleArray result = env->NewDoubleArray(8);
+    env->SetDoubleArrayRegion(result, 0, 8, out);
     return result;
 }
 
@@ -379,6 +383,19 @@ struct Embedder {
 
 }  // namespace
 
+// Whether llama.cpp can read the model at [path] (its architecture and
+// vocabulary), without loading the weights.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_abdullah_aithra_engine_LlamaNative_nativeProbe(JNIEnv *env, jobject, jstring jpath) {
+    std::string path = to_string(env, jpath);
+    llama_model_params mp = llama_model_default_params();
+    mp.vocab_only = true;
+    llama_model *model = llama_model_load_from_file(path.c_str(), mp);
+    if (!model) return JNI_FALSE;
+    llama_model_free(model);
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_abdullah_aithra_engine_LlamaNative_nativeEmbedLoad(JNIEnv *env, jobject, jstring jpath, jint threads) {
     std::string path = to_string(env, jpath);
@@ -387,7 +404,7 @@ Java_dev_abdullah_aithra_engine_LlamaNative_nativeEmbedLoad(JNIEnv *env, jobject
         throw_java(env, "llama.cpp could not load " + path);
         return 0;
     }
-    int n_ctx = std::min(llama_model_n_ctx_train(model), 2048);
+    int n_ctx = llama_model_n_ctx_train(model);
     llama_context_params cp = llama_context_default_params();
     cp.embeddings = true;
     cp.n_ctx = n_ctx;

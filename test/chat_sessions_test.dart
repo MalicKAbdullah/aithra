@@ -67,10 +67,19 @@ class FakeNative extends NativeBridge with FakeReplies {
 
   /// Streams [text] as the oldest running reply and ends it, after
   /// [decodeTokens] tokens.
-  void finish(String text, {bool cancelled = false, int? decodeTokens}) {
+  void finish(
+    String text, {
+    bool cancelled = false,
+    int? decodeTokens,
+    bool contextFull = false,
+  }) {
     final (id, _, done) = replies.removeAt(0);
     _events.add({'type': 'token', 'requestId': id, 'text': text});
-    done.complete({'cancelled': cancelled, 'decodeTokens': decodeTokens});
+    done.complete({
+      'cancelled': cancelled,
+      'decodeTokens': decodeTokens,
+      'contextFull': contextFull,
+    });
   }
 
   /// Streams [text] as the oldest running reply, which goes on.
@@ -105,6 +114,19 @@ class FakeNative extends NativeBridge with FakeReplies {
     messages[convId]!.removeWhere((m) => (m['seq']! as int) >= fromSeq);
   }
 
+  /// The messages each edit moved out of the live chat, oldest branch first.
+  final List<List<Map<String, Object?>>> archivedBranches = [];
+
+  @override
+  Future<void> dbBranchFrom(String convId, int seq) async {
+    final live = messages[convId]!;
+    archivedBranches.add([
+      for (final m in live)
+        if ((m['seq']! as int) >= seq) m,
+    ]);
+    live.removeWhere((m) => (m['seq']! as int) >= seq);
+  }
+
   @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {
     for (final list in messages.values) {
@@ -130,8 +152,9 @@ class FakeNative extends NativeBridge with FakeReplies {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
-    'contextSize': 4096,
+    'contextSize': 8192,
     'loadMs': 1.0,
     'peakRssMb': 1.0,
     'cacheWrittenMb': 0.0,
@@ -141,12 +164,25 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) {
+    // A one-token run measures a prompt's tokens (as a real engine reports
+    // them, about 0.3 a byte).
+    if (maxTokens == 1) {
+      final bytes = turns.fold(0, (n, t) => n + utf8.encode(t.text).length);
+      return Future.value({
+        'cancelled': false,
+        'stopped': false,
+        'promptTokens': (bytes * 0.3).round(),
+      });
+    }
     if (!_isChat(turns)) {
       this.background.add(turns);
       _events.add({
@@ -222,6 +258,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     String title,
     int now, {
     bool private = false,
+    bool direct = false,
   }) async {
     conversations[id] = {
       'id': id,
@@ -234,6 +271,7 @@ class FakeNative extends NativeBridge with FakeReplies {
       'draft': null,
       'scroll': 0.0,
       'private': private,
+      'direct': direct,
     };
     messages[id] = [];
   }
@@ -337,12 +375,15 @@ class Harness {
   final ChatStore store;
   final MemoryStore memories;
 
-  static Future<Harness> start() async {
+  static Future<Harness> start({bool measured = true}) async {
     final native = FakeNative();
     final vault = MemVault();
     final settings = SettingsStore(vault)
       ..onboarded = true
       ..selectedModelId = _e2b.id
+      // What a Gemma tokenizer measured on a real phone, so the full
+      // built-in prompt fits its budget as it does once a model has run.
+      ..tokensPerByte.addAll({if (measured) _e2b.id: 0.3})
       ..calibrations[_e2b.id] = Calibration(
         modelId: _e2b.id,
         fileSize: _e2b.sizeBytes,
@@ -604,23 +645,29 @@ void main() {
       expect(h.sessions.current.memoryUpdates, isEmpty);
     });
 
-    test('the profile goes into the chat in section order', () async {
-      final h = await Harness.start();
-      await h.memories.add(ProfileSection.projects, 'Building a shed');
-      await h.memories.add(ProfileSection.about, "User's name is Sam");
-      await h.memories.add(ProfileSection.preferences, 'Prefers metric units');
-      unawaited(h.sessions.current.send('Hi', const []));
-      await h.settle();
-      final system = h.native.replies.single.$2.first.text;
-      final name = system.indexOf("- User's name is Sam");
-      final metric = system.indexOf('- Prefers metric units');
-      final shed = system.indexOf('- Building a shed');
-      expect(name, greaterThan(0));
-      expect(name, lessThan(metric));
-      expect(metric, lessThan(shed));
-      h.native.finish('Hello Sam.');
-      await h.settle();
-    });
+    test(
+      'only About and Preferences go into the chat, in section order',
+      () async {
+        final h = await Harness.start();
+        await h.memories.add(ProfileSection.projects, 'Building a shed');
+        await h.memories.add(ProfileSection.about, "User's name is Sam");
+        await h.memories.add(
+          ProfileSection.preferences,
+          'Prefers metric units',
+        );
+        unawaited(h.sessions.current.send('Hi', const []));
+        await h.settle();
+        final system = h.native.replies.single.$2.first.text;
+        final name = system.indexOf("- User's name is Sam");
+        final metric = system.indexOf('- Prefers metric units');
+        expect(name, greaterThan(0));
+        expect(name, lessThan(metric));
+        // Topics ride along only when a message is about them.
+        expect(system, isNot(contains('Building a shed')));
+        h.native.finish('Hello Sam.');
+        await h.settle();
+      },
+    );
 
     test('a private chat is stored private and neither uses nor learns '
         'memory', () async {
@@ -663,14 +710,172 @@ void main() {
     });
   });
 
+  group('the first reply on a model whose tokens were never measured', () {
+    test(
+      'measures the real system message first, so it gets the full '
+      'instructions and the tier does not change on the next reply',
+      () async {
+        final h = await Harness.start(measured: false);
+        final a = h.sessions.current;
+        unawaited(a.send('Hello', const []));
+        await h.settle();
+        expect(
+          h.native.replies.single.$2.first.text,
+          contains('How to answer'),
+        );
+        h.native.finish('Hi.');
+        await h.settle();
+        unawaited(a.send('And again', const []));
+        await h.settle();
+        expect(
+          h.native.replies.single.$2.first.text,
+          contains('How to answer'),
+        );
+        h.native.finish('Again.');
+        await h.settle();
+      },
+    );
+  });
+
+  group('editing', () {
+    test('a message edited down to nothing is left as it was, so no branch is '
+        'archived with nothing live to page from', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Name a colour', const []));
+      await h.settle();
+      h.native.finish('Red.');
+      await h.settle();
+      final asked = a.messages.last;
+      await a.edit(asked, '   ');
+      expect(h.native.archivedBranches, isEmpty);
+      expect(
+        [for (final m in a.messages) m.content],
+        ['Red.', 'Name a colour'],
+      );
+    });
+  });
+
+  group('compare', () {
+    test('belongs to the message that asked, not to its position, so an edit '
+        'of it is an ordinary question', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Compare these documents', const [], compare: true));
+      await h.settle();
+      h.native.finish('They differ.');
+      await h.settle();
+      final asked = a.messages.last;
+      expect(a.comparing(asked), isTrue);
+      unawaited(a.edit(asked, 'Summarise the first one'));
+      await h.settle();
+      h.native.finish('It says.');
+      await h.settle();
+      final edited = a.messages.last;
+      expect(edited.seq, asked.seq);
+      expect(edited.id, isNot(asked.id));
+      expect(a.comparing(edited), isFalse);
+    });
+  });
+
+  group('direct mode', () {
+    test('a chat started in Direct mode says so in its system prompt and '
+        'its replies are marked', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      await a.setDirect(true);
+      unawaited(a.send('Is it safe to mix these?', const []));
+      await h.settle();
+      final system = h.native.replies.single.$2.first.text;
+      expect(system, contains('Direct mode'));
+      h.native.finish('Not with that.');
+      await h.settle();
+      expect(a.conversation!.direct, isTrue);
+      expect(a.messages.first.stats?.direct, isTrue);
+    });
+
+    test(
+      'a spoken chat in Direct mode carries Direct into its prompt',
+      () async {
+        final h = await Harness.start();
+        final a = h.sessions.current..spoken = true;
+        await a.setDirect(true);
+        unawaited(a.send('Is it safe to mix these?', const []));
+        await h.settle();
+        final system = h.native.replies.single.$2.first.text;
+        expect(system, contains('read aloud'));
+        expect(system, contains('frank, complete answers'));
+        expect(system, isNot(contains('answer sensitive questions directly.')));
+        h.native.finish('No.');
+        await h.settle();
+      },
+    );
+
+    test('a chat is careful unless Direct mode is turned on', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Hello', const []));
+      await h.settle();
+      expect(
+        h.native.replies.single.$2.first.text,
+        isNot(contains('Direct mode')),
+      );
+      h.native.finish('Hi.');
+      await h.settle();
+    });
+  });
+
+  group('replies written before the engine reported why they stopped', () {
+    Future<ChatSession> stored(String stats) async {
+      final h = await Harness.start();
+      await h.native.dbCreateConversation('old', 'Old chat', 1);
+      await h.native.dbAddMessage(
+        convId: 'old',
+        role: 'user',
+        content: 'Write a story',
+        images: const [],
+        stats: null,
+        now: 1,
+      );
+      await h.native.dbAddMessage(
+        convId: 'old',
+        role: 'model',
+        content: 'Once upon a time',
+        images: const [],
+        stats: stats,
+        now: 2,
+      );
+      h.sessions.open(await h.info('old'));
+      final session = h.sessions.current;
+      await session.loadMore();
+      return session;
+    }
+
+    test('one cut at the old 1024-token cap still offers Continue', () async {
+      final s = await stored('{"decodeTokens": 1024}');
+      expect(s.canContinue(s.messages.first), isTrue);
+    });
+
+    test('one that ended on its own does not', () async {
+      final s = await stored('{"decodeTokens": 300}');
+      expect(s.canContinue(s.messages.first), isFalse);
+    });
+
+    test('a reply that says it filled the context offers Continue whatever '
+        'its length', () async {
+      final s = await stored('{"decodeTokens": 300, "contextFull": true}');
+      expect(s.canContinue(s.messages.first), isTrue);
+    });
+  });
+
   group('continue', () {
-    test('a reply cut off at the token limit offers Continue, which '
+    test('a reply that filled the context offers Continue, which '
         'writes the rest onto it', () async {
       final h = await Harness.start();
       final a = h.sessions.current;
       unawaited(a.send('Write a long story', const []));
       await h.settle();
-      h.native.finish('Once upon a', decodeTokens: ChatSession.replyTokens);
+      h.native.finish('Once upon a', contextFull: true);
       await h.settle();
       final cut = a.messages.first;
       expect(a.canContinue(cut), isTrue);
@@ -810,6 +1015,7 @@ void main() {
             'scroll': 0.0,
             'messageCount': 0,
             'private': false,
+            'direct': false,
           });
       expect(ChatGroup.of(at(DateTime(2026, 11, 14, 9)), now), ChatGroup.today);
       expect(
@@ -836,22 +1042,34 @@ void main() {
       return (h, a, a.conversation!.id);
     }
 
-    test('any user message can be edited; what followed it goes', () async {
-      final (h, a, id) = await chat();
-      unawaited(a.send('And another', const []));
-      await h.settle();
-      h.native.finish('Green.');
-      await h.settle();
-      final first = a.messages.lastWhere((m) => m.role == Role.user);
-      unawaited(a.edit(first, 'Name a fruit'));
-      await h.settle();
-      h.native.finish('Apple.');
-      await h.settle();
-      expect(h.contents(id), ['Name a fruit', 'Apple.']);
-      expect(
-        [for (final m in a.messages) m.content],
-        ['Apple.', 'Name a fruit'],
-      );
-    });
+    test(
+      'any user message can be edited; what followed it becomes a branch',
+      () async {
+        final (h, a, id) = await chat();
+        unawaited(a.send('And another', const []));
+        await h.settle();
+        h.native.finish('Green.');
+        await h.settle();
+        final first = a.messages.lastWhere((m) => m.role == Role.user);
+        unawaited(a.edit(first, 'Name a fruit'));
+        await h.settle();
+        h.native.finish('Apple.');
+        await h.settle();
+        expect(h.contents(id), ['Name a fruit', 'Apple.']);
+        expect(
+          [for (final m in a.messages) m.content],
+          ['Apple.', 'Name a fruit'],
+        );
+        // The original question and everything after it moved to a branch
+        // instead of being deleted.
+        expect(h.native.archivedBranches.single.map((m) => m['content']), [
+          first.content,
+          'Red.',
+          'And another',
+          'Green.',
+        ]);
+        expect(h.native.truncations, isEmpty);
+      },
+    );
   });
 }

@@ -37,16 +37,6 @@ object Documents {
     const val PDF = "application/pdf"
     const val DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-    /** Text kept from one document; also the size limit for a plain text file. */
-    const val MAX_CHARS = 2_000_000
-    const val MAX_TEXT_BYTES = 2 * 1024 * 1024
-
-    /**
-     * Scanned pages rendered for the vision model. Each costs a model run
-     * when the document is first used, so a long scan stops here.
-     */
-    const val MAX_VISION_PAGES = 30
-
     /** Logcat tag of the document pipeline's stage timings. */
     const val LOG_TAG = "aithra.docs"
 
@@ -68,15 +58,14 @@ object Documents {
         val doc = when {
             type == PDF || ext == "pdf" -> pdf(context, name, open, onProgress)
             type == DOCX || ext == "docx" -> open().use {
-                ExtractedDocument(name, DOCX, listOf(PageContent(0, capped(name, DocxText.extract(it, Xml.newPullParser())), null)), false)
+                ExtractedDocument(name, DOCX, listOf(PageContent(0, DocxText.extract(it, Xml.newPullParser()), null)), false)
             }
             else -> {
-                val bytes = open().use { readAtMost(it, MAX_TEXT_BYTES + 1) }
-                require(bytes.size <= MAX_TEXT_BYTES) { "$name is larger than 2 MB. Aithra reads text files up to 2 MB." }
+                val bytes = open().use { it.readBytes() }
                 val text = requireNotNull(TextDecoding.decode(bytes)) {
                     "$name isn't a text, PDF or Word (.docx) file."
                 }
-                ExtractedDocument(name, type ?: "text/plain", listOf(PageContent(0, capped(name, text), null)), false)
+                ExtractedDocument(name, type ?: "text/plain", listOf(PageContent(0, text, null)), false)
             }
         }
         Log.i(
@@ -85,24 +74,6 @@ object Documents {
                 "chars=${doc.pages.sumOf { it.text?.length ?: 0 }} ms=${(System.nanoTime() - start) / 1_000_000}",
         )
         return doc
-    }
-
-    private fun capped(name: String, text: String): String {
-        require(text.length <= MAX_CHARS) { tooLong(name) }
-        return text
-    }
-
-    private fun tooLong(name: String) = "$name has more text than Aithra can keep (2 million characters)."
-
-    private fun readAtMost(input: InputStream, limit: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(64 * 1024)
-        while (out.size() < limit) {
-            val n = input.read(buf, 0, minOf(buf.size, limit - out.size()))
-            if (n < 0) break
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
     }
 
     /**
@@ -118,18 +89,13 @@ object Documents {
                 val pdf = PdfPages.open(fd)
                 try {
                     val pages = ArrayList<PageContent>(pdf.count)
-                    var chars = 0
-                    var rendered = 0
                     for (i in 0 until pdf.count) {
                         onProgress(i, pdf.count)
                         val text = pdf.text(i)?.trim()?.takeIf { it.isNotEmpty() }
                         if (text != null) {
-                            chars += text.length
-                            require(chars <= MAX_CHARS) { tooLong(name) }
                             pages += PageContent(i + 1, text, null)
                         } else {
-                            val image = if (rendered < MAX_VISION_PAGES) pdf.render(i).also { rendered++ } else null
-                            pages += PageContent(i + 1, null, image)
+                            pages += PageContent(i + 1, null, pdf.render(i))
                         }
                     }
                     onProgress(pdf.count, pdf.count)

@@ -17,11 +17,25 @@ data class ChatTurn(
     val prompt: String get() = if (context.isEmpty()) text else "$context\n\n$text"
 }
 
+/**
+ * How the next token is chosen. Fixed when a conversation opens, so a kept
+ * conversation is reused only under the same settings.
+ */
+data class Sampling(val temperature: Float, val topK: Int, val topP: Float) {
+    /** Greedy decoding (calibration, so answers are reproducible). */
+    val greedy: Boolean get() = temperature <= 0f
+}
+
 data class GenerateRequest(
     val turns: List<ChatTurn>,
-    val maxTokens: Int,
-    /** 0 means greedy decoding (used by calibration so answers are reproducible). */
-    val temperature: Float,
+    /**
+     * Most tokens to write; null lets the reply run until the model ends
+     * its turn or the context is full, the only real limits.
+     */
+    val maxTokens: Int?,
+    val sampling: Sampling,
+    /** Let the model reason before it answers (Gemma 4's thinking mode). */
+    val thinking: Boolean = false,
     /** Keep decoding past end-of-sequence so speed runs always produce [maxTokens]. */
     val ignoreEos: Boolean,
     /**
@@ -48,6 +62,8 @@ data class GenerateStats(
     val note: String?,
     /** Stopped by [LlmEngine.cancel] before the reply was complete. */
     val cancelled: Boolean,
+    /** The reply ended because the context filled up, not because the model finished. */
+    val contextFull: Boolean = false,
     /** Prompt tokens already processed by the kept state and not prefilled again. */
     val reusedTokens: Int? = null,
 ) {
@@ -65,6 +81,7 @@ data class GenerateStats(
         "contextTokens" to contextTokens,
         "note" to note,
         "cancelled" to cancelled,
+        "contextFull" to contextFull,
         "reusedTokens" to reusedTokens,
     )
 }
@@ -75,9 +92,10 @@ interface LlmEngine : AutoCloseable {
 
     /**
      * Runs one generation on the calling thread, streaming text to [onText].
-     * [onText] returns false to stop early.
+     * [onText] returns false to stop early; [onThought] receives the model's
+     * reasoning when [GenerateRequest.thinking] is on.
      */
-    fun generate(request: GenerateRequest, onText: (String) -> Boolean): GenerateStats
+    fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats
 
     /**
      * Stops the running [generate] from another thread, or the next one if

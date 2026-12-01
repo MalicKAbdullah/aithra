@@ -118,6 +118,7 @@ class FakeNative extends NativeBridge {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
     'contextSize': 4096,
     'loadMs': 3400.0,
@@ -129,11 +130,14 @@ class FakeNative extends NativeBridge {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) {
     lastRequest = requestId;
     // Never completes: the reply stays mid-stream for the screenshot.
@@ -184,6 +188,7 @@ class FakeNative extends NativeBridge {
     String title,
     int now, {
     bool private = false,
+    bool direct = false,
   }) async {
     conversations.add(conv(id, title, now));
     messages[id] = [];
@@ -285,7 +290,6 @@ class FakeNative extends NativeBridge {
     String modelPath,
     String query,
     String? excludeConv,
-    int limit,
   ) async => [];
 
   @override
@@ -295,7 +299,6 @@ class FakeNative extends NativeBridge {
   Future<List<Map<String, Object?>>> dbSearchMessages(
     String modelPath,
     String query,
-    int limit,
   ) async => [];
 
   @override
@@ -397,6 +400,7 @@ Map<String, Object?> conv(
   'preview': preview,
   'previewRole': previewRole,
   'private': false,
+  'direct': false,
 };
 
 Map<String, Object?> msg(

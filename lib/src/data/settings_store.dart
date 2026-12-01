@@ -22,6 +22,13 @@ class SettingsStore extends ChangeNotifier {
   String aboutUser = '';
   String replyStyle = '';
 
+  /// Direct mode (frank answers, see prompts.dart) for new chats, voice
+  /// mode and the Ask sheet.
+  bool directDefault = false;
+
+  /// The one-time explanation of Direct mode has been shown.
+  bool directIntroSeen = false;
+
   /// Whether Aithra keeps and uses long-term memories about the user.
   bool memoryEnabled = true;
 
@@ -57,6 +64,8 @@ class SettingsStore extends ChangeNotifier {
     perfOverlay = j['perfOverlay'] as bool? ?? false;
     aboutUser = j['aboutUser'] as String? ?? '';
     replyStyle = j['replyStyle'] as String? ?? '';
+    directDefault = j['directDefault'] as bool? ?? false;
+    directIntroSeen = j['directIntroSeen'] as bool? ?? false;
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
     ttsLanguage = j['ttsLanguage'] as String?;
@@ -87,6 +96,8 @@ class SettingsStore extends ChangeNotifier {
       'perfOverlay': perfOverlay,
       'aboutUser': aboutUser,
       'replyStyle': replyStyle,
+      'directDefault': directDefault,
+      'directIntroSeen': directIntroSeen,
       'memoryEnabled': memoryEnabled,
       'voiceTranscript': voiceTranscript,
       'ttsLanguage': ttsLanguage,

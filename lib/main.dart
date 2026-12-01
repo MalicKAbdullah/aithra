@@ -11,6 +11,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'src/app.dart';
 import 'src/ask/ask_app.dart';
+import 'src/docs/term_backfill.dart';
 import 'src/assistant.dart';
 import 'src/chat/chat_store.dart';
 import 'src/data/settings_store.dart';
@@ -178,8 +179,15 @@ Future<Services> start(NativeBridge native) async {
 
 Future<void> _afterFirstFrame(Services s) async {
   s.inbox.start();
-  await Future.wait([s.models.refresh(), s.memories.load()]);
+  await Future.wait([
+    s.models.refresh(),
+    s.models.loadDevice(),
+    s.memories.load(),
+  ]);
   s.assistant.warmUp();
+  // Documents from before the exact-term index get into it in the
+  // background; the app is usable meanwhile.
+  unawaited(backfillPassageTerms(s.native));
   await s.preparer.resumePending();
   await s.summarizer.resumePending();
 }

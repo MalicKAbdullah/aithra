@@ -31,6 +31,9 @@ class ComposerController {
   /// Starts the full-document summary of [docs] (their Summarise chip).
   void Function(List<DocInfo> docs)? summarise;
 
+  /// Sends the attached documents with a request to compare them.
+  void Function(List<DocInfo> docs)? compare;
+
   /// The next send replaces the last user message.
   bool editing = false;
 
@@ -66,6 +69,7 @@ class Composer extends StatefulWidget {
     required this.controller,
     required this.speech,
     required this.busy,
+    this.direct = false,
     required this.onSend,
     required this.onStop,
     required this.onFocus,
@@ -75,6 +79,9 @@ class Composer extends StatefulWidget {
   final ComposerController controller;
   final SpeechService speech;
   final bool busy;
+
+  /// The chat answers in Direct mode.
+  final bool direct;
   final VoidCallback onSend;
   final VoidCallback onStop;
   final VoidCallback onFocus;
@@ -315,7 +322,9 @@ class _ComposerState extends State<Composer>
             textCapitalization: TextCapitalization.sentences,
             style: AithraType.body.copyWith(color: c.textPrimary),
             decoration: InputDecoration(
-              hintText: 'Message Aithra',
+              hintText: widget.direct
+                  ? 'Ask anything, directly'
+                  : 'Message Aithra',
               hintStyle: AithraType.body.copyWith(color: c.textTertiary),
               isDense: true,
               filled: false,

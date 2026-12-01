@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../memory/relatedness.dart';
+
 import 'package:flutter/services.dart';
 
 /// One message as the engines receive it.
@@ -67,6 +69,7 @@ class NativeBridge {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) => _map('engine.load', {
     'runtime': runtime,
     'path': path,
@@ -74,6 +77,7 @@ class NativeBridge {
     'threads': threads,
     'vision': vision,
     'maxTokens': maxTokens,
+    'contextSize': contextSize,
   });
 
   /// A [background] generation is cancelled by any foreground one, from
@@ -81,16 +85,22 @@ class NativeBridge {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) => _map('engine.generate', {
     'requestId': requestId,
     'turns': [for (final t in turns) t.toMap()],
     'maxTokens': maxTokens,
     'temperature': temperature,
+    'topK': topK,
+    'topP': topP,
+    'thinking': thinking,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
     'background': background,
@@ -176,11 +186,13 @@ class NativeBridge {
     String title,
     int now, {
     bool private = false,
+    bool direct = false,
   }) => _channel.invokeMethod('db.createConversation', {
     'id': id,
     'title': title,
     'now': now,
     'private': private,
+    'direct': direct,
   });
 
   Future<void> dbUpdateConversation(String id, Map<String, Object?> fields) =>
@@ -278,6 +290,12 @@ class NativeBridge {
         'ord': ord,
       });
 
+  /// Moves the user message at [seq] and everything after it into an
+  /// archived branch, so it can be rewritten without losing them; the
+  /// branch comes back through [dbSelectVersion] on that message.
+  Future<void> dbBranchFrom(String convId, int seq) =>
+      _channel.invokeMethod('db.branchFrom', {'convId': convId, 'seq': seq});
+
   Future<void> dbPutImage(String id, Uint8List jpeg) =>
       _channel.invokeMethod('db.putImage', {'id': id, 'jpeg': jpeg});
 
@@ -309,24 +327,29 @@ class NativeBridge {
     String modelPath,
     String query,
     String? excludeConv,
-    int limit,
   ) => _rows('db.recall', {
     'modelPath': modelPath,
     'query': query,
     'excludeConv': excludeConv,
-    'limit': limit,
   });
 
   /// Messages closest in meaning to [query], one per conversation.
   Future<List<Map<String, Object?>>> dbSearchMessages(
     String modelPath,
     String query,
-    int limit,
-  ) => _rows('db.searchMessages', {
-    'modelPath': modelPath,
-    'query': query,
-    'limit': limit,
-  });
+  ) => _rows('db.searchMessages', {'modelPath': modelPath, 'query': query});
+
+  /// What the embedding model at [modelPath] scores for unrelated texts in
+  /// this phone's messages, or null while there are too few messages to
+  /// tell (see [Calibration]).
+  Future<Calibration?> relatedness(String modelPath) async {
+    final m = _optMap(
+      await _channel.invokeMethod<Object?>('db.relatedness', {
+        'modelPath': modelPath,
+      }),
+    );
+    return m == null ? null : Calibration.fromMap(m);
+  }
 
   /// Unit vectors for [texts] from the embedding model at [modelPath],
   /// embedded as search queries or as documents to be found.
@@ -425,11 +448,9 @@ class NativeBridge {
   Future<List<Map<String, Object?>>> pendingSummaries() =>
       _rows('doc.pendingSummaries', const {});
 
-  /// Up to [limit] passages of [ids] in reading order.
-  Future<List<Map<String, Object?>>> passagesInOrder(
-    List<String> ids,
-    int limit,
-  ) => _rows('doc.passagesInOrder', {'ids': ids, 'limit': limit});
+  /// The passages of [ids] in reading order.
+  Future<List<Map<String, Object?>>> passagesInOrder(List<String> ids) =>
+      _rows('doc.passagesInOrder', {'ids': ids});
 
   Future<Map<String, Object?>?> passage(String docId, int ord) async => _optMap(
     await _channel.invokeMethod<Object?>('doc.passage', {
@@ -464,18 +485,25 @@ class NativeBridge {
     required bool withPassages,
   }) => _rows('doc.unprepared', {'withPassages': withPassages});
 
-  /// The [limit] passages of [ids] closest in meaning to [query].
+  /// The passages of [ids] that match [query], best first, by meaning (with
+  /// the embedding model at [modelPath]) and by its exact words; ranked per
+  /// document with [perDocument].
   Future<List<Map<String, Object?>>> searchDocuments(
-    String modelPath,
+    String? modelPath,
     List<String> ids,
-    String query,
-    int limit,
-  ) => _rows('doc.search', {
+    String query, {
+    bool perDocument = false,
+  }) => _rows('doc.search', {
     'modelPath': modelPath,
     'ids': ids,
     'query': query,
-    'limit': limit,
+    'perDocument': perDocument,
   });
+
+  /// Indexes the passages of one document stored before the exact-term
+  /// index existed; how many it did (0 once all are in).
+  Future<int> backfillPassageTerms() async =>
+      (await _channel.invokeMethod<int>('doc.backfillTerms'))!;
 
   Future<void> putCitations(int msgId, List<Map<String, Object?>> cites) =>
       _channel.invokeMethod('doc.putCitations', {
@@ -585,10 +613,16 @@ class NativeBridge {
   Future<void> removeDownload(int id) =>
       _channel.invokeMethod('download.remove', {'id': id});
 
-  /// Lets the user pick a model file and copies it into the models folder.
-  /// Returns the new path, or null when the picker was dismissed.
-  Future<String?> importModel() =>
-      _channel.invokeMethod<String>('import.model');
+  /// Lets the user pick a model file and reports what it is without copying
+  /// it: `name`, `size`, `free`, `runtime`, `gguf` (what its header says)
+  /// and `error` when it cannot be imported. Null when the picker was
+  /// dismissed.
+  Future<Map<String, Object?>?> pickModelFile() async =>
+      _optMap(await _channel.invokeMethod<Object?>('import.model'));
+
+  /// Copies the picked file into the models folder; returns the new path.
+  Future<String> importPickedModel() async =>
+      (await _channel.invokeMethod<String>('import.confirm'))!;
 
   // -- Media ----------------------------------------------------------------
 
@@ -654,6 +688,15 @@ class NativeBridge {
       _channel.invokeMethod('speech.start', {'continuous': continuous});
 
   Future<void> stopListening() => _channel.invokeMethod('speech.stop');
+
+  /// Listens while a reply is read aloud, through the platform's echo
+  /// canceller, and sends a `bargein` event when the user starts talking.
+  /// False where the device cannot (no echo canceller or on-device
+  /// recognizer); the tap to interrupt remains.
+  Future<bool> startBargeIn({String? language}) async => (await _channel
+      .invokeMethod<bool>('bargein.start', {'language': language}))!;
+
+  Future<void> stopBargeIn() => _channel.invokeMethod('bargein.stop');
 
   Future<void> cancelListening() => _channel.invokeMethod('speech.cancel');
 

@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.StatFs
 import android.provider.OpenableColumns
 import dev.abdullah.aithra.engine.CpuFeatures
+import dev.abdullah.aithra.engine.GgufHeader
+import dev.abdullah.aithra.engine.GgufInfo
+import dev.abdullah.aithra.engine.LiteRtModelInfo
 import dev.abdullah.aithra.engine.LlamaNative
 import dev.abdullah.aithra.engine.ModelFormat
 import java.io.ByteArrayOutputStream
@@ -40,6 +43,7 @@ object DeviceInfo {
             "socManufacturer" to Build.SOC_MANUFACTURER,
             "socModel" to Build.SOC_MODEL,
             "totalRamMb" to mem.totalMem / (1024 * 1024),
+            "availRamMb" to mem.availMem / (1024 * 1024),
             "appVersion" to pkg.versionName,
             "appBuild" to pkg.longVersionCode,
             "cpuFeatures" to features,
@@ -113,7 +117,98 @@ object Media {
     }
 
     const val PARTIAL_SUFFIX = ".importing"
+    const val SIDECAR_SUFFIX = ".aithra.json"
     private val MODEL_EXTENSIONS = listOf(".litertlm", ".gguf")
+
+    /**
+     * What a picked model file is, before anything is copied: its name and
+     * size, the free space, what a GGUF header says, and `error` when the
+     * file cannot be imported (not a model, not enough space, no chat
+     * template, an architecture llama.cpp cannot read). Importing is never
+     * blocked on RAM; the caller warns.
+     */
+    /**
+     * The header summary kept beside an imported GGUF [file]; an import from
+     * before headers were read gets it written now.
+     */
+    /**
+     * A model file as the model list sees it: its path, name and size, and
+     * what it says about itself: a GGUF's header summary (`meta`) or a
+     * LiteRT-LM bundle's `info`. A file that cannot be read carries its
+     * `problem` instead, so one bad file never hides the others.
+     */
+    fun describeModelFile(file: File, root: File): Map<String, Any?> {
+        val base = mapOf("path" to file.path, "name" to file.relativeTo(root).path, "size" to file.length())
+        return try {
+            when {
+                file.name.endsWith(".gguf", ignoreCase = true) -> base + ("meta" to sidecarOf(file)?.readText())
+                file.name.endsWith(".litertlm", ignoreCase = true) ->
+                    LiteRtModelInfo.of(file).let { info -> if (info["problem"] != null) base + ("problem" to info["problem"]) else base + ("info" to info) }
+                else -> base
+            }
+        } catch (e: java.io.IOException) {
+            base + ("problem" to "${file.name} is not a readable model file (${e.message}).")
+        }
+    }
+
+    fun sidecarOf(file: File): File? {
+        if (!file.name.endsWith(".gguf", ignoreCase = true)) return null
+        val sidecar = File(file.path + SIDECAR_SUFFIX)
+        if (!sidecar.exists()) {
+            val info = file.inputStream().use { GgufHeader.read(it, file.length()) }
+            sidecar.writeText(org.json.JSONObject(ggufMap(info)).toString())
+        }
+        return sidecar
+    }
+
+    private fun ggufMap(info: GgufInfo) = mapOf(
+        "name" to info.name,
+        "architecture" to info.architecture,
+        "contextLength" to info.contextLength,
+        "quant" to GgufHeader.quantName(info.fileType),
+        "sizeLabel" to info.sizeLabel,
+        "kvBytesPerToken" to info.kvBytesPerToken,
+    )
+
+    fun inspectModel(context: Context, uri: Uri): Map<String, Any?> {
+        val name = displayName(context, uri).replace('/', '_')
+        val size = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst()) it.getLong(0) else -1L
+        } ?: -1L
+        val free = android.os.StatFs(modelsDir(context).path).availableBytes
+        val out = mutableMapOf<String, Any?>("name" to name, "size" to size, "free" to free)
+        fun fail(message: String): Map<String, Any?> = out + ("error" to message)
+        val gguf = name.endsWith(".gguf", ignoreCase = true)
+        if (!gguf && !name.endsWith(".litertlm", ignoreCase = true)) {
+            return fail("$name is not a model file. Aithra runs .litertlm and .gguf files.")
+        }
+        out["runtime"] = if (gguf) "llamacpp" else "litertlm"
+        if (size > free) return fail("Not enough storage: this file needs ${size / (1 shl 20)} MB and ${free / (1 shl 20)} MB is free.")
+        if (!gguf) {
+            // The bundle must describe itself (its real context, thinking support, sampler).
+            val problem = context.contentResolver.openFileDescriptor(uri, "r")!!.use {
+                LiteRtModelInfo.of(File("/proc/self/fd/${it.fd}"))["problem"] as String?
+            }
+            return if (problem != null) fail(problem) else out
+        }
+        val info = try {
+            context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it, if (size >= 0) size else Long.MAX_VALUE) }
+        } catch (e: java.io.IOException) {
+            return fail("$name is not a valid GGUF file (${e.message}).")
+        }
+        out["gguf"] = ggufMap(info)
+        if (info.contextLength == null) {
+            return fail("This file does not say how much context the model supports, so Aithra cannot size it for this phone.")
+        }
+        if (!info.hasChatTemplate) {
+            return fail("This file has no chat format, so Aithra can't hold a conversation with it.")
+        }
+        val readable = context.contentResolver.openFileDescriptor(uri, "r")!!.use {
+            LlamaNative.nativeProbe("/proc/self/fd/${it.fd}")
+        }
+        if (!readable) return fail("llama.cpp in this version of Aithra cannot read models of the \"${info.architecture}\" architecture.")
+        return out
+    }
 
     /**
      * Copies a picked model file into `models/imported/`, reporting progress
@@ -153,6 +248,11 @@ object Media {
                 "$name is not a model file Aithra can run"
             }
             check(partial.renameTo(target)) { "Could not move the imported file into place" }
+            // What the header said, kept for the model's name and context.
+            if (name.endsWith(".gguf", ignoreCase = true)) {
+                val info = context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it, target.length()) }
+                File(target.path + SIDECAR_SUFFIX).writeText(org.json.JSONObject(ggufMap(info)).toString())
+            }
         } finally {
             partial.delete()
         }

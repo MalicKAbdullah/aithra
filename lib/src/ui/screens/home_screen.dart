@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../chat/chat_session.dart';
-import '../../models/catalog.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
 import '../widgets/chat_drawer.dart';
+import '../widgets/direct_intro.dart';
 import '../widgets/quick_action_handler.dart';
 import 'chat_view.dart';
 import 'models_screen.dart';
@@ -119,11 +119,21 @@ class _Title extends StatelessWidget {
               style: AithraType.chatTitle.copyWith(color: c.textPrimary),
             ),
             const SizedBox(height: 1),
-            Text(
-              session.private ? 'Private · ${_modelLine(s)}' : _modelLine(s),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AithraType.caption.copyWith(color: c.textTertiary),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (session.direct) ...const [DirectPill(), SizedBox(width: 6)],
+                Flexible(
+                  child: Text(
+                    session.private
+                        ? 'Private · ${_modelLine(s)}'
+                        : _modelLine(s),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AithraType.caption.copyWith(color: c.textTertiary),
+                  ),
+                ),
+              ],
             ),
           ],
         );
@@ -158,6 +168,10 @@ class _ChatMenu extends StatelessWidget {
             switch (action) {
               case 'private':
                 await session.setPrivate(!session.private);
+              case 'direct':
+                if (session.direct || await confirmDirectMode(context)) {
+                  await session.setDirect(!session.direct);
+                }
               case 'find':
                 session.finding.value = true;
               case 'markdown' || 'pdf':
@@ -182,6 +196,11 @@ class _ChatMenu extends StatelessWidget {
             }
           },
           itemBuilder: (_) => [
+            CheckedPopupMenuItem(
+              value: 'direct',
+              checked: session.direct,
+              child: const Text('Direct mode'),
+            ),
             CheckedPopupMenuItem(
               value: 'private',
               checked: session.private,
@@ -245,11 +264,13 @@ class _StatusBanner extends StatelessWidget {
           );
         }
         if (s.assistant.activeModel != null) return const SizedBox.shrink();
-        final download = s.models.availability(defaultModel);
+        final suggested = s.models.recommended;
+        if (suggested == null) return const SizedBox.shrink();
+        final download = s.models.availability(suggested);
         if (download is Downloading) {
           final pct = ((download.fraction ?? 0) * 100).round();
           return banner(
-            'Downloading ${defaultModel.name}',
+            'Downloading ${suggested.name}',
             download.waitingReason ?? '$pct% · you can leave the app',
             onTap: openModels,
             action: 'Details',

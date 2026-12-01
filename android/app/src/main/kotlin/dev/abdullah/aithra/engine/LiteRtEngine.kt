@@ -4,6 +4,7 @@ package dev.abdullah.aithra.engine
 
 import com.google.ai.edge.litertlm.ActivationDataType
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Channel
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
@@ -15,6 +16,7 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import java.util.concurrent.CountDownLatch
 
 /**
@@ -37,6 +39,7 @@ class LiteRtEngine(
     backend: String,
     vision: Boolean,
     maxTokens: Int?,
+    contextSize: Int,
     cacheDir: String,
     nativeLibraryDir: String,
 ) : LlmEngine {
@@ -44,6 +47,7 @@ class LiteRtEngine(
     @Volatile private var active: Conversation? = null
     private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val kept = ConversationCache<Conversation>()
+    private val random = java.security.SecureRandom()
 
     override val contextSize: Int
 
@@ -70,15 +74,22 @@ class LiteRtEngine(
         )
         engine = Engine(config)
         engine.initialize()
-        contextSize = maxTokens ?: 4096
+        this.contextSize = contextSize
     }
 
-    override fun generate(request: GenerateRequest, onText: (String) -> Boolean): GenerateStats {
+    override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {
         val prefix = request.turns.dropLast(1)
         val last = toMessage(request.turns.last())
-        val reused = if (request.keepContext) kept.take(prefix, request.temperature) else null
+        // Reasoning changes what the conversation has processed, so a
+        // thinking request neither reuses nor leaves a kept state.
+        val keep = request.keepContext && !request.thinking
+        val reused = if (keep) kept.take(prefix, request.sampling) else null
         val conversation = reused ?: engine.createConversation(
-            ConversationConfig(initialMessages = prefix.map(::toMessage), samplerConfig = sampler(request.temperature)),
+            ConversationConfig(
+                initialMessages = prefix.map(::toMessage),
+                samplerConfig = sampler(request.sampling),
+                channels = if (request.thinking) listOf(THOUGHT_CHANNEL) else null,
+            ),
         )
         val reusedTokens = reused?.getTokenCount() ?: 0
         active = conversation
@@ -101,6 +112,7 @@ class LiteRtEngine(
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
                         if (firstTokenNs == 0L) firstTokenNs = System.nanoTime()
+                        message.channels[THOUGHT_CHANNEL.channelName]?.let { if (it.isNotEmpty()) onThought(it) }
                         val text = message.contents.contents
                             .filterIsInstance<Content.Text>()
                             .joinToString("") { it.text }
@@ -119,6 +131,7 @@ class LiteRtEngine(
                     }
                 },
                 maxOutputToken = request.maxTokens,
+                thinkingConfig = if (request.thinking) ThinkingConfig(true) else null,
             )
             done.await()
             failure?.let { if (it !is java.util.concurrent.CancellationException) throw it }
@@ -138,25 +151,33 @@ class LiteRtEngine(
                     contextTokens = conversation.getTokenCount(),
                     note = null,
                     cancelled = cancelled.get(),
+                    // The engine stops decoding when its cache is full.
+                    contextFull = complete && info.lastDecodeTokenCount > 0 && conversation.getTokenCount() >= contextSize - 1,
                     reusedTokens = reusedTokens,
                 )
             } catch (e: Exception) {
-                GenerateStats(null, null, ttftMs, null, null, null, "benchmark info: ${e.message}", cancelled.get(), reusedTokens)
+                GenerateStats(null, null, ttftMs, null, null, null, "benchmark info: ${e.message}", cancelled.get(), reusedTokens = reusedTokens)
             }
         } finally {
             active = null
-            if (request.keepContext && complete) {
-                kept.keep(conversation, request.turns + ChatTurn("model", reply.toString(), emptyList()), request.temperature)
+            if (keep && complete) {
+                kept.keep(conversation, request.turns + ChatTurn("model", reply.toString(), emptyList()), request.sampling)
             } else {
                 conversation.close()
             }
         }
     }
 
-    private fun sampler(temperature: Float) = if (temperature <= 0f) {
+    /** A fresh seed per conversation, so regenerating a reply gives a new one. */
+    private fun sampler(sampling: Sampling) = if (sampling.greedy) {
         SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0, seed = 0)
     } else {
-        SamplerConfig(topK = 40, topP = 0.95, temperature = temperature.toDouble(), seed = 0)
+        SamplerConfig(
+            topK = sampling.topK,
+            topP = sampling.topP.toDouble(),
+            temperature = sampling.temperature.toDouble(),
+            seed = random.nextInt(),
+        )
     }
 
     override fun cancel() {
@@ -188,5 +209,10 @@ class LiteRtEngine(
             "system" -> Message.system(contents)
             else -> Message.model(contents)
         }
+    }
+
+    private companion object {
+        /** Gemma 4 writes its reasoning between these markers. */
+        val THOUGHT_CHANNEL = Channel("thought", "<|channel>thought\n", "<channel|>")
     }
 }

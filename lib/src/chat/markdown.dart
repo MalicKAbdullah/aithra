@@ -1062,3 +1062,94 @@ String _htmlBlocks(List<MdBlock> blocks) {
   closeTo(0);
   return b.toString();
 }
+
+/// Parses a reply that grows by appending, reusing earlier work. Text up to
+/// the last blank line outside a code fence or display equation can no
+/// longer change how it parses, so its blocks are kept and only the tail
+/// after it is parsed again: each frame costs the size of the last block,
+/// not of the whole reply.
+class IncrementalMarkdown {
+  String _stable = '';
+  List<MdBlock> _blocks = const [];
+
+  /// The blocks of [text]; equal to [parseMarkdown]'s.
+  List<MdBlock> parse(String text) {
+    if (!text.startsWith(_stable)) {
+      _stable = '';
+      _blocks = const [];
+    }
+    final cut = _stableEnd(text, _stable.length);
+    if (cut > _stable.length) {
+      _blocks = [
+        ..._blocks,
+        ...parseMarkdown(text.substring(_stable.length, cut)),
+      ];
+      _stable = text.substring(0, cut);
+    }
+    final tail = text.substring(_stable.length);
+    return tail.isEmpty ? _blocks : [..._blocks, ...parseMarkdown(tail)];
+  }
+
+  /// The end of the last stable stretch of [text] at or after [from], which
+  /// must itself begin outside any fence or equation.
+  static int _stableEnd(String text, int from) {
+    var end = from;
+    String? fence;
+    var math = false;
+    var bracketMath = false;
+    var at = from;
+    while (at < text.length) {
+      final nl = text.indexOf('\n', at);
+      if (nl < 0) break;
+      final line = text.substring(at, nl);
+      at = nl + 1;
+      if (fence != null) {
+        if (RegExp(
+          '^ *${RegExp.escape(fence[0])}{${fence.length},} *\$',
+        ).hasMatch(line)) {
+          fence = null;
+        }
+        continue;
+      }
+      if (math) {
+        if (line.contains(r'$$')) math = false;
+        continue;
+      }
+      if (bracketMath) {
+        if (line.contains(r'\]')) bracketMath = false;
+        continue;
+      }
+      final open = _fenceOpen.firstMatch(line);
+      if (open != null && _fenceInfoOk(line)) {
+        fence = open[2]!;
+        continue;
+      }
+      final trimmed = line.trim();
+      if (trimmed.startsWith(r'$$') && !trimmed.substring(2).contains(r'$$')) {
+        math = true;
+        continue;
+      }
+      if (trimmed.startsWith(r'\[') && !trimmed.contains(r'\]')) {
+        bracketMath = true;
+        continue;
+      }
+      if (trimmed.isEmpty) end = at;
+    }
+    return end;
+  }
+}
+
+/// A block's kind and content as text, for comparing parses.
+String describeBlock(MdBlock b) => switch (b) {
+  MdHeading(:final level, :final text) => 'h$level:$text',
+  MdParagraph(:final text) => 'p:$text',
+  MdCode(:final language, :final code, :final closed) =>
+    'code:$language:$closed:$code',
+  MdListItem(:final text, :final marker, :final indent, :final checked) =>
+    'li:$marker:$indent:$checked:$text',
+  MdQuote(:final text) => 'q:$text',
+  MdRule() => 'rule',
+  MdMath(:final tex) => 'math:$tex',
+  MdTable(:final header, :final align, :final rows) =>
+    'table:$header:$align:$rows',
+};

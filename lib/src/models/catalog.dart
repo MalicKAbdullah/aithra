@@ -1,3 +1,5 @@
+import 'device_fit.dart';
+
 /// Which inference runtime runs a model file.
 enum Runtime {
   /// LiteRT-LM (`.litertlm`), Google's on-device runtime for Gemma.
@@ -47,6 +49,70 @@ enum ModelKind {
   embedding,
 }
 
+/// How the next token is chosen, from the model's published defaults.
+class Sampling {
+  const Sampling({
+    required this.temperature,
+    required this.topK,
+    required this.topP,
+  });
+
+  /// Google's published defaults for Gemma 3 and Gemma 4.
+  static const gemma = Sampling(temperature: 1.0, topK: 64, topP: 0.95);
+
+  /// Qwen's published defaults for its non-thinking mode.
+  static const qwen = Sampling(temperature: 0.7, topK: 20, topP: 0.8);
+
+  /// llama.cpp's own defaults, for a model whose family is not known.
+  static const generic = Sampling(temperature: 0.8, topK: 40, topP: 0.95);
+
+  final double temperature;
+  final int topK;
+  final double topP;
+
+  /// The family's defaults for the `general.architecture` of a GGUF file.
+  static Sampling forArchitecture(String? architecture) {
+    final a = architecture ?? '';
+    if (a.startsWith('gemma')) return gemma;
+    if (a.startsWith('qwen')) return qwen;
+    return generic;
+  }
+}
+
+/// What a LiteRT-LM bundle says about itself (`ModelInfo.from`).
+class ModelFacts {
+  const ModelFacts({
+    required this.maxContextTokens,
+    required this.dynamicContext,
+    required this.thinks,
+    required this.sampling,
+  });
+
+  factory ModelFacts.fromMap(Map<String, Object?> m) => ModelFacts(
+    maxContextTokens: m['maxContextTokens']! as int,
+    dynamicContext: m['dynamicContext']! as bool,
+    thinks: m['thinks']! as bool,
+    sampling: switch (m['sampler']) {
+      final Map s => Sampling(
+        temperature: (s['temperature']! as num).toDouble(),
+        topK: s['topK']! as int,
+        topP: (s['topP']! as num).toDouble(),
+      ),
+      _ => null,
+    },
+  );
+
+  /// The context the file supports (the compiled one when not dynamic).
+  final int maxContextTokens;
+
+  /// The context is chosen at load, up to [maxContextTokens].
+  final bool dynamicContext;
+  final bool thinks;
+
+  /// The sampler settings the file's makers recommend, when it says.
+  final Sampling? sampling;
+}
+
 /// A model Aithra knows how to download and run.
 class ModelSpec {
   const ModelSpec({
@@ -61,9 +127,12 @@ class ModelSpec {
     required this.backends,
     required this.vision,
     required this.contextTokens,
-    this.recommended = false,
+    this.fixedContext = false,
     this.experimental = false,
     this.kind = ModelKind.chat,
+    this.sampling = Sampling.gemma,
+    this.thinks = false,
+    this.kvBytesPerToken,
   });
 
   final String id;
@@ -84,26 +153,83 @@ class ModelSpec {
   /// Accepts images.
   final bool vision;
 
-  /// KV-cache size requested at load; null keeps the size compiled into the
-  /// model (required for the Tensor NPU bundles). Gemma 4 E2B and E4B take
+  /// KV-cache size requested at load. Before the file is on the phone this
+  /// is the catalog's choice; once it is, [withFacts] holds it to what the
+  /// file says it supports. Gemma 4 E2B and E4B take
   /// 8192 of their 32k: only their few global-attention layers keep a key
   /// and value per token (the sliding-window layers hold 512), about 6 KB a
   /// token for E2B and 16 KB for E4B at 16 bits, and a turn prefills only
   /// its new message once the chat's state is kept, so the larger context
   /// costs a full prefill only when a chat is first opened after a load.
-  final int? contextTokens;
-  final bool recommended;
+  final int contextTokens;
+
+  /// [contextTokens] is compiled into the file, so the engine is not asked
+  /// for a size (LiteRT-LM's `isDynamicContext` is false for it).
+  final bool fixedContext;
   final bool experimental;
   final ModelKind kind;
+  final Sampling sampling;
+
+  /// The model can reason before it answers (LiteRT-LM's `supportsThinking`,
+  /// read from the file), offered as "Think longer".
+  final bool thinks;
+
+  /// Bytes the key and value caches take per token, where known: used to
+  /// judge whether the model fits the phone's free memory.
+  final int? kvBytesPerToken;
+
+  /// This model as the file on the phone describes it: its real context
+  /// (a size chosen at load is held to what the file supports, a compiled
+  /// one is the file's), its recommended sampler settings and whether it
+  /// can think.
+  ModelSpec withFacts(ModelFacts f) => ModelSpec(
+    id: id,
+    name: name,
+    summary: summary,
+    url: url,
+    fileName: fileName,
+    sha256: sha256,
+    sizeBytes: sizeBytes,
+    runtime: runtime,
+    backends: backends,
+    vision: vision,
+    contextTokens: f.dynamicContext
+        ? (contextTokens < f.maxContextTokens
+              ? contextTokens
+              : f.maxContextTokens)
+        : f.maxContextTokens,
+    fixedContext: !f.dynamicContext,
+    experimental: experimental,
+    kind: kind,
+    sampling: f.sampling ?? sampling,
+    thinks: f.thinks,
+    kvBytesPerToken: kvBytesPerToken,
+  );
 
   /// A model the user imported from a file: run with the backends its
   /// runtime supports.
-  factory ModelSpec.imported(String fileName, int size) {
+  factory ModelSpec.imported(
+    String fileName,
+    int size, {
+    Map<String, Object?>? meta,
+    ModelFacts? facts,
+    int? availRamMb,
+  }) {
     final runtime = Runtime.forFileName(fileName);
+    final title = meta?['name'] as String?;
+    final detail = [
+      ?meta?['sizeLabel'] as String?,
+      ?meta?['quant'] as String?,
+    ].join(' · ');
     return ModelSpec(
       id: 'file:$fileName',
-      name: fileName.split('/').last,
-      summary: 'Imported from a file',
+      name: title ?? fileName.split('/').last,
+      summary: detail.isEmpty
+          ? 'Imported from a file'
+          : '$detail · imported · text only',
+      sampling:
+          facts?.sampling ??
+          Sampling.forArchitecture(meta?['architecture'] as String?),
       url: '',
       fileName: fileName,
       sha256: null,
@@ -113,7 +239,20 @@ class ModelSpec {
           ? const [BackendOption.cpu4, BackendOption.cpu6]
           : const [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
       vision: false,
-      contextTokens: 4096,
+      contextTokens: switch ((runtime, meta?['contextLength'])) {
+        // The trained size, held to what this phone's free memory carries
+        // beside the weights.
+        (Runtime.llamacpp, final int trained) => importContext(
+          trainedTokens: trained,
+          kvBytesPerToken: meta?['kvBytesPerToken'] as int?,
+          fileBytes: size,
+          availRamMb: availRamMb,
+        ),
+        // A LiteRT-LM bundle states its own context.
+        _ => facts!.maxContextTokens,
+      },
+      fixedContext: facts != null && !facts.dynamicContext,
+      thinks: facts?.thinks ?? false,
     );
   }
 }
@@ -137,7 +276,7 @@ const List<ModelSpec> catalog = [
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
     contextTokens: 8192,
-    recommended: true,
+    kvBytesPerToken: 6 * 1024,
   ),
   ModelSpec(
     id: 'gemma4-e4b',
@@ -152,6 +291,7 @@ const List<ModelSpec> catalog = [
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
     contextTokens: 8192,
+    kvBytesPerToken: 16 * 1024,
   ),
   ModelSpec(
     id: 'gemma3-1b-g3-npu',
@@ -165,7 +305,8 @@ const List<ModelSpec> catalog = [
     runtime: Runtime.litertlm,
     backends: [BackendOption.npu, BackendOption.tensor],
     vision: false,
-    contextTokens: null,
+    contextTokens: 4096,
+    fixedContext: true,
     experimental: true,
   ),
   ModelSpec(
@@ -182,6 +323,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    sampling: Sampling.qwen,
   ),
   ModelSpec(
     id: 'gemma3-1b-q4',
@@ -199,8 +341,6 @@ const List<ModelSpec> catalog = [
     experimental: true,
   ),
 ];
-
-ModelSpec get defaultModel => catalog.firstWhere((m) => m.recommended);
 
 /// The optional model behind "Memory across chats": EmbeddingGemma, run by
 /// llama.cpp in embedding mode. Without it, cross-chat recall is off.

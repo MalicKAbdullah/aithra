@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import '../chat/prompts.dart';
 import '../platform/native.dart';
 
 /// A document stored in the chat database (DocumentStore.kt): picked or
@@ -138,15 +141,42 @@ class Source {
   String get label => page > 0 ? 'p.$page' : 'part ${ord + 1}';
 }
 
+/// The name each of [docs] goes by in source tags: its own, or, when two
+/// share a name, the name with its position among them ("scan.pdf (2)"), so
+/// a tag never points at the wrong document.
+Map<String, String> tagNames(List<DocInfo> docs) {
+  final seen = <String, int>{};
+  final total = <String, int>{};
+  for (final d in docs) {
+    total[d.name] = (total[d.name] ?? 0) + 1;
+  }
+  return {
+    for (final d in docs)
+      d.id: total[d.name]! == 1
+          ? d.name
+          : '${d.name} (${seen[d.name] = (seen[d.name] ?? 0) + 1})',
+  };
+}
+
 /// The heading a passage carries in the prompt: "[report.pdf · p.3]".
 String passageHeader(String name, int page) =>
     page > 0 ? '[$name · p.$page]' : '[$name]';
+
+/// Where a source tag in a reply points: a page of a document, or (page 0)
+/// a document without pages.
+class DocTag {
+  const DocTag(this.docId, this.page);
+
+  final String docId;
+  final int page;
+}
 
 /// What the newest user message carries from the chat's documents.
 class DocumentContext {
   const DocumentContext({
     required this.text,
     required this.tokens,
+    required this.tags,
     required this.cited,
     required this.whole,
     required this.searched,
@@ -156,30 +186,46 @@ class DocumentContext {
   final String text;
   final int tokens;
 
-  /// The passages given, for the Sources row; empty when [whole].
+  /// Every source tag the block contains, by its text ("[lease.pdf · p.2]"),
+  /// so the tags a reply cites can be found in it exactly.
+  final Map<String, DocTag> tags;
+
+  /// The passages given when they were chosen by search; empty when
+  /// [whole].
   final List<Passage> cited;
 
   /// Every page fit, so the model read the documents in full.
   final bool whole;
 
-  /// Passages were chosen by meaning; false when they are the opening
-  /// passages because the embedding model is not on the phone.
+  /// Passages were chosen by search; false when they are the opening
+  /// passages because the embedding model is not on the phone and the
+  /// question has no words to match.
   final bool searched;
+
+  /// The tags in [reply], in the order they first appear. Tags are matched
+  /// as the exact text the block gave the model.
+  List<DocTag> citedIn(String reply) {
+    final found = <(int, DocTag)>[];
+    for (final e in tags.entries) {
+      final at = reply.indexOf(e.key);
+      if (at >= 0) found.add((at, e.value));
+    }
+    found.sort((a, b) => a.$1.compareTo(b.$1));
+    return [for (final f in found) f.$2];
+  }
 }
 
 /// The share of the context documents may take in one turn, beside the
 /// system message (see systemBudget) and the reply.
 int documentBudget(int contextTokens) => (contextTokens * 0.35).floor();
 
-/// Passages considered for a question; more than ever fit, so the budget,
-/// not this, decides how many are sent.
-const int passageCandidates = 12;
-
-String documentBlock(List<({String header, String text})> parts) {
-  final b = StringBuffer(
-    'Documents the user attached to this chat. Answer from them where '
-    'they apply.\n',
-  );
+String documentBlock(
+  List<({String header, String text})> parts, {
+  bool compare = false,
+}) {
+  final b = StringBuffer(documentsIntro);
+  if (compare) b.write('\n$compareIntro');
+  b.writeln();
   for (final p in parts) {
     b
       ..writeln()
@@ -189,11 +235,16 @@ String documentBlock(List<({String header, String text})> parts) {
   return b.toString().trimRight();
 }
 
+/// Passages measured per round trip while filling a budget.
+const int _costBatch = 16;
+
 /// Chooses what of [docs] goes into the prompt for [question] within
 /// [budget] tokens: every page when they all fit, otherwise the passages
-/// closest to the question (in reading order without the embedding model
-/// at [embedderPath]), best first until the budget is spent. [costs]
-/// measures several texts at once.
+/// that best answer the question (by meaning with the embedding model at
+/// [embedderPath], and by the question's exact words), best first until the
+/// budget is spent. With [compare], each document gets its turn in
+/// rotation, so none is crowded out. [costs] measures several texts at
+/// once.
 Future<DocumentContext?> readDocuments({
   required NativeBridge native,
   required List<DocInfo> docs,
@@ -201,54 +252,77 @@ Future<DocumentContext?> readDocuments({
   required int budget,
   required String? embedderPath,
   required Future<List<int>> Function(List<String> texts) costs,
+  bool compare = false,
 }) async {
   if (docs.isEmpty || budget <= 0) return null;
-  final names = {for (final d in docs) d.id: d.name};
-  final pages = <({String header, String text})>[
-    for (final d in docs)
-      for (final p in await native.documentPages(d.id))
-        (
-          header: passageHeader(d.name, d.paged ? p['page']! as int : 0),
-          text: p['text']! as String,
-        ),
-  ];
+  final names = tagNames(docs);
+  final tagsOf = <String, DocTag>{};
+  final pages = <({String header, String text})>[];
+  for (final d in docs) {
+    for (final p in await native.documentPages(d.id)) {
+      final page = d.paged ? p['page']! as int : 0;
+      final header = passageHeader(names[d.id]!, page);
+      tagsOf[header] = DocTag(d.id, page);
+      pages.add((header: header, text: p['text']! as String));
+    }
+  }
   if (pages.isEmpty) return null;
-  final whole = documentBlock(pages);
+  final whole = documentBlock(pages, compare: compare);
   final wholeCost = (await costs([whole])).single;
   if (wholeCost <= budget) {
     return DocumentContext(
       text: whole,
       tokens: wholeCost,
+      tags: tagsOf,
       cited: const [],
       whole: true,
       searched: false,
     );
   }
   final ids = [for (final d in docs) d.id];
-  final searched = embedderPath != null && question.trim().isNotEmpty;
-  final rows = searched
-      ? await native.searchDocuments(
-          embedderPath,
-          ids,
-          question,
-          passageCandidates,
-        )
-      : await native.passagesInOrder(ids, passageCandidates);
-  final candidates = [for (final r in rows) Passage.fromMap(r)];
+  final searchable = question.trim().isNotEmpty;
+  final found = searchable
+      ? [
+          for (final r in await native.searchDocuments(
+            embedderPath,
+            ids,
+            question,
+            perDocument: compare && docs.length > 1,
+          ))
+            Passage.fromMap(r),
+        ]
+      : <Passage>[];
+  final searched = found.isNotEmpty;
+  final candidates = searched
+      ? (compare && docs.length > 1 ? _rotate(found, ids) : found)
+      : [for (final r in await native.passagesInOrder(ids)) Passage.fromMap(r)];
   ({String header, String text}) part(Passage p) =>
       (header: passageHeader(names[p.docId]!, p.page), text: p.text);
-  final each = await costs([
-    for (final p in candidates) documentBlock([part(p)]),
-  ]);
-  final header = (await costs([documentBlock(const [])])).single;
+  final header = (await costs([
+    documentBlock(const [], compare: compare),
+  ])).single;
+  // Passages are taken best first by their real token cost until the budget
+  // is spent: measured a few at a time, and no more once a batch adds none.
   final chosen = <Passage>[];
   var used = header;
-  for (var i = 0; i < candidates.length; i++) {
-    // Each passage's own cost includes the block's heading once more.
-    final cost = each[i] - header;
-    if (used + cost > budget) continue;
-    chosen.add(candidates[i]);
-    used += cost;
+  for (var at = 0; at < candidates.length; at += _costBatch) {
+    final slice = candidates.sublist(
+      at,
+      min(at + _costBatch, candidates.length),
+    );
+    final each = await costs([
+      for (final p in slice) documentBlock([part(p)], compare: compare),
+    ]);
+    var added = false;
+    for (var i = 0; i < slice.length; i++) {
+      // Each passage's own cost includes the block's heading once more.
+      final cost = each[i] - header;
+      if (used + cost > budget) continue;
+      chosen.add(slice[i]);
+      used += cost;
+      added = true;
+    }
+    if (!added) break;
   }
   if (chosen.isEmpty) return null;
   final order = [for (final d in docs) d.id];
@@ -257,18 +331,36 @@ Future<DocumentContext?> readDocuments({
         ? order.indexOf(a.docId).compareTo(order.indexOf(b.docId))
         : a.ord.compareTo(b.ord),
   );
-  final text = documentBlock([for (final p in chosen) part(p)]);
+  final text = documentBlock([
+    for (final p in chosen) part(p),
+  ], compare: compare);
   return DocumentContext(
     text: text,
     tokens: (await costs([text])).single,
+    tags: {
+      for (final p in chosen)
+        passageHeader(names[p.docId]!, p.page): DocTag(p.docId, p.page),
+    },
     cited: chosen,
     whole: false,
     searched: searched,
   );
 }
 
-/// Tokens the vision model may write for one scanned page.
-const int readPageTokens = 1024;
+/// [passages] (best first within each document) interleaved by document, so
+/// a budget spent from the front spends it evenly.
+List<Passage> _rotate(List<Passage> passages, List<String> docOrder) {
+  final byDoc = [
+    for (final id in docOrder) passages.where((p) => p.docId == id).toList(),
+  ];
+  final out = <Passage>[];
+  for (var i = 0; byDoc.any((l) => i < l.length); i++) {
+    for (final l in byDoc) {
+      if (i < l.length) out.add(l[i]);
+    }
+  }
+  return out;
+}
 
 /// The instruction that has the vision model read a scanned page.
 const String readPagePrompt =

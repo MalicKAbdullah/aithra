@@ -21,6 +21,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
   String reply = '';
   int cancels = 0;
   final List<int> started = [];
+  final List<double> temperatures = [];
   Completer<Map<String, Object?>>? _running;
 
   @override
@@ -31,6 +32,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
     'contextSize': 4096,
     'loadMs': 1.0,
@@ -42,13 +44,17 @@ class FakeEngine extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) {
     started.add(requestId);
+    temperatures.add(temperature);
     _events.add({'type': 'token', 'requestId': requestId, 'text': reply});
     return (_running = Completer()).future;
   }
@@ -100,6 +106,24 @@ void main() {
         isNull,
       );
     });
+  });
+
+  group('background work is deterministic', () {
+    test(
+      'a background generation is greedy unless it asks otherwise',
+      () async {
+        final native = FakeEngine();
+        final engine = EngineService(native);
+        await engine.ensureLoaded(_spec, '/m', _cpu);
+        final result = engine.backgroundRun().generate(const [], maxTokens: 8);
+        await Future<void>.delayed(Duration.zero);
+        native.finish();
+        await result;
+        // A fresh seed per conversation makes any sampling run to run
+        // different; the memory gate and the rewrites must not be.
+        expect(native.temperatures, [0.0]);
+      },
+    );
   });
 
   group('background generations', () {

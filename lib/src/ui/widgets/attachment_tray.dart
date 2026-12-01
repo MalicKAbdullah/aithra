@@ -38,6 +38,10 @@ class AttachmentTray extends StatelessWidget {
       c.summarise!(docs);
       return;
     }
+    if (t.id == 'doc.compare') {
+      c.compare!(docs);
+      return;
+    }
     final language = t.translates
         ? await phoneLanguage(context.services.native)
         : '';
@@ -54,7 +58,13 @@ class AttachmentTray extends StatelessWidget {
   List<PromptTemplate> _chips(BuildContext context) {
     final c = controller;
     final empty = c.text.text.trim().isEmpty;
-    if (empty && c.docs.value.isNotEmpty) return documentTemplates;
+    if (empty && c.docs.value.isNotEmpty) {
+      // Comparing needs something to compare.
+      return [
+        for (final t in documentTemplates)
+          if (t.id != 'doc.compare' || c.docs.value.length > 1) t,
+      ];
+    }
     if (empty && c.images.value.isNotEmpty) return imageTemplates;
     if (!empty && c.shared.value) {
       return [

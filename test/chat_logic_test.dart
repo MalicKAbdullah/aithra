@@ -1,6 +1,7 @@
 import 'package:aithra/src/chat/chat_models.dart';
 import 'package:aithra/src/chat/context_builder.dart';
 import 'package:aithra/src/chat/markdown.dart';
+import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/voice/sentence_splitter.dart';
 import 'package:aithra/src/voice/speech_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +20,7 @@ void main() {
           msg(2, 'how?', tokens: 6),
         ],
         contextTokens: 4096,
-        replyTokens: 1024,
+        headroomTokens: 1024,
         systemTokens: 40,
         overheadTokens: 3,
       );
@@ -37,7 +38,7 @@ void main() {
           msg(3, 'newest', tokens: 10),
         ],
         contextTokens: 3000,
-        replyTokens: 1024,
+        headroomTokens: 1024,
         systemTokens: 60,
         overheadTokens: 4,
       );
@@ -50,7 +51,7 @@ void main() {
         system: 'sys',
         history: [msg(0, 'long', tokens: 9000)],
         contextTokens: 2048,
-        replyTokens: 1024,
+        headroomTokens: 1024,
         systemTokens: 10,
         overheadTokens: 2,
       );
@@ -89,27 +90,86 @@ void main() {
     test('with no room left the prompt cannot be fitted', () {
       expect(
         fitMessage(msg(0, 'hi', tokens: 1), room: 0, cost: (t) async => 1),
-        throwsStateError,
+        throwsA(isA<ReplyFailure>()),
       );
     });
 
+    test('continuing a reply that filled the context keeps the question and '
+        'the end of the reply', () async {
+      // Context 8192, a quarter kept free, system 900, question 60: the
+      // reply that filled the rest is larger than what is left.
+      const context = 8192;
+      final room = context - replyHeadroom(context) - 900;
+      final reply = List.generate(6000, (i) => 'w${i % 10}').join();
+      Future<int> cost(String t) async => t.length ~/ 3;
+      final messages = [
+        msg(0, 'What is a ferry timetable?', tokens: 60, user: true),
+        msg(1, reply, tokens: 6000, user: false),
+        msg(2, continuePrompt, tokens: 50, user: true),
+      ];
+      final fitted = await fitContinuation(messages, room: room, cost: cost);
+      expect(fitted.map((m) => m.seq), [0, 1, 2]);
+      expect(fitted.first.text, 'What is a ferry timetable?');
+      // It is the end of the reply that is kept, so the model carries on
+      // from the real text.
+      expect(fitted[1].text, endsWith(reply.substring(reply.length - 500)));
+      expect(fitted[1].text, startsWith('[… the first'));
+      expect(fitted.fold(0, (n, m) => n + m.tokens), lessThanOrEqualTo(room));
+      // The old planner kept only the hidden turn here.
+      final plan = planPrompt(
+        system: 's',
+        history: messages,
+        contextTokens: context,
+        headroomTokens: replyHeadroom(context),
+        systemTokens: 900,
+        overheadTokens: 0,
+      );
+      expect(plan.messages.length, 1);
+    });
+
+    test('a continuation with no room for the question fails clearly', () {
+      final messages = [
+        msg(0, 'q', tokens: 900, user: true),
+        msg(1, 'a' * 100, tokens: 100, user: false),
+        msg(2, continuePrompt, tokens: 50, user: true),
+      ];
+      expect(
+        fitContinuation(messages, room: 1000, cost: (t) async => t.length),
+        throwsA(isA<ReplyFailure>()),
+      );
+    });
+
+    test(
+      'fitting the turn context measures a logarithmic number of times',
+      () async {
+        var calls = 0;
+        Future<int> cost(String t) async {
+          calls++;
+          return t.length;
+        }
+
+        final recalled = [
+          for (var i = 0; i < 512; i++)
+            RecalledMessage(fromUser: true, text: 'message number $i'),
+        ];
+        final full = buildTurnContext(related: const [], recalled: recalled);
+        final fit = await fitTurnContext(
+          related: const [],
+          recalled: recalled,
+          room: full.length ~/ 3,
+          cost: cost,
+        );
+        expect(fit.tokens, lessThanOrEqualTo(full.length ~/ 3));
+        expect(fit.text, contains('message number 0'));
+        expect(fit.text, isNot(contains('message number 511')));
+        // 512 items: about ten halvings and a final measure, not 512 passes.
+        expect(calls, lessThan(16));
+      },
+    );
+
     test('summarize once another turn would pass 80% of the context', () {
-      expect(
-        shouldSummarize(
-          usedTokens: 2300,
-          contextTokens: 4096,
-          replyTokens: 1024,
-        ),
-        isTrue,
-      );
-      expect(
-        shouldSummarize(
-          usedTokens: 2200,
-          contextTokens: 4096,
-          replyTokens: 1024,
-        ),
-        isFalse,
-      );
+      expect(shouldSummarize(usedTokens: 2300, contextTokens: 4096), isTrue);
+      expect(shouldSummarize(usedTokens: 2200, contextTokens: 4096), isFalse);
     });
 
     test('summary folds everything but the recent turns', () {
@@ -130,19 +190,21 @@ void main() {
       );
       expect(p, contains('Today is 2026-03-04.'));
       expect(p, contains('LaTeX'));
+      expect(p, contains(customInstructionsIntro));
       expect(p, contains('know about them:\nI teach physics.'));
       expect(p, contains('respond:\nBe brief.'));
       expect(p, contains("- User's name is Sam"));
       expect(p, endsWith('Sam is planning a trip.'));
       final bare = buildSystemPrompt(SystemContext(now: DateTime(2026)));
-      expect(bare, isNot(contains('know about the user')));
-      expect(bare, isNot(contains('custom instructions')));
+      expect(bare, isNot(contains('What you know about the user')));
+      expect(bare, isNot(contains(customInstructionsIntro)));
     });
 
     test('an over-budget system prompt sheds memories, then shortens '
         'instructions, and keeps the summary', () async {
       final full = SystemContext(
         now: DateTime(2026),
+        tier: PromptTier.compact,
         aboutUser: 'a' * 1000,
         replyStyle: 'b' * 1000,
         memories: [for (var i = 0; i < 8; i++) 'Memory $i'],
@@ -163,12 +225,12 @@ void main() {
 
       final tight = await fitSystemPrompt(
         full,
-        budget: 1200,
+        budget: 1600,
         firstCost: first.length,
         cost: cost,
       );
       expect(tight, isNot(contains('Memory 0')));
-      expect(tight.length, lessThanOrEqualTo(1200));
+      expect(tight.length, lessThanOrEqualTo(1600));
       expect(tight, endsWith('The summary.'));
 
       expect(
@@ -180,6 +242,37 @@ void main() {
         ),
         first,
       );
+    });
+
+    test('every built-in variant tells the model to use memories quietly', () {
+      final now = DateTime(2026);
+      for (final tier in PromptTier.values) {
+        for (final direct in [false, true]) {
+          expect(
+            buildSystemPrompt(
+              SystemContext(now: now, tier: tier, direct: direct),
+            ),
+            contains(useQuietly),
+          );
+        }
+      }
+      expect(
+        buildSystemPrompt(SystemContext(now: now, spoken: true)),
+        contains(useQuietly),
+      );
+    });
+
+    test('the built-in instruction tier follows the measured cost', () async {
+      final ctx = SystemContext(now: DateTime(2026));
+      Future<int> chars(String s) async => s.length;
+      final full = buildSystemPrompt(ctx).length;
+      expect(await chooseTier(ctx, budget: full, cost: chars), PromptTier.full);
+      expect(
+        await chooseTier(ctx, budget: full - 1, cost: chars),
+        PromptTier.compact,
+      );
+      // Nothing smaller exists, so a tiny budget still gets the smallest.
+      expect(await chooseTier(ctx, budget: 1, cost: chars), PromptTier.compact);
     });
 
     test('memories are shed from the end of the list, so the first one '

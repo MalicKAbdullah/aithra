@@ -148,13 +148,9 @@ class DocPreparer extends ChangeNotifier {
       // and no reply running, which holds after the wait above.
       if (!engine.isLoaded(spec, backend)) await _assistant.prepare();
       final pageClock = Stopwatch()..start();
-      final text = await engine.backgroundRun().generate(
-        [
-          EngineTurn('user', readPagePrompt, [image]),
-        ],
-        maxTokens: readPageTokens,
-        temperature: 0,
-      );
+      final text = await engine.backgroundRun().generate([
+        EngineTurn('user', readPagePrompt, [image]),
+      ], temperature: 0);
       // Preempted by a reply: the loop waits for it, then reads again.
       if (text == null) continue;
       await _native.setPageText(doc.id, page['page']! as int, text);

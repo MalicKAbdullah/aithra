@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:core_theme/core_theme.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -30,6 +31,20 @@ final class _Lru<V> {
   }
 }
 
+/// Source tags in a reply ("[lease.pdf · p.2]") that open the passage they
+/// name when tapped, keyed by the tag's exact text.
+class CitationScope extends InheritedWidget {
+  const CitationScope({required this.open, required super.child, super.key});
+
+  final Map<String, VoidCallback> open;
+
+  static CitationScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CitationScope>();
+
+  @override
+  bool updateShouldNotify(CitationScope old) => !mapEquals(open, old.open);
+}
+
 /// Renders a reply's Markdown. A finished message is parsed once and its
 /// blocks cached; a streaming one (with [caret]) is parsed fresh each frame
 /// and never cached, since each frame's text is a one-off prefix. Within it
@@ -39,7 +54,7 @@ final class _Lru<V> {
 /// When [caret] is set (the reply is still streaming) a pulsing dot follows
 /// the last word. The animation is owned by the caller, so the dot keeps its
 /// phase while the text around it rebuilds.
-class MarkdownView extends StatelessWidget {
+class MarkdownView extends StatefulWidget {
   const MarkdownView(this.text, {this.caret, super.key});
 
   final String text;
@@ -48,13 +63,27 @@ class MarkdownView extends StatelessWidget {
   static final _blocks = _Lru<List<MdBlock>>(200);
 
   @override
+  State<MarkdownView> createState() => _MarkdownViewState();
+}
+
+class _MarkdownViewState extends State<MarkdownView> {
+  /// Keeps the stable part of a streaming reply parsed between frames.
+  final _incremental = IncrementalMarkdown();
+
+  @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
     final base = AithraType.body.copyWith(color: c.textPrimary);
-    final blocks = caret == null
-        ? _blocks.get(text, () => parseMarkdown(text))
-        : parseMarkdown(text);
-    return _BlockColumn(blocks: blocks, base: base, colors: c, caret: caret);
+    final text = widget.text;
+    final blocks = widget.caret == null
+        ? MarkdownView._blocks.get(text, () => parseMarkdown(text))
+        : _incremental.parse(text);
+    return _BlockColumn(
+      blocks: blocks,
+      base: base,
+      colors: c,
+      caret: widget.caret,
+    );
   }
 }
 
@@ -506,10 +535,57 @@ class _InlineTextState extends State<_InlineText> {
 
   @override
   void dispose() {
-    for (final r in _links.values) {
+    for (final r in [..._links.values, ..._cites.values]) {
       r.dispose();
     }
     super.dispose();
+  }
+
+  /// Tap handlers for source tags, by tag.
+  final Map<String, TapGestureRecognizer> _cites = {};
+
+  /// [text] with each known source tag as a tappable accent-coloured span.
+  List<InlineSpan> _withCitations(
+    String text,
+    TextStyle style,
+    Map<String, VoidCallback> open,
+    Color accent,
+    double fontSize,
+  ) {
+    final spans = <InlineSpan>[];
+    var from = 0;
+    while (from < text.length) {
+      int? hitAt;
+      String? hit;
+      for (final tag in open.keys) {
+        final at = text.indexOf(tag, from);
+        if (at >= 0 && (hitAt == null || at < hitAt)) {
+          hitAt = at;
+          hit = tag;
+        }
+      }
+      if (hit == null || hitAt == null) break;
+      if (hitAt > from) {
+        spans.add(TextSpan(text: text.substring(from, hitAt), style: style));
+      }
+      spans.add(
+        TextSpan(
+          text: hit,
+          style: style.copyWith(
+            color: accent,
+            fontWeight: FontWeight.w600,
+            fontSize: fontSize - 1.5,
+          ),
+          recognizer: (_cites[hit] ??= TapGestureRecognizer())
+            ..onTap = open[hit],
+        ),
+      );
+      from = hitAt + hit.length;
+    }
+    if (from < text.length) {
+      spans.add(TextSpan(text: text.substring(from), style: style));
+    }
+    return spans;
   }
 
   TapGestureRecognizer _link(String url) =>
@@ -583,9 +659,22 @@ class _InlineTextState extends State<_InlineText> {
         InlineStyle.link => linkStyle,
       };
       if (s.strike) style = style?.merge(strike) ?? strike;
-      children.add(
-        TextSpan(text: s.text, style: style, recognizer: recognizer),
-      );
+      final cites = CitationScope.maybeOf(context)?.open;
+      if (cites != null && cites.isNotEmpty && recognizer == null) {
+        children.addAll(
+          _withCitations(
+            s.text,
+            style ?? const TextStyle(),
+            cites,
+            c.accent,
+            base.fontSize ?? 15,
+          ),
+        );
+      } else {
+        children.add(
+          TextSpan(text: s.text, style: style, recognizer: recognizer),
+        );
+      }
       offset += s.text.length;
     }
     final caret = widget.caret;

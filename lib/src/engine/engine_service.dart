@@ -12,9 +12,12 @@ enum EngineStatus { idle, loading, ready, failed }
 /// A streaming reply. [text] emits chunks as the engine produces them;
 /// [done] completes with the run's metrics once the engine stops.
 class Generation {
-  Generation._(this.text, this._native, this._id);
+  Generation._(this.text, this.thoughts, this._native, this._id);
 
   final Stream<String> text;
+
+  /// The model's reasoning, when the reply was asked to think first.
+  final Stream<String> thoughts;
   late final Future<RunMetrics> done;
   final NativeBridge _native;
   final int _id;
@@ -203,6 +206,9 @@ class EngineService extends ChangeNotifier {
   String? _error;
   int? _contextSize;
 
+  /// The loaded model's published sampler settings.
+  Sampling _sampling = Sampling.gemma;
+
   EngineStatus get status => _status;
   String? get error => _error;
 
@@ -245,9 +251,11 @@ class EngineService extends ChangeNotifier {
           backend: backend.nativeId,
           threads: backend.threads,
           vision: spec.vision,
-          maxTokens: spec.contextTokens,
+          maxTokens: spec.fixedContext ? null : spec.contextTokens,
+          contextSize: spec.contextTokens,
         );
         _loadedKey = key;
+        _sampling = spec.sampling;
         _contextSize = r['contextSize']! as int;
         _status = EngineStatus.ready;
         final result = LoadResult(
@@ -272,21 +280,36 @@ class EngineService extends ChangeNotifier {
   /// Streams a reply from the loaded model. Call [ensureLoaded] first.
   /// [keepContext] is for chat replies: the engine keeps what it processed,
   /// so a next request that extends [turns] prefills only its new turn.
+  /// Without [maxTokens] the reply runs until the model ends its turn or
+  /// the context is full; [temperature] overrides the model's default.
+  /// [thinking] has the model reason first, streamed on
+  /// [Generation.thoughts].
   Generation generate(
     List<EngineTurn> turns, {
-    required int maxTokens,
-    double temperature = 0.7,
+    int? maxTokens,
+    double? temperature,
     bool ignoreEos = false,
     bool keepContext = false,
+    bool thinking = false,
   }) {
     preemptBackground();
     final id = _nextRequest++;
     final controller = StreamController<String>();
+    final thoughts = StreamController<String>();
     final sub = _native
         .eventsOf('token')
         .where((e) => e['requestId'] == id)
         .listen((e) => controller.add(e['text']! as String));
-    final generation = Generation._(controller.stream, _native, id);
+    final thoughtSub = _native
+        .eventsOf('thought')
+        .where((e) => e['requestId'] == id)
+        .listen((e) => thoughts.add(e['text']! as String));
+    final generation = Generation._(
+      controller.stream,
+      thoughts.stream,
+      _native,
+      id,
+    );
     generation.done = _exclusive(() async {
       try {
         // Native code only learns of the request when it is sent; a cancel
@@ -299,9 +322,12 @@ class EngineService extends ChangeNotifier {
           requestId: id,
           turns: turns,
           maxTokens: maxTokens,
-          temperature: temperature,
+          temperature: temperature ?? _sampling.temperature,
+          topK: _sampling.topK,
+          topP: _sampling.topP,
           ignoreEos: ignoreEos,
           keepContext: keepContext,
+          thinking: thinking,
         );
         generation.cancelled = m['cancelled']! as bool;
 
@@ -310,7 +336,11 @@ class EngineService extends ChangeNotifier {
         // Token events are posted before the method result on the same
         // main-thread queue, so all of them have arrived by now.
         await sub.cancel();
+        await thoughtSub.cancel();
         await controller.close();
+        // Nobody has to listen to the reasoning, and close() of a stream
+        // without a listener never completes.
+        unawaited(thoughts.close());
       }
     });
     return generation;
@@ -393,8 +423,8 @@ class BackgroundRun {
   /// app is back.
   Future<String?> generate(
     List<EngineTurn> turns, {
-    required int maxTokens,
-    double temperature = 0.1,
+    int? maxTokens,
+    double temperature = 0,
   }) {
     final e = _engine;
     return e._background(_epoch, () async {
@@ -412,6 +442,8 @@ class BackgroundRun {
           turns: turns,
           maxTokens: maxTokens,
           temperature: temperature,
+          topK: e._sampling.topK,
+          topP: e._sampling.topP,
           ignoreEos: false,
           background: true,
         );

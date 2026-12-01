@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import dev.abdullah.aithra.engine.Embedder
+import dev.abdullah.aithra.engine.TextEmbedder
 import java.util.UUID
 
 /**
@@ -40,6 +41,9 @@ class DocumentStore(private val chat: ChatDb) {
             db.execSQL("CREATE INDEX citations_msg ON citations(msg_id)")
         }
 
+        /** The documents' passages on the live branch of a chat, by message. */
+        const val LIVE_MESSAGE = "(msg_id IS NULL OR msg_id IN (SELECT id FROM messages WHERE arch = 0))"
+
         /** Removes [ids] with their pages, passages, page images and citations. Inside a transaction. */
         fun deleteIn(db: SQLiteDatabase, ids: List<String>) {
             for (id in ids) {
@@ -48,6 +52,8 @@ class DocumentStore(private val chat: ChatDb) {
                 }
                 db.delete("doc_pages", "doc_id = ?", arrayOf(id))
                 db.delete("doc_chunks", "doc_id = ?", arrayOf(id))
+                db.delete("chunk_terms", "doc_id = ?", arrayOf(id))
+                db.delete("chunk_terms_done", "doc_id = ?", arrayOf(id))
                 db.delete("citations", "doc_id = ?", arrayOf(id))
                 db.delete("documents", "id = ?", arrayOf(id))
             }
@@ -60,9 +66,53 @@ class DocumentStore(private val chat: ChatDb) {
         /** Documents sent with messages of [convId] from [fromSeq] on, except [keep]. */
         fun idsFromSeq(db: SQLiteDatabase, convId: String, fromSeq: Int, keep: Set<String>): List<String> =
             db.rawQuery(
-                "SELECT d.id FROM documents d JOIN messages m ON m.id = d.msg_id WHERE m.conv_id = ? AND m.seq >= ?",
+                "SELECT d.id FROM documents d JOIN messages m ON m.id = d.msg_id WHERE m.conv_id = ? AND m.arch = 0 AND m.seq >= ?",
                 arrayOf(convId, fromSeq.toString()),
             ).use { c -> buildList { while (c.moveToNext()) c.getString(0).let { if (it !in keep) add(it) } } }
+    }
+
+    /** Blind index of each passage's words and word pairs, for exact-term search. */
+    fun createPassageTerms(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE chunk_terms(hash INTEGER NOT NULL, doc_id TEXT NOT NULL, ord INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX chunk_terms_hash ON chunk_terms(hash, doc_id)")
+        db.execSQL("CREATE INDEX chunk_terms_doc ON chunk_terms(doc_id, ord)")
+        // Documents whose passages are in the index. Those stored before the
+        // index existed are added in the background (see [backfillPassageTerms]).
+        db.execSQL("CREATE TABLE chunk_terms_done(doc_id TEXT PRIMARY KEY)")
+    }
+
+    /**
+     * Indexes the passages of one document that was stored before the term
+     * index existed; returns how many documents it did (0 once all are in).
+     * One document per call, so the app stays usable while it catches up
+     * and a stop loses nothing.
+     */
+    fun backfillPassageTerms(): Int {
+        val id = readable.rawQuery(
+            "SELECT id FROM documents WHERE id NOT IN (SELECT doc_id FROM chunk_terms_done) LIMIT 1", null,
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: return 0
+        writable.transaction {
+            delete("chunk_terms", "doc_id = ?", arrayOf(id))
+            val stmt = compileStatement("INSERT INTO chunk_terms(hash, doc_id, ord) VALUES(?,?,?)")
+            try {
+                rawQuery("SELECT ord, text FROM doc_chunks WHERE doc_id = ?", arrayOf(id)).use { c ->
+                    while (c.moveToNext()) indexPassageTerms(stmt, id, c.getInt(0), chat.openText(c.getBlob(1)))
+                }
+            } finally {
+                stmt.close()
+            }
+            execSQL("INSERT OR REPLACE INTO chunk_terms_done(doc_id) VALUES(?)", arrayOf<Any>(id))
+        }
+        return 1
+    }
+
+    private fun indexPassageTerms(stmt: android.database.sqlite.SQLiteStatement, docId: String, ord: Int, text: String) {
+        for (term in PassageTerms.terms(text)) {
+            stmt.bindLong(1, chat.termHash(term))
+            stmt.bindString(2, docId)
+            stmt.bindLong(3, ord.toLong())
+            stmt.executeInsert()
+        }
     }
 
     private val readable get() = chat.readableDatabase
@@ -108,6 +158,7 @@ class DocumentStore(private val chat: ChatDb) {
                 put("chars", chars)
                 put("created", now)
             })
+            execSQL("INSERT INTO chunk_terms_done(doc_id) VALUES(?)", arrayOf<Any>(id))
         }
         Log.i(Documents.LOG_TAG, "chunk+store chunks=$chunks ms=${(System.nanoTime() - start) / 1_000_000}")
         return document(id)!!
@@ -118,13 +169,20 @@ class DocumentStore(private val chat: ChatDb) {
         var ord = db.rawQuery("SELECT COALESCE(MAX(ord), -1) + 1 FROM doc_chunks WHERE doc_id = ?", arrayOf(docId))
             .use { c -> c.moveToFirst(); c.getInt(0) }
         val passages = Chunker.chunk(text)
-        for (passage in passages) {
-            db.insertOrThrow("doc_chunks", null, ContentValues().apply {
-                put("doc_id", docId)
-                put("ord", ord++)
-                put("page", page)
-                put("text", chat.sealText(passage))
-            })
+        val stmt = db.compileStatement("INSERT INTO chunk_terms(hash, doc_id, ord) VALUES(?,?,?)")
+        try {
+            for (passage in passages) {
+                db.insertOrThrow("doc_chunks", null, ContentValues().apply {
+                    put("doc_id", docId)
+                    put("ord", ord)
+                    put("page", page)
+                    put("text", chat.sealText(passage))
+                })
+                indexPassageTerms(stmt, docId, ord, passage)
+                ord++
+            }
+        } finally {
+            stmt.close()
         }
         return passages.size
     }
@@ -136,8 +194,7 @@ class DocumentStore(private val chat: ChatDb) {
 
     /**
      * A document as Dart sees it. `unreadPages` are scans waiting for the
-     * vision model; `unreadablePages` are scans past [Documents.MAX_VISION_PAGES]
-     * or ones the model found no text on.
+     * vision model; `unreadablePages` are scans the model found no text on.
      */
     private fun row(c: android.database.Cursor): Map<String, Any?> = mapOf(
         "id" to c.getString(0),
@@ -161,7 +218,7 @@ class DocumentStore(private val chat: ChatDb) {
 
     /** The documents sent in [convId], oldest first. */
     fun ofConversation(convId: String): List<Map<String, Any?>> =
-        readable.rawQuery("SELECT $columns FROM documents WHERE conv_id = ? ORDER BY created", arrayOf(convId))
+        readable.rawQuery("SELECT $columns FROM documents WHERE conv_id = ? AND $LIVE_MESSAGE ORDER BY created", arrayOf(convId))
             .use { c -> buildList { while (c.moveToNext()) add(row(c)) } }
 
     fun attach(convId: String, msgId: Long, ids: List<String>) = writable.transaction {
@@ -232,12 +289,12 @@ class DocumentStore(private val chat: ChatDb) {
         "score" to score,
     )
 
-    /** Passages of [ids] in reading order, as many as [limit]. */
-    fun passagesInOrder(ids: List<String>, limit: Int): List<Map<String, Any?>> {
+    /** Passages of [ids] in reading order. */
+    fun passagesInOrder(ids: List<String>): List<Map<String, Any?>> {
         if (ids.isEmpty()) return emptyList()
         val marks = ids.joinToString(",") { "?" }
         return readable.rawQuery(
-            "SELECT doc_id, ord, page, text FROM doc_chunks WHERE doc_id IN ($marks) ORDER BY doc_id, page, ord LIMIT $limit",
+            "SELECT doc_id, ord, page, text FROM doc_chunks WHERE doc_id IN ($marks) ORDER BY doc_id, page, ord",
             ids.toTypedArray(),
         ).use { c -> buildList { while (c.moveToNext()) add(passage(c, null)) } }
     }
@@ -250,7 +307,7 @@ class DocumentStore(private val chat: ChatDb) {
      * Embeds up to [limit] passages of [ids] that have no vector yet;
      * returns how many (0 once all are done).
      */
-    private fun index(embedder: Embedder, modelPath: String, ids: List<String>, limit: Int): Int {
+    private fun index(embedder: TextEmbedder, modelPath: String, ids: List<String>, limit: Int): Int {
         val pending = readable.rawQuery(
             "SELECT doc_id, ord, text FROM doc_chunks WHERE vec IS NULL AND doc_id IN (${ids.joinToString(",") { "?" }}) LIMIT $limit",
             ids.toTypedArray(),
@@ -273,7 +330,7 @@ class DocumentStore(private val chat: ChatDb) {
      * Embeds up to [limit] passages of document [id] that have no vector
      * yet: `embedded` (0 once all are done), then `indexed` of `total`.
      */
-    fun indexSome(embedder: Embedder, modelPath: String, id: String, limit: Int): Map<String, Int> {
+    fun indexSome(embedder: TextEmbedder, modelPath: String, id: String, limit: Int): Map<String, Int> {
         val embedded = index(embedder, modelPath, listOf(id), limit)
         return readable.rawQuery(
             "SELECT COUNT(vec), COUNT(*) FROM doc_chunks WHERE doc_id = ?",
@@ -298,24 +355,54 @@ class DocumentStore(private val chat: ChatDb) {
         ).use { c -> buildList { while (c.moveToNext()) add(row(c)) } }
 
     /**
-     * The passages of [ids] closest in meaning to [query], best first.
+     * The passages of [ids] that best answer [query], best first: the ones
+     * closest in meaning (when [modelPath] has the embedding model) fused
+     * with the ones holding the query's exact words ([PassageTerms]).
      * Passages not yet embedded are embedded first, so a question asked
-     * right after attaching still searches the whole document.
+     * right after attaching still searches the whole document. With
+     * [perDocument], the passages are ranked within each document, so
+     * several are represented fairly. Every passage that matches is returned,
+     * best first: how many fit is for the caller's token budget to say.
      */
-    fun search(embedder: Embedder, modelPath: String, ids: List<String>, query: String, limit: Int): List<Map<String, Any?>> {
+    fun search(
+        embedder: TextEmbedder,
+        modelPath: String?,
+        ids: List<String>,
+        query: String,
+        perDocument: Boolean,
+    ): List<Map<String, Any?>> {
         if (ids.isEmpty()) return emptyList()
         val start = System.nanoTime()
         var missing = 0
-        while (true) {
-            val n = index(embedder, modelPath, ids, 16)
-            if (n == 0) break
-            missing += n
+        val semantic = if (modelPath == null) emptyList() else {
+            while (true) {
+                val n = index(embedder, modelPath, ids, 16)
+                if (n == 0) break
+                missing += n
+            }
+            semanticRank(embedder, modelPath, ids, query)
         }
-        val indexed = System.nanoTime()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
         val embedded = System.nanoTime()
+        val lexical = lexicalRank(ids, query)
+        val fused = PassageTerms.fuse(listOf(semantic, lexical))
+        val chosen = fused
+        val found = chosen.mapNotNull { key ->
+            passage(key.substringBefore('#'), key.substringAfter('#').toInt())
+        }
+        Log.i(
+            Documents.LOG_TAG,
+            "search embeddedAtQuestion=$missing semanticMs=${(embedded - start) / 1_000_000} " +
+                "lexicalMs=${(System.nanoTime() - embedded) / 1_000_000} semantic=${semantic.size} " +
+                "lexical=${lexical.size} passages=${found.size}",
+        )
+        return found
+    }
+
+    /** Passage keys (`doc#ord`) by cosine similarity to [query], best first. */
+    private fun semanticRank(embedder: TextEmbedder, modelPath: String, ids: List<String>, query: String): List<String> {
+        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
         val marks = ids.joinToString(",") { "?" }
-        val scored = readable.rawQuery(
+        return readable.rawQuery(
             "SELECT doc_id, ord, vec FROM doc_chunks WHERE doc_id IN ($marks) AND vec IS NOT NULL",
             ids.toTypedArray(),
         ).use { c ->
@@ -324,29 +411,49 @@ class DocumentStore(private val chat: ChatDb) {
                     val v = chat.unpackVector(c.getBlob(2))
                     var s = 0f
                     for (i in q.indices) s += q[i] * v[i]
-                    add(Triple(c.getString(0), c.getInt(1), s))
+                    add("${c.getString(0)}#${c.getInt(1)}" to s)
                 }
             }
-        }
-        val found = scored.sortedByDescending { it.third }.take(limit).mapNotNull { (doc, ord, score) ->
-            passage(doc, ord)?.plus("score" to score.toDouble())
-        }
-        val end = System.nanoTime()
-        Log.i(
-            Documents.LOG_TAG,
-            "search embeddedAtQuestion=$missing indexMs=${(indexed - start) / 1_000_000} " +
-                "queryMs=${(embedded - indexed) / 1_000_000} scoreMs=${(end - embedded) / 1_000_000} " +
-                "passages=${scored.size} totalMs=${(end - start) / 1_000_000}",
-        )
-        return found
+        }.sortedByDescending { it.second }.map { it.first }
     }
 
+    /** Passage keys holding the query's words, rarest words weighing most. */
+    private fun lexicalRank(ids: List<String>, query: String): List<String> {
+        val terms = PassageTerms.terms(query).associateBy { chat.termHash(it) }
+        if (terms.isEmpty()) return emptyList()
+        val docMarks = ids.joinToString(",") { "?" }
+        val total = readable.rawQuery("SELECT COUNT(*) FROM doc_chunks WHERE doc_id IN ($docMarks)", ids.toTypedArray())
+            .use { c -> c.moveToFirst(); c.getInt(0) }
+        val matches = HashMap<String, MutableList<String>>()
+        readable.rawQuery(
+            "SELECT hash, doc_id, ord FROM chunk_terms WHERE hash IN (${terms.keys.joinToString(",")}) AND doc_id IN ($docMarks)",
+            ids.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val term = terms[c.getLong(0)] ?: continue
+                matches.getOrPut(term) { mutableListOf() }.add("${c.getString(1)}#${c.getInt(2)}")
+            }
+        }
+        return PassageTerms.rank(matches, total)
+    }
+
+    /**
+     * Records what a reply cited: each cite names a passage (`ord`) or a
+     * page (`page`, 0 for a document without pages), which is stored as its
+     * first passage.
+     */
     fun putCitations(msgId: Long, cites: List<Map<String, Any?>>) = writable.transaction {
         for (cite in cites) {
+            val docId = cite["docId"] as String
+            val ord = cite["ord"] as Int? ?: rawQuery(
+                if (cite["page"] == 0) "SELECT MIN(ord) FROM doc_chunks WHERE doc_id = ?"
+                else "SELECT MIN(ord) FROM doc_chunks WHERE doc_id = ? AND page = ?",
+                if (cite["page"] == 0) arrayOf(docId) else arrayOf(docId, cite["page"].toString()),
+            ).use { c -> c.moveToFirst(); if (c.isNull(0)) null else c.getInt(0) } ?: continue
             insertOrThrow("citations", null, ContentValues().apply {
                 put("msg_id", msgId)
-                put("doc_id", cite["docId"] as String)
-                put("ord", cite["ord"] as Int)
+                put("doc_id", docId)
+                put("ord", ord)
             })
         }
     }
@@ -356,7 +463,7 @@ class DocumentStore(private val chat: ChatDb) {
         readable.rawQuery(
             "SELECT c.msg_id, c.doc_id, c.ord, k.page, d.name FROM citations c " +
                 "JOIN messages m ON m.id = c.msg_id JOIN documents d ON d.id = c.doc_id " +
-                "JOIN doc_chunks k ON k.doc_id = c.doc_id AND k.ord = c.ord WHERE m.conv_id = ? ORDER BY c.rowid",
+                "JOIN doc_chunks k ON k.doc_id = c.doc_id AND k.ord = c.ord WHERE m.conv_id = ? AND m.arch = 0 ORDER BY c.rowid",
             arrayOf(convId),
         ).use { c ->
             buildList {

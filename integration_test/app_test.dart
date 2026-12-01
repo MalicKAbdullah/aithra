@@ -244,7 +244,7 @@ void main() {
       expect(doc['chars'], text.length);
       final first = await native.passage(id, 0);
       expect(first!['text'], startsWith('Line 0 of'));
-      expect((await native.passagesInOrder([id], 50)).length, greaterThan(1));
+      expect((await native.passagesInOrder([id])).length, greaterThan(1));
 
       final user = await native.dbAddMessage(
         convId: convId,

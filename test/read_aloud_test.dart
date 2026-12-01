@@ -133,8 +133,9 @@ void main() {
     );
     final written = buildSystemPrompt(SystemContext(now: DateTime(2026)));
     expect(spoken, contains('read aloud'));
-    expect(spoken, isNot(contains('Use Markdown')));
-    expect(written, contains('Use Markdown'));
+    expect(spoken, contains('No lists, Markdown'));
+    expect(written, isNot(contains('No lists, Markdown')));
+    expect(written, contains('Lead with the answer'));
     expect(
       buildSystemPrompt(
         SystemContext(

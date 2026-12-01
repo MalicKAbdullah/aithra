@@ -646,7 +646,6 @@ class _LineDialogState extends State<_LineDialog> {
               autofocus: true,
               maxLines: 4,
               minLines: 1,
-              maxLength: 160,
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
                 hintText: 'e.g. Prefers metric units',

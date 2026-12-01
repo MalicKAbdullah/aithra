@@ -13,7 +13,10 @@ class DeviceFacts {
   String get headline =>
       '${_s('manufacturer')} ${_s('model')} · Android ${_s('androidRelease')} '
       '(SDK ${_s('sdkInt')}) · SoC ${_s('socManufacturer')} ${_s('socModel')} · '
-      'RAM ${((raw['totalRamMb'] as int? ?? 0) / 1024).toStringAsFixed(1)} GB';
+      'RAM ${switch (raw['totalRamMb'] as int?) {
+        final mb? => '${(mb / 1024).toStringAsFixed(1)} GB',
+        null => '?',
+      }}';
 
   String get app => 'Aithra ${_s('appVersion')} (${_s('appBuild')})';
 }

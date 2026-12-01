@@ -33,12 +33,6 @@ class DocSummarizer extends ChangeNotifier {
   final Assistant _assistant;
   final void Function(String convId) _onPosted;
 
-  /// Tokens one part summary may take.
-  static const int partTokens = 320;
-
-  /// Tokens the final summary may take.
-  static const int summaryTokens = 700;
-
   /// Summaries in progress, by document id.
   final Map<String, SummaryProgress> running = {};
 
@@ -105,7 +99,7 @@ class DocSummarizer extends ChangeNotifier {
       plan = _Plan(
         groups: groupPages([
           for (final c in await measure([for (final p in pages) p.text])) c,
-        ], budget: contextSize - partTokens - instruction),
+        ], budget: contextSize - taskHeadroom(contextSize) - instruction),
         parts: [],
       );
       await _save(doc.id, plan);
@@ -121,12 +115,7 @@ class DocSummarizer extends ChangeNotifier {
           : 'part ${i + 1} of ${plan.groups.length}';
       final text = group.map((p) => p.text.trim()).join('\n\n');
       plan.parts.add(
-        await _step(
-          mapPrompt(doc.name, range, text),
-          partTokens,
-          contextSize,
-          cost,
-        ),
+        await _step(mapPrompt(doc.name, range, text), contextSize, cost),
       );
       await _save(doc.id, plan);
     }
@@ -134,7 +123,7 @@ class DocSummarizer extends ChangeNotifier {
     if (plan.groups.length == 1) return _finish(doc, parts.single);
     // Part summaries that together outgrow the context are combined in
     // rounds until one prompt holds them all.
-    final room = contextSize - summaryTokens;
+    final room = contextSize - taskHeadroom(contextSize);
     while (parts.length > 1 &&
         await cost(reducePrompt(doc.name, parts)) > room) {
       final costs = await measure(parts);
@@ -143,7 +132,6 @@ class DocSummarizer extends ChangeNotifier {
         for (final (from, to) in rounds)
           await _step(
             reducePrompt(doc.name, parts.sublist(from, to + 1)),
-            partTokens,
             contextSize,
             cost,
           ),
@@ -151,12 +139,7 @@ class DocSummarizer extends ChangeNotifier {
     }
     return _finish(
       doc,
-      await _step(
-        reducePrompt(doc.name, parts),
-        summaryTokens,
-        contextSize,
-        cost,
-      ),
+      await _step(reducePrompt(doc.name, parts), contextSize, cost),
     );
   }
 
@@ -190,7 +173,6 @@ class DocSummarizer extends ChangeNotifier {
   /// free and starts over whenever a chat reply takes the engine first.
   Future<String> _step(
     String prompt,
-    int maxTokens,
     int contextSize,
     Future<int> Function(String) cost,
   ) async {
@@ -201,7 +183,7 @@ class DocSummarizer extends ChangeNotifier {
         text: prompt,
         tokens: await cost(prompt),
       ),
-      room: contextSize - maxTokens,
+      room: contextSize - taskHeadroom(contextSize),
       cost: cost,
     );
     final engine = _assistant.engine;
@@ -217,11 +199,9 @@ class DocSummarizer extends ChangeNotifier {
       // A reload preempts background work, so it only happens when Android
       // took the model back.
       if (!engine.isLoaded(spec, backend)) await _ready();
-      final out = await engine.backgroundRun().generate(
-        [EngineTurn('user', fitted.text)],
-        maxTokens: maxTokens,
-        temperature: 0.2,
-      );
+      final out = await engine.backgroundRun().generate([
+        EngineTurn('user', fitted.text),
+      ], temperature: 0.2);
       if (out != null) return out.trim();
     }
   }

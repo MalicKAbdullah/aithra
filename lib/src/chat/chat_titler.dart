@@ -5,7 +5,6 @@ import '../model_output.dart';
 /// Until it answers, the chat is named after its first message
 /// ([titleFrom]).
 abstract final class ChatTitler {
-  static const int maxTokens = 32;
   static const int maxWords = 6;
   static const int maxChars = 48;
 

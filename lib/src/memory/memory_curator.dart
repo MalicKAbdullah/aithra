@@ -26,6 +26,12 @@ String _showProfile(ProfileText profile) => [
   ],
 ].join('\n');
 
+/// [text] cut to what a model's context can read beside its instructions:
+/// a quarter of it, counting a character as a token, which no tokenizer
+/// exceeds.
+String clipToContext(String text, int contextTokens) =>
+    clipChars(text.trim(), contextTokens ~/ 4);
+
 /// Whitespace runs as one space, so a quote copied across a line break
 /// still counts as copied.
 String _squash(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -34,11 +40,6 @@ String _squash(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 String? _line(Object? v) {
   if (v is! String) return null;
   final line = oneLine(v);
-  if (line == null ||
-      line.length < MemoryPolicy.minChars ||
-      line.length > MemoryPolicy.maxChars) {
-    return null;
-  }
   return line;
 }
 
@@ -70,9 +71,6 @@ class GateVerdict {
 /// and then nothing else runs. The model never sees the reply, so nothing
 /// the assistant said or saw in an image can become a memory.
 abstract final class MemoryGate {
-  static const int maxTokens = 48;
-  static const int maxMessageChars = 1500;
-
   static const String _instruction =
       'You decide whether a message a user sent to their assistant says '
       'something about the user that the assistant should remember in '
@@ -94,11 +92,14 @@ abstract final class MemoryGate {
       'Reply with JSON only: {"keep": "none"} or '
       '{"keep": "stated|asked|implied", "quote": "..."}';
 
-  static List<EngineTurn> prompt(String message) => [
+  static List<EngineTurn> prompt(
+    String message, {
+    required int contextTokens,
+  }) => [
     const EngineTurn('system', _instruction),
     EngineTurn(
       'user',
-      'Message:\n"""\n${clipChars(message.trim(), maxMessageChars)}\n"""',
+      'Message:\n"""\n${clipToContext(message, contextTokens)}\n"""',
     ),
   ];
 
@@ -117,11 +118,7 @@ abstract final class MemoryGate {
     final quote = json['quote'];
     if (kind == null || quote is! String) return null;
     final q = _squash(quote);
-    if (q.length < MemoryPolicy.minChars ||
-        q.length > maxMessageChars ||
-        !_squash(message).contains(q)) {
-      return null;
-    }
+    if (q.isEmpty || !_squash(message).contains(q)) return null;
     return GateVerdict(kind, q);
   }
 }
@@ -137,8 +134,6 @@ class SectionRewrite {
 /// belongs to: it corrects, merges or extends existing lines and adds a
 /// line only when nothing covers it.
 abstract final class ProfileRewriter {
-  static const int maxTokens = 400;
-
   static const String _instruction =
       'You keep a short profile of the user that their private assistant '
       'reads at the start of every chat. Its sections:\n'
@@ -149,13 +144,14 @@ abstract final class ProfileRewriter {
       'or adds to it, merge lines that say the same thing, and add a line '
       'only when no line covers it. Copy every other line exactly. Each line '
       'is one short phrase in the third person, such as "Lives in Oslo", in '
-      'the language of the user\'s words. At most {cap} lines.\n'
+      'the language of the user\'s words.\n'
       'Reply with JSON only: {"section": "{names}", "items": ["..."]}';
 
   static List<EngineTurn> prompt({
     required ProfileText profile,
     required String words,
     required MemoryOrigin origin,
+    required int contextTokens,
   }) {
     final how = origin == MemoryOrigin.asked
         ? 'The user asked the assistant to remember this'
@@ -165,13 +161,12 @@ abstract final class ProfileRewriter {
         'system',
         _instruction
             .replaceFirst('{sections}', _sectionList())
-            .replaceFirst('{cap}', '${MemoryPolicy.sectionCap}')
             .replaceFirst('{names}', _sectionNames()),
       ),
       EngineTurn(
         'user',
         'Profile:\n${_showProfile(profile)}\n\n$how:\n"""\n'
-            '${clipChars(words.trim(), MemoryGate.maxMessageChars)}\n"""',
+            '${clipToContext(words, contextTokens)}\n"""',
       ),
     ];
   }
@@ -197,9 +192,6 @@ abstract final class ProfileRewriter {
     if (!_distinct(items)) return null;
     final old = profile[section]!;
     if (items.length > old.length + 1) return null;
-    if (items.length > MemoryPolicy.sectionCap && items.length > old.length) {
-      return null;
-    }
     final changed = old.where((t) => !items.contains(t)).length;
     if (changed > MemoryPolicy.maxChanged) return null;
     return SectionRewrite(section, items);
@@ -209,8 +201,6 @@ abstract final class ProfileRewriter {
 /// Turns words that only hint at something lasting into one suggested
 /// profile line, which the user accepts or dismisses.
 abstract final class SuggestionWriter {
-  static const int maxTokens = 80;
-
   static const String _instruction =
       "Write what the user's words suggest about them as one short profile "
       'line in the third person, such as "Enjoys hiking", in the language of '
@@ -218,19 +208,20 @@ abstract final class SuggestionWriter {
       '{sections}\n'
       'Reply with JSON only: {"section": "{names}", "text": "..."}';
 
-  static List<EngineTurn> prompt(String words) => [
-    EngineTurn(
-      'system',
-      _instruction
-          .replaceFirst('{sections}', _sectionList())
-          .replaceFirst('{names}', _sectionNames()),
-    ),
-    EngineTurn(
-      'user',
-      'Words:\n"""\n'
-          '${clipChars(words.trim(), MemoryGate.maxMessageChars)}\n"""',
-    ),
-  ];
+  static List<EngineTurn> prompt(String words, {required int contextTokens}) =>
+      [
+        EngineTurn(
+          'system',
+          _instruction
+              .replaceFirst('{sections}', _sectionList())
+              .replaceFirst('{names}', _sectionNames()),
+        ),
+        EngineTurn(
+          'user',
+          'Words:\n"""\n'
+              '${clipToContext(words, contextTokens)}\n"""',
+        ),
+      ];
 
   static (ProfileSection, String)? parse(String raw) {
     final json = jsonObjectIn(raw);
@@ -248,7 +239,6 @@ abstract final class SuggestionWriter {
 /// about the user.
 abstract final class MemoryTidier {
   static const int batch = 12;
-  static const int maxTokens = 640;
 
   static const String _instruction =
       'You are sorting notes an assistant kept about its user into a profile '
@@ -261,7 +251,7 @@ abstract final class MemoryTidier {
       'mood), still naming the section it would belong to. Merge notes that '
       'say the same thing into one line, and fold in an existing line '
       '(p1, p2, ...) that says the same thing. Lines are short phrases in '
-      'the third person, in the language of the notes, at most {cap} per '
+      'the third person, in the language of the notes'
       'section.\n'
       'Reply with JSON only: {"keep": [{"section": "{names}", "text": "...", '
       '"from": ["n1", "p1"]}], "set_aside": [{"from": "n2", "section": '
@@ -276,7 +266,6 @@ abstract final class MemoryTidier {
       'system',
       _instruction
           .replaceFirst('{sections}', _sectionList())
-          .replaceFirst('{cap}', '${MemoryPolicy.sectionCap}')
           .replaceAll('{names}', _sectionNames()),
     ),
     EngineTurn(
@@ -349,11 +338,6 @@ abstract final class MemoryTidier {
       setAside.add((note: id, section: section));
     }
     if (seenNotes.length != notes.length) return null;
-    for (final s in ProfileSection.values) {
-      if (after[s]! > MemoryPolicy.sectionCap && after[s]! > sizes[s]!) {
-        return null;
-      }
-    }
     return (keep: keep, setAside: setAside);
   }
 }

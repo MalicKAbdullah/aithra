@@ -239,4 +239,36 @@ void main() {
     }
     expect(watch.elapsedMilliseconds, lessThan(3000));
   });
+
+  group('incremental parse of a growing reply', () {
+    const samples = [
+      '# Trip plan\n\nHere is a **two-day** route.\n\n| Day | Walk |\n|:--|:--|\n'
+          '| 1 | Catbells |\n\n- [x] Book\n- [ ] Pack\n  and a layer\n'
+          '1. First\n2. Second\n\n> Weather changes.\n> Check before.',
+      r'Roots of $ax^2$ are'
+          '\n\n\$\$\nx = \\frac{a}{b}\n\n\$\$\n\n'
+          '```plot\n{"fn":["x"]}\n\n```\n\nand done.',
+      'An equation:\n\n\\[\nx = 1\n\n+ 2\n\\]\n\nand then more text.',
+      '````md\n```python\nprint("hi")\n\n```\n````\n\n```chart\n{"a":1}\n```\nDone.',
+    ];
+
+    test('equals a full parse at every prefix', () {
+      for (final sample in samples) {
+        final inc = IncrementalMarkdown();
+        for (var n = 0; n <= sample.length; n++) {
+          final text = sample.substring(0, n);
+          expect(
+            inc.parse(text).map(describeBlock).toList(),
+            parseMarkdown(text).map(describeBlock).toList(),
+            reason: 'prefix $n of ${sample.length}: "$text"',
+          );
+        }
+      }
+    });
+
+    test('a text that is not an extension starts over', () {
+      final inc = IncrementalMarkdown()..parse('One\n\nTwo\n\nThr');
+      expect(inc.parse('Other').map(describeBlock), ['p:Other']);
+    });
+  });
 }

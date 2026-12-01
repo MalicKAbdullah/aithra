@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../chat/chat_models.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
+import 'direct_intro.dart';
 import '../screens/settings_screen.dart';
 import '../screens/voice_note_screen.dart';
 import 'aithra_mark.dart';
@@ -426,6 +427,10 @@ class _ChatRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (info.direct) ...const [
+                  SizedBox(width: AppSpacing.sm),
+                  DirectPill(),
+                ],
                 if (replying) ...[
                   const SizedBox(width: AppSpacing.sm),
                   queued

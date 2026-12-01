@@ -91,15 +91,13 @@ class VoiceNoteRunner extends ChangeNotifier {
           text: text,
           tokens: await cost(text),
         ),
-        room: engine.contextSize! - ChatSession.replyTokens,
+        room: engine.contextSize! - replyHeadroom(engine.contextSize!),
         cost: cost,
       );
       if (run != _run) return;
-      final g = _generation = engine.generate(
-        [EngineTurn('user', fitted.text)],
-        maxTokens: ChatSession.replyTokens,
-        temperature: 0.3,
-      );
+      final g = _generation = engine.generate([
+        EngineTurn('user', fitted.text),
+      ], temperature: 0.3);
       await for (final chunk in g.text) {
         if (run == _run) output.add(chunk);
       }

@@ -94,10 +94,11 @@ class EngineHost(private val context: Context) {
                     backend = args["backend"] as String,
                     vision = args["vision"] as Boolean,
                     maxTokens = args["maxTokens"] as Int?,
+                    contextSize = args["contextSize"] as Int,
                     cacheDir = EngineCache.dir(context).path,
                     nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
                 )
-                "llamacpp" -> LlamaEngine(path, args["threads"] as Int, args["maxTokens"] as Int)
+                "llamacpp" -> LlamaEngine(path, args["threads"] as Int, args["contextSize"] as Int)
                 else -> throw IllegalArgumentException("Unknown runtime $runtime")
             }
         } finally {
@@ -120,7 +121,12 @@ class EngineHost(private val context: Context) {
         return result
     }
 
-    fun generate(requestId: Long, request: GenerateRequest, onText: (String) -> Boolean): Map<String, Any?> {
+    fun generate(
+        requestId: Long,
+        request: GenerateRequest,
+        onText: (String) -> Boolean,
+        onThought: (String) -> Unit,
+    ): Map<String, Any?> {
         try {
             val current = engine ?: throw IllegalStateException("No model is loaded")
             synchronized(lock) {
@@ -132,7 +138,7 @@ class EngineHost(private val context: Context) {
             }
             val sampler = RssSampler().also { it.start() }
             val stats = try {
-                current.generate(request, onText)
+                current.generate(request, onText, onThought)
             } finally {
                 sampler.stop()
             }

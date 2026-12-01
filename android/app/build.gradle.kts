@@ -118,6 +118,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // A real XmlPullParser for DocxText on the JVM; Android's is a stub there.
     testImplementation("net.sf.kxml:kxml2:2.3.0")
+    // Runs ChatDb's SQLite migrations and queries on the JVM, where the
+    // Android framework is otherwise a stub.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
 
     // integration_test pins these through the debug runtime classpath, and
     // AGP resolves the test classpath consistently with it.

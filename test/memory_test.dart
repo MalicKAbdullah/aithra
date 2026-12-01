@@ -11,6 +11,7 @@ import 'package:aithra/src/memory/memory_curator.dart';
 import 'package:aithra/src/memory/memory_keeper.dart';
 import 'package:aithra/src/memory/memory_store.dart';
 import 'package:aithra/src/memory/profile.dart';
+import 'package:aithra/src/memory/relatedness.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
@@ -76,6 +77,7 @@ class FakeModel extends NativeBridge with FakeReplies {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
     'contextSize': 4096,
     'loadMs': 1.0,
@@ -87,11 +89,14 @@ class FakeModel extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) async {
     final kind = kindOf(turns);
     prompts.add((kind, turns));
@@ -108,6 +113,17 @@ class FakeModel extends NativeBridge with FakeReplies {
 
   @override
   Future<void> cancel(int requestId) async {}
+
+  /// What unrelated texts score under the fake embedding model; null while
+  /// the phone has too few messages to say.
+  Calibration? calibration = const Calibration(
+    query: NullFit(0.1, 0.05),
+    doc: NullFit(0.3, 0.1),
+    n: 1000,
+  );
+
+  @override
+  Future<Calibration?> relatedness(String modelPath) async => calibration;
 
   @override
   Future<List<Float32List>> embed(
@@ -274,7 +290,10 @@ void main() {
     });
 
     test('the prompt holds only the user\'s message', () {
-      final turns = MemoryGate.prompt('What watch am I wearing?');
+      final turns = MemoryGate.prompt(
+        'What watch am I wearing?',
+        contextTokens: 8192,
+      );
       expect(turns, hasLength(2));
       expect(turns.last.text, contains('What watch am I wearing?'));
     });
@@ -382,28 +401,20 @@ void main() {
       expect(parse({'section': 'about', 'items': <String>[]}), isNull);
     });
 
-    test('never grows a section past the cap, but keeps one the user grew', () {
-      final full = [for (var i = 0; i < 8; i++) 'Line $i'];
+    test('a section may grow as long as it adds one line at a time', () {
+      final many = [for (var i = 0; i < 12; i++) 'Line $i'];
       expect(
         parse({
           'section': 'interests',
-          'items': [...full, 'Line 8'],
-        }, profile(interests: full)),
-        isNull,
-      );
-      final grown = [for (var i = 0; i < 10; i++) 'Line $i'];
-      expect(
-        parse({
-          'section': 'interests',
-          'items': [...grown.take(9), 'Line nine, updated'],
-        }, profile(interests: grown)),
+          'items': [...many, 'Line 12'],
+        }, profile(interests: many)),
         isNotNull,
       );
       expect(
         parse({
           'section': 'interests',
-          'items': [...grown, 'Line 10'],
-        }, profile(interests: grown)),
+          'items': [...many, 'Line 12', 'Line 13'],
+        }, profile(interests: many)),
         isNull,
       );
     });
@@ -413,6 +424,7 @@ void main() {
         profile: current,
         words: 'We moved to Bergen',
         origin: MemoryOrigin.stated,
+        contextTokens: 8192,
       );
       expect(turns.last.text, contains('  - Lives in Oslo'));
       expect(turns.last.text, contains('projects:\n  (empty)'));
@@ -468,7 +480,7 @@ void main() {
     });
 
     test('rejects a note left out, used twice or unknown, a line folded in '
-        'twice, a line made only of old lines, and a section past the cap', () {
+        'twice, a line made only of old lines', () {
       Map<String, Object> keep(List<String> from, [String s = 'about']) => {
         'section': s,
         'text': 'Some line',
@@ -531,21 +543,6 @@ void main() {
       ]) {
         expect(parse(json), isNull, reason: '$json');
       }
-      final full = {...sizes}..[ProfileSection.work] = 8;
-      expect(
-        MemoryTidier.parse(
-          jsonEncode({
-            'keep': [
-              keep(['n1', 'n2', 'n3'], 'work'),
-            ],
-            'set_aside': <Object>[],
-          }),
-          notes: notes,
-          lines: lines,
-          sizes: full,
-        ),
-        isNull,
-      );
     });
   });
 
@@ -672,7 +669,7 @@ void main() {
       expect(await h.learn('Another weekend of fell walking!'), isNull);
       expect(h.memories.suggested.single.text, 'Enjoys fell walking');
       expect(h.memories.count, 0);
-      expect((await h.keeper.forPrompt('hello', rank: false)).stable, isEmpty);
+      expect((await h.keeper.forPrompt('hello')).stable, isEmpty);
 
       final update = await h.learn('More fell walking this Sunday');
       expect(update, isNotNull);
@@ -796,8 +793,8 @@ void main() {
   });
 
   group('into a chat', () {
-    test('About and Preferences first, then the rest by section, then old '
-        'notes not tidied yet', () async {
+    test('only About and Preferences go in the system prompt; the rest '
+        'never ride along without the embedding model', () async {
       final h = await Harness.start(
         docs: {
           'memories': [
@@ -810,36 +807,87 @@ void main() {
       await h.memories.add(ProfileSection.preferences, 'Metric units');
       await h.memories.add(ProfileSection.work, 'Nurse');
       await h.memories.add(ProfileSection.about, 'Name is Sam');
-      expect((await h.keeper.forPrompt('hi', rank: true)).stable, [
-        'Name is Sam',
-        'Metric units',
-        'Nurse',
+      final lines = await h.keeper.forPrompt('hi');
+      expect(lines.stable, ['Name is Sam', 'Metric units']);
+      expect(lines.related, isEmpty);
+    });
+
+    /// A profile whose interests are about machine learning, and one
+    /// unrelated line, with vectors as an embedding model would give them.
+    Future<Harness> mlProfile() async {
+      final h = await Harness.start(embedder: true);
+      await h.memories.add(ProfileSection.about, 'Name is Sam');
+      await h.memories.add(ProfileSection.preferences, 'Metric units');
+      await h.memories.add(ProfileSection.interests, 'Machine learning');
+      await h.memories.add(ProfileSection.interests, 'The singularity');
+      await h.memories.add(ProfileSection.work, 'Bakes bread for a living');
+      h.model.vectors['Name is Sam'] = unit([0, 0, 1]);
+      h.model.vectors['Metric units'] = unit([0, 0.2, 1]);
+      h.model.vectors['Machine learning'] = unit([1, 0.3, 0]);
+      h.model.vectors['The singularity'] = unit([1, 0.2, 0.1]);
+      h.model.vectors['Bakes bread for a living'] = unit([0, 1, 0.1]);
+      return h;
+    }
+
+    test('a single line qualifies when the question is about it', () async {
+      final h = await Harness.start(embedder: true);
+      await h.memories.add(ProfileSection.work, 'Writing a thesis on tides');
+      h.model.vectors['Writing a thesis on tides'] = unit([1, 0, 0]);
+      h.model.vectors['Help with my thesis'] = unit([1, 0.2, 0]);
+      h.model.vectors['Tell me a joke'] = unit([0, 1, 0.1]);
+      expect((await h.keeper.forPrompt('Help with my thesis')).related, [
+        'Writing a thesis on tides',
+      ]);
+      expect((await h.keeper.forPrompt('Tell me a joke')).related, isEmpty);
+    });
+
+    test('two lines qualify one at a time', () async {
+      final h = await Harness.start(embedder: true);
+      await h.memories.add(ProfileSection.work, 'Writing a thesis on tides');
+      await h.memories.add(ProfileSection.interests, 'Chess');
+      h.model.vectors['Writing a thesis on tides'] = unit([1, 0, 0]);
+      h.model.vectors['Chess'] = unit([0, 1, 0]);
+      h.model.vectors['Best opening for white?'] = unit([0.1, 1, 0]);
+      expect((await h.keeper.forPrompt('Best opening for white?')).related, [
         'Chess',
-        'Building a shed',
-        'Old note',
       ]);
     });
 
-    test('with many lines, picks those closest to the message but keeps '
-        'section order', () async {
+    test('before the phone can measure unrelated scores, no line rides '
+        'along', () async {
       final h = await Harness.start(embedder: true);
-      await h.memories.add(ProfileSection.about, 'Name is Sam');
-      for (var i = 0; i < 12; i++) {
-        await h.memories.add(ProfileSection.interests, 'Interest $i');
-        h.model.vectors['Interest $i'] = unit([0, 1, 0]);
-      }
-      await h.memories.add(ProfileSection.work, 'Bakes bread for a living');
-      h.model.vectors['Bakes bread for a living'] = unit([1, 0, 0]);
-      h.model.vectors['How long to proof dough?'] = unit([1, 0.1, 0]);
-      final lines = await h.keeper.forPrompt(
-        'How long to proof dough?',
-        rank: true,
+      h.model.calibration = null;
+      await h.memories.add(ProfileSection.work, 'Writing a thesis on tides');
+      h.model.vectors['Writing a thesis on tides'] = unit([1, 0, 0]);
+      h.model.vectors['Help with my thesis'] = unit([1, 0.2, 0]);
+      expect(
+        (await h.keeper.forPrompt('Help with my thesis')).related,
+        isEmpty,
       );
-      // The picks change with each message, so they ride with it and the
-      // system prompt keeps only what stays.
-      expect(lines.stable, ['Name is Sam']);
-      expect(lines.related.first, 'Bakes bread for a living');
-      expect(lines.related, hasLength(MemoryKeeper.picked));
+    });
+
+    test('a joke request pulls in no interests', () async {
+      final h = await mlProfile();
+      h.model.vectors['Tell me a joke'] = unit([0, 0.1, 0.9]);
+      final lines = await h.keeper.forPrompt('Tell me a joke');
+      expect(lines.stable, ['Name is Sam', 'Metric units']);
+      expect(lines.related, isEmpty);
+    });
+
+    test('a question about their interest includes it', () async {
+      final h = await mlProfile();
+      h.model.vectors['Explain backprop simply'] = unit([1, 0.2, 0]);
+      final lines = await h.keeper.forPrompt('Explain backprop simply');
+      expect(lines.related, contains('Machine learning'));
+      expect(lines.related, isNot(contains('Bakes bread for a living')));
+    });
+
+    test('a follow-up keeps the subject of the turn before it', () async {
+      final h = await mlProfile();
+      const turns = 'Explain backprop simply\nand in more depth?';
+      h.model.vectors[turns] = unit([1, 0.25, 0]);
+      final lines = await h.keeper.forPrompt(turns);
+      expect(lines.related, contains('Machine learning'));
     });
   });
 
@@ -987,11 +1035,7 @@ void main() {
       h.model.whileGenerating = (_) => h.engine.preemptBackground();
       await h.catchUp();
       expect(h.memories.tidying, isTrue);
-      expect((await h.keeper.forPrompt('hi', rank: false)).stable, [
-        'Old note 1',
-        'Old note 2',
-        'Old note 3',
-      ]);
+      expect((await h.keeper.forPrompt('hi')).stable, isEmpty);
       h.model.whileGenerating = null;
       await h.catchUp();
       expect(h.memories.tidying, isFalse);
