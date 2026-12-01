@@ -292,19 +292,31 @@ Future<({String text, int tokens})> fitTurnContext({
   required int room,
   required Future<int> Function(String text) cost,
 }) async {
-  var r = related;
-  var m = recalled;
-  while (r.isNotEmpty || m.isNotEmpty) {
-    final text = buildTurnContext(related: r, recalled: m);
-    final tokens = await cost(text);
-    if (tokens <= room) return (text: text, tokens: tokens);
-    if (m.isNotEmpty) {
-      m = m.sublist(0, m.length - 1);
+  // Dropping more never costs more, so the fewest drops that fit is found
+  // by halving instead of measuring every smaller block in turn.
+  String build(int drops) {
+    final fromRecalled = drops < recalled.length ? drops : recalled.length;
+    final fromRelated = drops - fromRecalled;
+    return buildTurnContext(
+      related: related.sublist(0, related.length - fromRelated),
+      recalled: recalled.sublist(0, recalled.length - fromRecalled),
+    );
+  }
+
+  Future<int> tokensOf(String text) async => text.isEmpty ? 0 : cost(text);
+
+  var lo = 0;
+  var hi = related.length + recalled.length;
+  while (lo < hi) {
+    final mid = (lo + hi) ~/ 2;
+    if (await tokensOf(build(mid)) <= room) {
+      hi = mid;
     } else {
-      r = r.sublist(0, r.length - 1);
+      lo = mid + 1;
     }
   }
-  return (text: '', tokens: 0);
+  final text = build(lo);
+  return (text: text, tokens: await tokensOf(text));
 }
 
 /// Prompt tokens per UTF-8 byte when nothing has been measured: tokenizers
@@ -362,6 +374,57 @@ Future<PromptMessage> fitMessage(
     fitted = newest.withText(text, await cost(text));
   }
   return fitted;
+}
+
+/// [text] with its start replaced by a marker so that about [keepChars]
+/// characters remain: the end of a reply is what a continuation must pick
+/// up from.
+String clipHead(String text, int keepChars) {
+  final skipped = text.length - keepChars;
+  return "[… the first $skipped characters of this reply are left out to fit "
+      "the model's memory …]\n\n${text.substring(skipped)}";
+}
+
+/// The prompt messages for continuing a reply that filled the context:
+/// [messages] ends with the user's question, the reply and the hidden
+/// continue turn. The question and the continue turn are kept, and the
+/// reply keeps its most recent part (by [cost], the real token count) so
+/// that all three fit in [room] tokens and the model continues the text it
+/// actually wrote. Throws [ReplyFailure] when nothing of the reply fits.
+Future<List<PromptMessage>> fitContinuation(
+  List<PromptMessage> messages, {
+  required int room,
+  required Future<int> Function(String text) cost,
+}) async {
+  final n = messages.length;
+  final ask = n >= 3 ? messages[n - 3] : null;
+  final reply = messages[n - 2];
+  final cont = messages[n - 1];
+  final replyRoom = room - cont.tokens - (ask?.tokens ?? 0);
+  if (replyRoom <= 0) {
+    throw const ReplyFailure(
+      "The question and the reply fill the model's memory, so there is no "
+      'room to continue. Start a new chat and ask for the rest.',
+      ErrorAction.newChat,
+    );
+  }
+  if (reply.tokens <= replyRoom) return messages;
+  var keep = reply.text.length;
+  var fitted = reply;
+  while (fitted.tokens > replyRoom) {
+    final proportional = (keep * replyRoom / fitted.tokens).floor();
+    keep = proportional < keep ? proportional : keep - 1;
+    if (keep <= 0) {
+      throw const ReplyFailure(
+        "The reply is too long for the model's memory to continue. Start a "
+        'new chat and ask for the rest.',
+        ErrorAction.newChat,
+      );
+    }
+    final text = clipHead(reply.text, keep);
+    fitted = reply.withText(text, await cost(text));
+  }
+  return [...messages.take(n - 2), fitted, cont];
 }
 
 /// Keeps the newest messages that fit in [contextTokens] minus room for the

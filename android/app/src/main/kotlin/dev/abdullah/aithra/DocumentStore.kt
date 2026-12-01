@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import dev.abdullah.aithra.engine.Embedder
+import dev.abdullah.aithra.engine.TextEmbedder
 import java.util.UUID
 
 /**
@@ -275,7 +276,7 @@ class DocumentStore(private val chat: ChatDb) {
      * Embeds up to [limit] passages of [ids] that have no vector yet;
      * returns how many (0 once all are done).
      */
-    private fun index(embedder: Embedder, modelPath: String, ids: List<String>, limit: Int): Int {
+    private fun index(embedder: TextEmbedder, modelPath: String, ids: List<String>, limit: Int): Int {
         val pending = readable.rawQuery(
             "SELECT doc_id, ord, text FROM doc_chunks WHERE vec IS NULL AND doc_id IN (${ids.joinToString(",") { "?" }}) LIMIT $limit",
             ids.toTypedArray(),
@@ -298,7 +299,7 @@ class DocumentStore(private val chat: ChatDb) {
      * Embeds up to [limit] passages of document [id] that have no vector
      * yet: `embedded` (0 once all are done), then `indexed` of `total`.
      */
-    fun indexSome(embedder: Embedder, modelPath: String, id: String, limit: Int): Map<String, Int> {
+    fun indexSome(embedder: TextEmbedder, modelPath: String, id: String, limit: Int): Map<String, Int> {
         val embedded = index(embedder, modelPath, listOf(id), limit)
         return readable.rawQuery(
             "SELECT COUNT(vec), COUNT(*) FROM doc_chunks WHERE doc_id = ?",
@@ -332,7 +333,7 @@ class DocumentStore(private val chat: ChatDb) {
      * represented fairly.
      */
     fun search(
-        embedder: Embedder,
+        embedder: TextEmbedder,
         modelPath: String?,
         ids: List<String>,
         query: String,
@@ -371,7 +372,7 @@ class DocumentStore(private val chat: ChatDb) {
     }
 
     /** Passage keys (`doc#ord`) by cosine similarity to [query], best first. */
-    private fun semanticRank(embedder: Embedder, modelPath: String, ids: List<String>, query: String): List<String> {
+    private fun semanticRank(embedder: TextEmbedder, modelPath: String, ids: List<String>, query: String): List<String> {
         val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
         val marks = ids.joinToString(",") { "?" }
         return readable.rawQuery(

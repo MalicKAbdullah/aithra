@@ -94,6 +94,79 @@ void main() {
       );
     });
 
+    test('continuing a reply that filled the context keeps the question and '
+        'the end of the reply', () async {
+      // Context 8192, a quarter kept free, system 900, question 60: the
+      // reply that filled the rest is larger than what is left.
+      const context = 8192;
+      final room = context - replyHeadroom(context) - 900;
+      final reply = List.generate(6000, (i) => 'w${i % 10}').join();
+      Future<int> cost(String t) async => t.length ~/ 3;
+      final messages = [
+        msg(0, 'What is a ferry timetable?', tokens: 60, user: true),
+        msg(1, reply, tokens: 6000, user: false),
+        msg(2, continuePrompt, tokens: 50, user: true),
+      ];
+      final fitted = await fitContinuation(messages, room: room, cost: cost);
+      expect(fitted.map((m) => m.seq), [0, 1, 2]);
+      expect(fitted.first.text, 'What is a ferry timetable?');
+      // It is the end of the reply that is kept, so the model carries on
+      // from the real text.
+      expect(fitted[1].text, endsWith(reply.substring(reply.length - 500)));
+      expect(fitted[1].text, startsWith('[… the first'));
+      expect(fitted.fold(0, (n, m) => n + m.tokens), lessThanOrEqualTo(room));
+      // The old planner kept only the hidden turn here.
+      final plan = planPrompt(
+        system: 's',
+        history: messages,
+        contextTokens: context,
+        headroomTokens: replyHeadroom(context),
+        systemTokens: 900,
+        overheadTokens: 0,
+      );
+      expect(plan.messages.length, 1);
+    });
+
+    test('a continuation with no room for the question fails clearly', () {
+      final messages = [
+        msg(0, 'q', tokens: 900, user: true),
+        msg(1, 'a' * 100, tokens: 100, user: false),
+        msg(2, continuePrompt, tokens: 50, user: true),
+      ];
+      expect(
+        fitContinuation(messages, room: 1000, cost: (t) async => t.length),
+        throwsA(isA<ReplyFailure>()),
+      );
+    });
+
+    test(
+      'fitting the turn context measures a logarithmic number of times',
+      () async {
+        var calls = 0;
+        Future<int> cost(String t) async {
+          calls++;
+          return t.length;
+        }
+
+        final recalled = [
+          for (var i = 0; i < 512; i++)
+            RecalledMessage(fromUser: true, text: 'message number $i'),
+        ];
+        final full = buildTurnContext(related: const [], recalled: recalled);
+        final fit = await fitTurnContext(
+          related: const [],
+          recalled: recalled,
+          room: full.length ~/ 3,
+          cost: cost,
+        );
+        expect(fit.tokens, lessThanOrEqualTo(full.length ~/ 3));
+        expect(fit.text, contains('message number 0'));
+        expect(fit.text, isNot(contains('message number 511')));
+        // 512 items: about ten halvings and a final measure, not 512 passes.
+        expect(calls, lessThan(16));
+      },
+    );
+
     test('summarize once another turn would pass 80% of the context', () {
       expect(shouldSummarize(usedTokens: 2300, contextTokens: 4096), isTrue);
       expect(shouldSummarize(usedTokens: 2200, contextTokens: 4096), isFalse);

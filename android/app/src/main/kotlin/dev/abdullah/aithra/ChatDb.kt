@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import dev.abdullah.aithra.engine.Embedder
+import dev.abdullah.aithra.engine.TextEmbedder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
@@ -40,8 +41,11 @@ import javax.crypto.spec.SecretKeySpec
  * (`arch = 0`). Every read of the conversation sees only `arch = 0`; the
  * user message's `version` is its ord among its branches, like a reply's.
  */
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7) {
     private companion object {
+        /** SQLite's limit on bound variables in one statement on older Android versions. */
+        const val SQLITE_VARIABLES = 500
+
         /** Enough for two lines of preview after Markdown is stripped. */
         const val PREVIEW_CHARS = 240
 
@@ -118,10 +122,11 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         db.execSQL(
             """CREATE TABLE branches(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, conv_id TEXT NOT NULL, seq INTEGER NOT NULL,
-                ord INTEGER NOT NULL, docs TEXT NOT NULL DEFAULT '')""",
+                ord INTEGER NOT NULL, docs TEXT NOT NULL DEFAULT '', owner INTEGER NOT NULL DEFAULT 0)""",
         )
         db.execSQL("CREATE INDEX branches_conv_seq ON branches(conv_id, seq)")
         documents.createPassageTerms(db)
+        createRecallNull(db)
     }
 
     private fun createSearchTables(db: SQLiteDatabase) {
@@ -152,6 +157,31 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         if (oldVersion < 4) addFindPrivateAndVersions(db)
         if (oldVersion < 5) DocumentStore.createTables(db)
         if (oldVersion < 6) addDirectBranchesAndPassageTerms(db)
+        if (oldVersion == 6) {
+            addBranchOwners(db)
+            createRecallNull(db)
+        }
+    }
+
+    /** What unrelated messages score for each embedding model (see [Relatedness]). */
+    private fun createRecallNull(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS recall_null(model TEXT PRIMARY KEY, center REAL NOT NULL, scale REAL NOT NULL, doc_center REAL NOT NULL, doc_scale REAL NOT NULL, n INTEGER NOT NULL)")
+    }
+
+    /**
+     * Version 7: each branch records which history it hangs off (`owner`: 0
+     * for the live chat, else the archived branch holding the messages
+     * before it). A branch made earlier, at a later position, than another
+     * that was archived after it (with an earlier position) hangs off that
+     * one: its prefix moved into it. Rows from version 6 are given that
+     * owner.
+     */
+    private fun addBranchOwners(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE branches ADD COLUMN owner INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "UPDATE branches SET owner = COALESCE((SELECT y.id FROM branches y WHERE y.conv_id = branches.conv_id " +
+                "AND y.id > branches.id AND y.seq < branches.seq ORDER BY y.id LIMIT 1), 0)",
+        )
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -335,7 +365,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
     private val messageColumns =
         "id, seq, role, content, images, created, stats, tokens, tokens_model, version, " +
             "(CASE WHEN role = 'user' " +
-            "THEN (SELECT COUNT(*) FROM branches b WHERE b.conv_id = messages.conv_id AND b.seq = messages.seq) " +
+            "THEN (SELECT COUNT(*) FROM branches b WHERE b.conv_id = messages.conv_id AND b.seq = messages.seq AND b.owner = 0) " +
             "ELSE (SELECT COUNT(*) FROM message_versions v WHERE v.conv_id = messages.conv_id AND v.seq = messages.seq AND v.arch = 0) END)"
 
     /** The newest [limit] messages with seq < [beforeSeq], newest first. */
@@ -369,7 +399,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
             // edit), a reply the versions archived there (a regenerate).
             val (version, versionCount) = rawQuery(
                 if (role == "user") {
-                    "SELECT COALESCE(MAX(ord), -1) + 1, COUNT(*) + 1 FROM branches WHERE conv_id = ? AND seq = ?"
+                    "SELECT COALESCE(MAX(ord), -1) + 1, COUNT(*) + 1 FROM branches WHERE conv_id = ? AND seq = ? AND owner = 0"
                 } else {
                     "SELECT COALESCE(MAX(ord), -1) + 1, COUNT(*) + 1 FROM message_versions WHERE conv_id = ? AND seq = ? AND arch = 0"
                 },
@@ -481,7 +511,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
             // A branch's message at its root seq is the version it archived.
             db.rawQuery(
                 "SELECT b.ord, m.content, m.stats, m.created FROM branches b " +
-                    "JOIN messages m ON m.arch = b.id AND m.seq = b.seq WHERE b.conv_id = ? AND b.seq = ?",
+                    "JOIN messages m ON m.arch = b.id AND m.seq = b.seq WHERE b.conv_id = ? AND b.seq = ? AND b.owner = 0",
                 arrayOf(convId, seq.toString()),
             )
         } else {
@@ -572,6 +602,12 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
             put("ord", ord)
             put("docs", docs.joinToString(","))
         })
+        // Branches archived at later positions hung off the prefix that now
+        // moves into this one, so they belong to it, not to the live chat.
+        db.execSQL(
+            "UPDATE branches SET owner = ? WHERE conv_id = ? AND owner = 0 AND seq > ? AND id != ?",
+            arrayOf<Any>(branchId, convId, seq, branchId),
+        )
         db.execSQL(
             "DELETE FROM vectors WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ? AND seq >= ? AND arch = 0)",
             arrayOf<Any>(convId, seq),
@@ -592,13 +628,15 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
     /** Brings branch [ord] at [seq] back to life; the live one is archived in its place. */
     private fun selectBranch(db: SQLiteDatabase, convId: String, seq: Int, liveRootId: Long, liveOrd: Int, ord: Int) {
         val (target, docs) = db.rawQuery(
-            "SELECT id, docs FROM branches WHERE conv_id = ? AND seq = ? AND ord = ?",
+            "SELECT id, docs FROM branches WHERE conv_id = ? AND seq = ? AND ord = ? AND owner = 0",
             arrayOf(convId, seq.toString(), ord.toString()),
         ).use { c -> check(c.moveToFirst()) { "No version $ord at $seq" }; c.getLong(0) to c.getString(1) }
         archiveLive(db, convId, seq, liveRootId, liveOrd)
         db.execSQL("UPDATE messages SET arch = 0 WHERE conv_id = ? AND arch = ?", arrayOf<Any>(convId, target))
         db.execSQL("UPDATE message_versions SET arch = 0 WHERE conv_id = ? AND arch = ?", arrayOf<Any>(convId, target))
         db.delete("branches", "id = ?", arrayOf(target.toString()))
+        // The branches that hung off the restored history are live siblings again.
+        db.execSQL("UPDATE branches SET owner = 0 WHERE conv_id = ? AND owner = ?", arrayOf<Any>(convId, target))
         val restored = db.rawQuery(
             "SELECT id, conv_id, content FROM messages WHERE conv_id = ? AND seq >= ? AND arch = 0",
             arrayOf(convId, seq.toString()),
@@ -766,7 +804,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
      * Embeds up to [limit] messages that have no vector yet, newest first;
      * returns how many it stored (0 once everything is indexed).
      */
-    fun indexVectors(embedder: Embedder, modelPath: String, limit: Int): Int {
+    fun indexVectors(embedder: TextEmbedder, modelPath: String, limit: Int): Int {
         val pending = readableDatabase.rawQuery(
             "SELECT m.id, m.conv_id, m.content FROM messages m LEFT JOIN vectors v ON v.msg_id = m.id " +
                 "JOIN conversations c ON c.id = m.conv_id " +
@@ -800,22 +838,22 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
     }
 
     /**
-     * Past messages from other conversations closest in meaning to [query],
-     * most similar first, those that stand out for this query (see
-     * [rankAndLoad]). The embedding model reads as much of a message as its
-     * own context holds.
+     * Past messages from other conversations related to [query], most
+     * similar first: those whose similarity is beyond what unrelated
+     * messages reach (see [Relatedness]). The embedding model reads as much
+     * of a message as its own context holds.
      */
-    fun recall(embedder: Embedder, modelPath: String, query: String, excludeConv: String?): List<Map<String, Any?>> {
+    fun recall(embedder: TextEmbedder, modelPath: String, query: String, excludeConv: String?): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
         val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
-        return rankAndLoad(q, excludeConv)
+        return rankAndLoad(embedder, modelPath, q, excludeConv)
     }
 
-    /** Messages whose meaning matches [query], best first, one per conversation. */
-    fun searchMessages(embedder: Embedder, modelPath: String, query: String): List<Map<String, Any?>> {
+    /** Messages related to [query], best first, one per conversation. */
+    fun searchMessages(embedder: TextEmbedder, modelPath: String, query: String): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
         val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
-        return rankAndLoad(q, null).distinctBy { it["convId"] }
+        return rankAndLoad(embedder, modelPath, q, null).distinctBy { it["convId"] }
     }
 
     /** How many messages have a vector, of all messages. */
@@ -828,38 +866,112 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         mapOf("indexed" to c.getInt(0), "total" to c.getInt(1))
     }
 
+    private fun modelKey(modelPath: String) = java.io.File(modelPath).name
+
     /**
-     * The stored messages that stand out for [q]: those whose similarity
-     * exceeds the mean of all similarities by more than their spread, best
-     * first. What counts as related is read off this query's own scores
-     * rather than a fixed cutoff, so a query that resembles nothing finds
-     * nothing.
+     * What unrelated messages score against queries, for [modelPath]'s
+     * embedding model: sampled from this store's own messages (each used as
+     * a query against the vectors of other chats) and kept until the store
+     * has doubled, since the sample size and the threshold grow with it.
      */
-    private fun rankAndLoad(q: FloatArray, excludeConv: String?): List<Map<String, Any?>> {
-        val scored = vectors()
-            .asSequence()
-            .filter { it.convId != excludeConv && it.v.size == q.size }
-            .map { it to dot(q, it.v) }
-            .toList()
-        if (scored.size < 2) return emptyList()
-        val mean = scored.sumOf { it.second.toDouble() } / scored.size
-        val spread = Math.sqrt(scored.sumOf { (it.second - mean) * (it.second - mean) } / scored.size)
-        val top = scored.filter { it.second > mean + spread }.sortedByDescending { it.second }
-        val db = readableDatabase
-        return top.mapNotNull { (vec, score) ->
-            db.rawQuery(
-                "SELECT conv_id, role, content, created FROM messages WHERE id = ?",
-                arrayOf(vec.msgId.toString()),
-            ).use { c ->
-                if (!c.moveToFirst()) null else mapOf(
-                    "convId" to c.getString(0),
-                    "role" to c.getString(1),
-                    "content" to openText(c.getBlob(2)),
-                    "created" to c.getLong(3),
-                    "score" to score.toDouble(),
-                )
+    private fun nullFit(embedder: TextEmbedder, modelPath: String, all: List<Vec>): Calibration? {
+        if (all.size < 2) return null
+        val key = modelKey(modelPath)
+        val stored = readableDatabase.rawQuery(
+            "SELECT center, scale, doc_center, doc_scale, n FROM recall_null WHERE model = ?", arrayOf(key),
+        ).use { c ->
+            if (c.moveToFirst()) Calibration(Relatedness.NullFit(c.getDouble(0), c.getDouble(1)), Relatedness.NullFit(c.getDouble(2), c.getDouble(3)), c.getInt(4)) else null
+        }
+        if (stored != null && all.size < stored.n * 2) return stored
+        val fit = sampleNull(embedder, modelPath, all) ?: return stored
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO recall_null(model, center, scale, doc_center, doc_scale, n) VALUES(?,?,?,?,?,?)",
+            arrayOf<Any>(key, fit.query.center, fit.query.scale, fit.doc.center, fit.doc.scale, fit.n),
+        )
+        return fit
+    }
+
+    /** What unrelated pairs score: a query against a message, and a message against a message. */
+    class Calibration(val query: Relatedness.NullFit, val doc: Relatedness.NullFit, val n: Int)
+
+    /**
+     * The calibration of [modelPath]'s embedding model for this store, or
+     * null while there are too few messages to tell what unrelated looks
+     * like. Runs on the embedding thread.
+     */
+    fun relatedness(embedder: TextEmbedder, modelPath: String): Map<String, Any?>? {
+        val fit = nullFit(embedder, modelPath, vectors()) ?: return null
+        return mapOf(
+            "center" to fit.query.center, "scale" to fit.query.scale,
+            "docCenter" to fit.doc.center, "docScale" to fit.doc.scale, "n" to fit.n,
+        )
+    }
+
+    private fun sampleNull(embedder: TextEmbedder, modelPath: String, all: List<Vec>): Calibration? {
+        val q = Relatedness.sampleSize(all.size).coerceAtMost(all.size)
+        val step = all.size.toDouble() / q
+        val picked = (0 until q).map { all[(it * step).toInt()] }
+        val texts = messageTexts(picked.map { it.msgId })
+        val usable = picked.filter { texts[it.msgId]?.isNotBlank() == true }
+        if (usable.isEmpty()) return null
+        val queries = embedder.embed(modelPath, usable.map { Embedder.query(texts.getValue(it.msgId).trim()) })
+        var count = 0
+        var docCount = 0
+        val sims = FloatArray(usable.size * all.size)
+        val docSims = FloatArray(usable.size * all.size)
+        for ((i, s) in usable.withIndex()) {
+            for (other in all) {
+                if (other.convId == s.convId || other.v.size != queries[i].size) continue
+                sims[count++] = dot(queries[i], other.v)
+                docSims[docCount++] = dot(s.v, other.v)
             }
         }
+        return if (count == 0) null else Calibration(Relatedness.fit(sims.copyOf(count)), Relatedness.fit(docSims.copyOf(docCount)), all.size)
+    }
+
+    /** Decrypted text of the messages [ids], in as few queries as the SQLite variable limit allows. */
+    private fun messageTexts(ids: List<Long>): Map<Long, String> {
+        val out = HashMap<Long, String>(ids.size)
+        for (chunk in ids.chunked(SQLITE_VARIABLES)) {
+            readableDatabase.rawQuery(
+                "SELECT id, content FROM messages WHERE id IN (${chunk.joinToString(",") { "?" }})",
+                chunk.map { it.toString() }.toTypedArray(),
+            ).use { c -> while (c.moveToNext()) out[c.getLong(0)] = openText(c.getBlob(1)) }
+        }
+        return out
+    }
+
+    /**
+     * The stored messages related to [q]: those whose similarity exceeds the
+     * threshold for this many candidates (see [Relatedness]), best first. A
+     * query that resembles nothing finds nothing; until enough messages
+     * exist to tell what unrelated looks like, nothing is related.
+     */
+    private fun rankAndLoad(embedder: TextEmbedder, modelPath: String, q: FloatArray, excludeConv: String?): List<Map<String, Any?>> {
+        val all = vectors()
+        val fit = nullFit(embedder, modelPath, all) ?: return emptyList()
+        val candidates = all.filter { it.convId != excludeConv && it.v.size == q.size }
+        if (candidates.isEmpty()) return emptyList()
+        val threshold = Relatedness.threshold(fit.query, candidates.size)
+        val top = candidates.map { it to dot(q, it.v) }.filter { it.second > threshold }.sortedByDescending { it.second }
+        if (top.isEmpty()) return emptyList()
+        val rows = HashMap<Long, Map<String, Any?>>(top.size)
+        for (chunk in top.chunked(SQLITE_VARIABLES)) {
+            readableDatabase.rawQuery(
+                "SELECT id, conv_id, role, content, created FROM messages WHERE id IN (${chunk.joinToString(",") { "?" }})",
+                chunk.map { it.first.msgId.toString() }.toTypedArray(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    rows[c.getLong(0)] = mapOf(
+                        "convId" to c.getString(1),
+                        "role" to c.getString(2),
+                        "content" to openText(c.getBlob(3)),
+                        "created" to c.getLong(4),
+                    )
+                }
+            }
+        }
+        return top.mapNotNull { (vec, score) -> rows[vec.msgId]?.plus("score" to score.toDouble()) }
     }
 
     private fun dot(a: FloatArray, b: FloatArray): Float {
@@ -910,7 +1022,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         val findMs = (System.nanoTime() - t5) / 1e6
         val q = FloatArray(Embedder.DIMS) { if (it == 0) 1f else 0f }
         val t3 = System.nanoTime()
-        rankAndLoad(q, null)
+        vectors().maxOfOrNull { if (it.v.size == q.size) dot(q, it.v) else 0f }
         val recallMs = (System.nanoTime() - t3) / 1e6
         deleteConversation(conv)
         return mapOf(

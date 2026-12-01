@@ -381,6 +381,9 @@ class NativeChannels(
                     call.argument<String>("query")!!,
                 )
             }
+            "db.relatedness" -> onEmbed(result) {
+                db.relatedness(embedder, call.argument<String>("modelPath")!!)
+            }
             "db.vectorStatus" -> onDb(result) { db.vectorStatus() }
             "embed.texts" -> onEmbed(result) {
                 val query = call.argument<Boolean>("query")!!

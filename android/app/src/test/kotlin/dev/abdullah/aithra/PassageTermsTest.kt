@@ -35,4 +35,21 @@ class PassageTermsTest {
         val matches = mapOf("4471" to listOf("doc#7"))
         assertEquals(listOf("doc#7"), PassageTerms.rank(matches, 50))
     }
+
+    @Test
+    fun theUnrelatedThresholdRisesWithTheNumberOfCandidates() {
+        val fit = Relatedness.NullFit(0.2, 0.1)
+        assertTrue(Relatedness.threshold(fit, 20_000) > Relatedness.threshold(fit, 1_000))
+        // About 4.75 sigma for a thousand candidates (tail 1e-6).
+        assertEquals(0.2 + 4.7534 * 0.1, Relatedness.threshold(fit, 1_000), 0.001)
+    }
+
+    @Test
+    fun aRelatedPairDoesNotMoveTheUnrelatedFit() {
+        val samples = FloatArray(1001) { 0.2f + (it % 21 - 10) * 0.01f }
+        samples[0] = 0.95f
+        val fit = Relatedness.fit(samples)
+        assertEquals(0.2, fit.center, 0.01)
+        assertTrue(fit.scale < 0.15)
+    }
 }

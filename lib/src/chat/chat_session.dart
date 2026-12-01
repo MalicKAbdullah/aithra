@@ -621,9 +621,12 @@ class ChatSession extends ChangeNotifier {
         fitted.tokens + docTokens + turnContext.tokens,
       );
       messages.last = newest;
+      final prompt = continuing == null
+          ? messages
+          : await fitContinuation(messages, room: room, cost: counted.cost);
       final plan = planPrompt(
         system: system,
-        history: messages,
+        history: prompt,
         contextTokens: contextSize,
         headroomTokens: replyHeadroom(contextSize),
         systemTokens: systemTokens,
@@ -1185,6 +1188,9 @@ class ChatSession extends ChangeNotifier {
   Future<void> edit(ChatMessage message, String text) async {
     if (busy || message.role != Role.user) return;
     final docs = attachments[message.id] ?? const <DocInfo>[];
+    // A message with nothing left in it would leave the archived branch
+    // without a live message to page from.
+    if (text.trim().isEmpty && message.imageIds.isEmpty && docs.isEmpty) return;
     await _native.dbBranchFrom(_conversation!.id, message.seq);
     _messages.removeWhere((m) => m.seq >= message.seq);
     notices.removeWhere((s, _) => s >= message.seq);

@@ -6,6 +6,11 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.Executor
 
+/** Something that turns texts into unit vectors; the seam that lets search be tested without a model. */
+interface TextEmbedder {
+    fun embed(modelPath: String, texts: List<String>): List<FloatArray>
+}
+
 /**
  * Sentence embeddings from EmbeddingGemma through llama.cpp, for cross-chat
  * recall. The model loads on first use and is freed after a minute without
@@ -13,7 +18,7 @@ import java.util.concurrent.Executor
  * the idle release included, runs on [executor], so none of them waits on
  * another thread (least of all the main thread).
  */
-class Embedder(private val executor: Executor) {
+class Embedder(private val executor: Executor) : TextEmbedder {
     private var handle = 0L
     private var path: String? = null
     private val main = Handler(Looper.getMainLooper())
@@ -26,7 +31,7 @@ class Embedder(private val executor: Executor) {
     }
 
     /** Unit vectors of [DIMS] floats, one per text. Call on [executor]. */
-    fun embed(modelPath: String, texts: List<String>): List<FloatArray> {
+    override fun embed(modelPath: String, texts: List<String>): List<FloatArray> {
         main.removeCallbacks(freeIdle)
         if (path != modelPath) {
             ModelFormat.require(java.io.File(modelPath), "llamacpp")

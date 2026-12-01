@@ -113,6 +113,17 @@ class FakeModel extends NativeBridge with FakeReplies {
   @override
   Future<void> cancel(int requestId) async {}
 
+  /// What unrelated texts score under the fake embedding model; null while
+  /// the phone has too few messages to say.
+  Calibration? calibration = const Calibration(
+    query: NullFit(0.1, 0.05),
+    doc: NullFit(0.3, 0.1),
+    n: 1000,
+  );
+
+  @override
+  Future<Calibration?> relatedness(String modelPath) async => calibration;
+
   @override
   Future<List<Float32List>> embed(
     String modelPath,
@@ -816,6 +827,43 @@ void main() {
       h.model.vectors['Bakes bread for a living'] = unit([0, 1, 0.1]);
       return h;
     }
+
+    test('a single line qualifies when the question is about it', () async {
+      final h = await Harness.start(embedder: true);
+      await h.memories.add(ProfileSection.work, 'Writing a thesis on tides');
+      h.model.vectors['Writing a thesis on tides'] = unit([1, 0, 0]);
+      h.model.vectors['Help with my thesis'] = unit([1, 0.2, 0]);
+      h.model.vectors['Tell me a joke'] = unit([0, 1, 0.1]);
+      expect((await h.keeper.forPrompt('Help with my thesis')).related, [
+        'Writing a thesis on tides',
+      ]);
+      expect((await h.keeper.forPrompt('Tell me a joke')).related, isEmpty);
+    });
+
+    test('two lines qualify one at a time', () async {
+      final h = await Harness.start(embedder: true);
+      await h.memories.add(ProfileSection.work, 'Writing a thesis on tides');
+      await h.memories.add(ProfileSection.interests, 'Chess');
+      h.model.vectors['Writing a thesis on tides'] = unit([1, 0, 0]);
+      h.model.vectors['Chess'] = unit([0, 1, 0]);
+      h.model.vectors['Best opening for white?'] = unit([0.1, 1, 0]);
+      expect((await h.keeper.forPrompt('Best opening for white?')).related, [
+        'Chess',
+      ]);
+    });
+
+    test('before the phone can measure unrelated scores, no line rides '
+        'along', () async {
+      final h = await Harness.start(embedder: true);
+      h.model.calibration = null;
+      await h.memories.add(ProfileSection.work, 'Writing a thesis on tides');
+      h.model.vectors['Writing a thesis on tides'] = unit([1, 0, 0]);
+      h.model.vectors['Help with my thesis'] = unit([1, 0.2, 0]);
+      expect(
+        (await h.keeper.forPrompt('Help with my thesis')).related,
+        isEmpty,
+      );
+    });
 
     test('a joke request pulls in no interests', () async {
       final h = await mlProfile();

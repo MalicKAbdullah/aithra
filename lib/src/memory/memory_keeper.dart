@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -68,9 +67,6 @@ class MemoryKeeper {
   final MemoryStore _memories;
   final ModelManager _models;
   final SettingsStore _settings;
-
-  /// Cosine similarity at which two lines say the same thing.
-  static const double sameMeaning = 0.9;
 
   /// Why the last background pass failed, shown on the Memory screen;
   /// null once one succeeds.
@@ -261,9 +257,13 @@ class MemoryKeeper {
             for (final s in _memories.suggested) s.text,
           ]);
     if (path != null && vectors == null) return null;
-    bool same(String other) => vectors == null
+    // Two lines say the same thing when they are as close as the embedding
+    // model puts texts that are the same; until the phone has enough
+    // messages to measure that, only literally equal lines are.
+    final calibration = path == null ? null : await _native.relatedness(path);
+    bool same(String other) => vectors == null || calibration == null
         ? _norm(other) == _norm(text)
-        : _dot(vectors[text]!, vectors[other]!) >= sameMeaning;
+        : _dot(vectors[text]!, vectors[other]!) >= calibration.docThreshold;
     if (_memories.items.any((i) => same(i.text))) return null;
     final again = _memories.suggested.where((s) => same(s.text)).firstOrNull;
     if (again == null) {
@@ -357,12 +357,13 @@ class MemoryKeeper {
   /// rides with that message rather than in the system prompt, which stays
   /// the same from turn to turn so the engine can keep the conversation.
   ///
-  /// A line bears on the message when the message is closer to it than the
-  /// line is to the rest of the profile, by more than that spread: the
-  /// profile's other lines measure what "unrelated" looks like to this
-  /// embedding model, so no fixed similarity or count decides. With no
-  /// embedding model, or no other line to measure against, none qualify;
-  /// none at all is the usual outcome.
+  /// A line bears on the message when their similarity is beyond what the
+  /// embedding model gives unrelated texts on this phone (see
+  /// [Calibration]): the message, embedded as a query, against the line,
+  /// embedded as a document, like with like. One line or many, no fixed
+  /// similarity or count decides. With no embedding model, or before enough
+  /// messages exist to measure, none qualify; none at all is the usual
+  /// outcome.
   Future<({List<String> stable, List<String> related})> forPrompt(
     String message,
   ) async {
@@ -380,9 +381,12 @@ class MemoryKeeper {
     if (rest.isEmpty || path == null || message.trim().isEmpty) {
       return (stable: stable, related: const <String>[]);
     }
-    final all = [...stable, ...rest];
+    final calibration = await _native.relatedness(path);
+    if (calibration == null) {
+      return (stable: stable, related: const <String>[]);
+    }
     final missing = [
-      for (final t in all)
+      for (final t in rest)
         if (!_vectors.containsKey(t)) t,
     ];
     if (missing.isNotEmpty) {
@@ -392,21 +396,14 @@ class MemoryKeeper {
       }
     }
     final query = (await _native.embed(path, [message], query: true)).single;
-    final related = <String>[];
-    for (final line in rest) {
-      final own = _vectors[line]!;
-      final others = [
-        for (final t in all)
-          if (t != line) _dot(own, _vectors[t]!),
-      ];
-      if (others.length < 2) continue;
-      final mean = others.reduce((a, b) => a + b) / others.length;
-      final variance =
-          others.fold(0.0, (v, x) => v + (x - mean) * (x - mean)) /
-          others.length;
-      if (_dot(query, own) > mean + sqrt(variance)) related.add(line);
-    }
-    return (stable: stable, related: related);
+    final threshold = calibration.queryThreshold;
+    return (
+      stable: stable,
+      related: [
+        for (final line in rest)
+          if (_dot(query, _vectors[line]!) > threshold) line,
+      ],
+    );
   }
 
   static double _dot(Float32List a, Float32List b) {

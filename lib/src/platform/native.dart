@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../memory/relatedness.dart';
+
 import 'package:flutter/services.dart';
 
 /// One message as the engines receive it.
@@ -336,6 +338,18 @@ class NativeBridge {
     String modelPath,
     String query,
   ) => _rows('db.searchMessages', {'modelPath': modelPath, 'query': query});
+
+  /// What the embedding model at [modelPath] scores for unrelated texts in
+  /// this phone's messages, or null while there are too few messages to
+  /// tell (see [Calibration]).
+  Future<Calibration?> relatedness(String modelPath) async {
+    final m = _optMap(
+      await _channel.invokeMethod<Object?>('db.relatedness', {
+        'modelPath': modelPath,
+      }),
+    );
+    return m == null ? null : Calibration.fromMap(m);
+  }
 
   /// Unit vectors for [texts] from the embedding model at [modelPath],
   /// embedded as search queries or as documents to be found.
