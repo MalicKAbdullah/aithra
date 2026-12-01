@@ -12,7 +12,7 @@ void main() {
 
     test('the weights and the cache both count', () {
       final e4b = catalog.firstWhere((m) => m.id == 'gemma4-e4b');
-      final fits = (residentBytes(e4b) / (1024 * 1024)).ceil();
+      final fits = (residentBytes(e4b)! / (1024 * 1024)).ceil();
       expect(recommendFor(fits).id, 'gemma4-e4b');
       expect(recommendFor(fits - 1).id, 'gemma4-e2b');
     });

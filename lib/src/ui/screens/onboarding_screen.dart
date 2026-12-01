@@ -259,14 +259,17 @@ class _Download extends StatelessWidget {
 
   Widget _page(BuildContext context, Services s) {
     final suggested = s.models.recommended;
-    final ramGb = ((s.models.totalRamMb ?? 0) / 1024).round();
+    final memory = switch (s.models.totalRamMb) {
+      final mb? => ' (${(mb / 1024).round()} GB of memory)',
+      null => '',
+    };
     return _Page(
       hero: const _HeroIcon(Icons.download_rounded),
       title: 'Download its brain',
       body: suggested == null
           ? 'Aithra needs a model file.'
-          : 'Aithra needs a model file. ${suggested.name} fits this phone '
-                '($ramGb GB of memory) best. The download continues if you '
+          : 'Aithra needs a model file. ${suggested.name} fits this phone'
+                '$memory best. The download continues if you '
                 'leave the app; once it finishes, Aithra tunes itself to '
                 "your phone's chip. Other sizes are a tap away.",
       extra: Column(

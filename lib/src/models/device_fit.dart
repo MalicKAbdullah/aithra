@@ -10,22 +10,27 @@ bool exceedsRam(int fileBytes, int ramMb) =>
     fileBytes > ramMb * 1024 * 1024 * ramWarnShare;
 
 /// Bytes [m] needs resident to run: its weights and the key and value
-/// caches of its context, where the catalog knows their cost.
-int residentBytes(ModelSpec m) =>
-    m.sizeBytes + (m.kvBytesPerToken ?? 0) * m.contextTokens;
+/// caches of its context; null when the catalog does not know the cache
+/// cost, so its footprint cannot be judged.
+int? residentBytes(ModelSpec m) => switch (m.kvBytesPerToken) {
+  final kv? => m.sizeBytes + kv * m.contextTokens,
+  null => null,
+};
 
 /// The most capable catalog chat model that fits in the memory the phone
-/// has free right now ([availRamMb]): the largest whose [residentBytes]
-/// fit; the smallest chat model when none does, as nothing smaller exists.
+/// has free right now ([availRamMb]): the largest whose known
+/// [residentBytes] fit; the smallest chat model when none does, as nothing
+/// smaller exists.
 ModelSpec recommendFor(int availRamMb) {
   final chat = [
     for (final m in catalog)
       if (m.kind == ModelKind.chat && !m.experimental) m,
   ]..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
-  return chat.firstWhere(
-    (m) => residentBytes(m) <= availRamMb * 1024 * 1024,
-    orElse: () => chat.last,
-  );
+  final free = availRamMb * 1024 * 1024;
+  for (final m in chat) {
+    if (residentBytes(m) case final bytes? when bytes <= free) return m;
+  }
+  return chat.last;
 }
 
 /// The context to load an imported model with: what it was trained for,
