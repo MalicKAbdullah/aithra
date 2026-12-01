@@ -251,7 +251,8 @@ class EngineService extends ChangeNotifier {
           backend: backend.nativeId,
           threads: backend.threads,
           vision: spec.vision,
-          maxTokens: spec.contextTokens,
+          maxTokens: spec.fixedContext ? null : spec.contextTokens,
+          contextSize: spec.contextTokens,
         );
         _loadedKey = key;
         _sampling = spec.sampling;

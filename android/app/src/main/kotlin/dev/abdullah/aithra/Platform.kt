@@ -125,6 +125,20 @@ object Media {
      * template, an architecture llama.cpp cannot read). Importing is never
      * blocked on RAM; the caller warns.
      */
+    /**
+     * The header summary kept beside an imported GGUF [file]; an import from
+     * before headers were read gets it written now.
+     */
+    fun sidecarOf(file: File): File? {
+        if (!file.name.endsWith(".gguf", ignoreCase = true)) return null
+        val sidecar = File(file.path + SIDECAR_SUFFIX)
+        if (!sidecar.exists()) {
+            val info = file.inputStream().use { GgufHeader.read(it) }
+            sidecar.writeText(org.json.JSONObject(ggufMap(info)).toString())
+        }
+        return sidecar
+    }
+
     private fun ggufMap(info: GgufInfo) = mapOf(
         "name" to info.name,
         "architecture" to info.architecture,
@@ -155,6 +169,9 @@ object Media {
             return fail("$name is not a valid GGUF file (${e.message}).")
         }
         out["gguf"] = ggufMap(info)
+        if (info.contextLength == null) {
+            return fail("This file does not say how much context the model supports, so Aithra cannot size it for this phone.")
+        }
         if (!info.hasChatTemplate) {
             return fail("This file has no chat format, so Aithra can't hold a conversation with it.")
         }
@@ -170,7 +187,7 @@ object Media {
      * as `import` events. Imports live apart from catalog downloads so a
      * file named like a catalog model can neither replace nor hide one.
      */
-    fun importModel(context: Context, uri: Uri, contextTokens: Int?): String {
+    fun importModel(context: Context, uri: Uri): String {
         val name = displayName(context, uri).replace('/', '_')
         require(MODEL_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
             "$name is not a model file. Aithra runs .litertlm and .gguf files."
@@ -206,9 +223,7 @@ object Media {
             // What the header said, kept for the model's name and context.
             if (name.endsWith(".gguf", ignoreCase = true)) {
                 val info = context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it) }
-                File(target.path + SIDECAR_SUFFIX).writeText(
-                    org.json.JSONObject(ggufMap(info) + ("contextTokens" to contextTokens)).toString(),
-                )
+                File(target.path + SIDECAR_SUFFIX).writeText(org.json.JSONObject(ggufMap(info)).toString())
             }
         } finally {
             partial.delete()

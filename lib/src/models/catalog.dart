@@ -1,3 +1,5 @@
+import 'device_fit.dart';
+
 /// Which inference runtime runs a model file.
 enum Runtime {
   /// LiteRT-LM (`.litertlm`), Google's on-device runtime for Gemma.
@@ -77,6 +79,9 @@ class Sampling {
   }
 }
 
+/// The context an imported LiteRT-LM bundle is loaded with.
+const int importedLiteRtContext = 4096;
+
 /// A model Aithra knows how to download and run.
 class ModelSpec {
   const ModelSpec({
@@ -91,6 +96,7 @@ class ModelSpec {
     required this.backends,
     required this.vision,
     required this.contextTokens,
+    this.fixedContext = false,
     this.experimental = false,
     this.kind = ModelKind.chat,
     this.sampling = Sampling.gemma,
@@ -122,7 +128,12 @@ class ModelSpec {
   /// token for E2B and 16 KB for E4B at 16 bits, and a turn prefills only
   /// its new message once the chat's state is kept, so the larger context
   /// costs a full prefill only when a chat is first opened after a load.
-  final int? contextTokens;
+  final int contextTokens;
+
+  /// [contextTokens] is compiled into the file, so the engine is not asked
+  /// for a size. LiteRT-LM reports no model limits; the size is the one the
+  /// file's own name states (Tensor NPU bundles).
+  final bool fixedContext;
   final bool experimental;
   final ModelKind kind;
   final Sampling sampling;
@@ -137,6 +148,7 @@ class ModelSpec {
     String fileName,
     int size, {
     Map<String, Object?>? meta,
+    int? ramMb,
   }) {
     final runtime = Runtime.forFileName(fileName);
     final title = meta?['name'] as String?;
@@ -160,10 +172,19 @@ class ModelSpec {
           ? const [BackendOption.cpu4, BackendOption.cpu6]
           : const [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
       vision: false,
-      // Imports made since headers were read carry the context they were
-      // sized for; an older import has none, and gets llama.cpp's default
-      // window.
-      contextTokens: (meta?['contextTokens'] as int?) ?? 4096,
+      contextTokens: switch ((runtime, meta?['contextLength'])) {
+        // The trained size, held to what this phone's RAM carries beside
+        // the weights.
+        (Runtime.llamacpp, final int trained) => importContext(
+          trainedTokens: trained,
+          kvBytesPerToken: meta?['kvBytesPerToken'] as int?,
+          fileBytes: size,
+          ramMb: ramMb,
+        ),
+        // LiteRT-LM reports no limits of a bundle it has not been asked to
+        // size, so an imported bundle is asked for this much.
+        _ => importedLiteRtContext,
+      },
     );
   }
 }
@@ -216,7 +237,8 @@ const List<ModelSpec> catalog = [
     runtime: Runtime.litertlm,
     backends: [BackendOption.npu, BackendOption.tensor],
     vision: false,
-    contextTokens: null,
+    contextTokens: 4096,
+    fixedContext: true,
     experimental: true,
   ),
   ModelSpec(

@@ -510,12 +510,12 @@ class NativeChannels(
                     }
                     .filter { !it.name.endsWith(Media.SIDECAR_SUFFIX) }
                     .map {
-                        val sidecar = File(it.path + Media.SIDECAR_SUFFIX)
+                        val sidecar = Media.sidecarOf(it)
                         mapOf(
                             "path" to it.path,
                             "name" to it.relativeTo(root).path,
                             "size" to it.length(),
-                            "meta" to if (sidecar.exists()) sidecar.readText() else null,
+                            "meta" to sidecar?.readText(),
                         )
                     }
                     .toList()
@@ -528,11 +528,7 @@ class NativeChannels(
                 pickModel.launch(arrayOf("*/*"))
             }
             "import.confirm" -> onIo(result) {
-                Media.importModel(
-                    activity,
-                    checkNotNull(pickedModel) { "No model file was picked" },
-                    call.argument<Int>("contextTokens"),
-                )
+                Media.importModel(activity, checkNotNull(pickedModel) { "No model file was picked" })
             }
             "media.pickImage" -> claim(pendingImage, result) {
                 pendingImage = result

@@ -67,6 +67,7 @@ class NativeBridge {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) => _map('engine.load', {
     'runtime': runtime,
     'path': path,
@@ -74,6 +75,7 @@ class NativeBridge {
     'threads': threads,
     'vision': vision,
     'maxTokens': maxTokens,
+    'contextSize': contextSize,
   });
 
   /// A [background] generation is cancelled by any foreground one, from
@@ -603,12 +605,9 @@ class NativeBridge {
   Future<Map<String, Object?>?> pickModelFile() async =>
       _optMap(await _channel.invokeMethod<Object?>('import.model'));
 
-  /// Copies the picked file into the models folder, to run with
-  /// [contextTokens] of context (GGUF). Returns the new path.
-  Future<String> importPickedModel({int? contextTokens}) async =>
-      (await _channel.invokeMethod<String>('import.confirm', {
-        'contextTokens': contextTokens,
-      }))!;
+  /// Copies the picked file into the models folder; returns the new path.
+  Future<String> importPickedModel() async =>
+      (await _channel.invokeMethod<String>('import.confirm'))!;
 
   // -- Media ----------------------------------------------------------------
 

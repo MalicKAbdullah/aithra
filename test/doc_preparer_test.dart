@@ -74,6 +74,7 @@ class FakeDocNative extends NativeBridge with FakeReplies {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
     'contextSize': 4096,
     'loadMs': 1.0,

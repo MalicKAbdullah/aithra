@@ -777,7 +777,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         }
         if (pending.isEmpty()) return 0
         val texts = pending.filter { it.third.isNotEmpty() }
-        val vecs = embedder.embed(modelPath, texts.map { Embedder.document(it.third.take(EMBED_CHARS)) })
+        val vecs = embedder.embed(modelPath, texts.map { Embedder.document(it.third) })
         val byId = texts.map { it.first }.zip(vecs).toMap()
         var stored = pending
         writableDatabase.transaction {
@@ -910,7 +910,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         val findMs = (System.nanoTime() - t5) / 1e6
         val q = FloatArray(Embedder.DIMS) { if (it == 0) 1f else 0f }
         val t3 = System.nanoTime()
-        rankAndLoad(q, null, 3, -1f)
+        rankAndLoad(q, null)
         val recallMs = (System.nanoTime() - t3) / 1e6
         deleteConversation(conv)
         return mapOf(

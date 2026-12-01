@@ -93,7 +93,8 @@ void main() {
     final spec = ModelSpec.imported(
       'imported/q.gguf',
       1,
-      meta: {'architecture': 'qwen2', 'contextTokens': 8192},
+      meta: {'architecture': 'qwen2', 'contextLength': 8192},
+      ramMb: 12 * 1024,
     );
     expect(spec.sampling.topK, Sampling.qwen.topK);
     expect(spec.contextTokens, 8192);

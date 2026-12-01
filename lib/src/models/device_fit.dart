@@ -34,9 +34,11 @@ int importContext({
   required int trainedTokens,
   required int? kvBytesPerToken,
   required int fileBytes,
-  required int ramMb,
+  required int? ramMb,
 }) {
-  if (kvBytesPerToken == null) return trainedTokens;
+  // Without the cache cost, or before the phone's RAM is read, the trained
+  // size stands; loading waits for the RAM (see Assistant.prepare).
+  if (kvBytesPerToken == null || ramMb == null) return trainedTokens;
   final room = ramMb * 1024 * 1024 * ramWarnShare - fileBytes;
   final fits = room <= 0 ? 0 : room ~/ kvBytesPerToken;
   final capped = fits < trainedTokens ? fits : trainedTokens;

@@ -152,6 +152,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     required int? threads,
     required bool vision,
     required int? maxTokens,
+    required int contextSize,
   }) async => {
     'contextSize': 8192,
     'loadMs': 1.0,

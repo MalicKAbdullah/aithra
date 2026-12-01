@@ -39,6 +39,7 @@ class LiteRtEngine(
     backend: String,
     vision: Boolean,
     maxTokens: Int?,
+    contextSize: Int,
     cacheDir: String,
     nativeLibraryDir: String,
 ) : LlmEngine {
@@ -73,7 +74,7 @@ class LiteRtEngine(
         )
         engine = Engine(config)
         engine.initialize()
-        contextSize = maxTokens ?: 4096
+        this.contextSize = contextSize
     }
 
     override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {

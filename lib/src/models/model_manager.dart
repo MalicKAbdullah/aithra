@@ -49,7 +49,7 @@ class ModelManager extends ChangeNotifier {
           (!catalog.any((m) => m.fileName == f.name) &&
               f.name != embeddingModel.fileName &&
               (f.name.endsWith('.litertlm') || f.name.endsWith('.gguf'))))
-        ModelSpec.imported(f.name, f.size, meta: f.meta),
+        ModelSpec.imported(f.name, f.size, meta: f.meta, ramMb: totalRamMb),
   ];
 
   List<ModelSpec> get allModels => [...catalog, ...importedModels];
@@ -180,9 +180,7 @@ class ModelManager extends ChangeNotifier {
     importProgress = null;
     notifyListeners();
     try {
-      final path = await _native.importPickedModel(
-        contextTokens: candidate.contextTokens,
-      );
+      final path = await _native.importPickedModel();
       await refresh();
       final name = path.split('/').last;
       return allModels.where((m) => m.fileName == name).firstOrNull;
