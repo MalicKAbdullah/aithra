@@ -674,6 +674,15 @@ class NativeBridge {
 
   Future<void> stopListening() => _channel.invokeMethod('speech.stop');
 
+  /// Listens while a reply is read aloud, through the platform's echo
+  /// canceller, and sends a `bargein` event when the user starts talking.
+  /// False where the device cannot (no echo canceller or on-device
+  /// recognizer); the tap to interrupt remains.
+  Future<bool> startBargeIn({String? language}) async => (await _channel
+      .invokeMethod<bool>('bargein.start', {'language': language}))!;
+
+  Future<void> stopBargeIn() => _channel.invokeMethod('bargein.stop');
+
   Future<void> cancelListening() => _channel.invokeMethod('speech.cancel');
 
   Future<bool> downloadSpeechModel() => _call<bool>('speech.downloadModel');

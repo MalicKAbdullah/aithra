@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../models/catalog.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
+import '../../models/device_fit.dart';
 import '../aithra_type.dart';
 
 /// A model with its download state and the action that fits it.
@@ -57,6 +58,9 @@ class ModelTile extends StatelessWidget {
       if (context.services.models.recommended == spec)
         badge('Recommended', c.accent),
       if (spec.vision) badge('Images', c.info),
+      if (context.services.models.totalRamMb case final ram?
+          when exceedsRam(spec.sizeBytes, ram))
+        badge('Heavy for this phone', c.warning),
       if (spec.experimental) badge('Experimental', c.warning),
       if (active) badge('In use', c.positive),
     ];

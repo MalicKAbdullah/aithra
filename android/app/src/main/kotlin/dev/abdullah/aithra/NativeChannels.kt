@@ -59,6 +59,7 @@ class NativeChannels(
     private val speechLazy = lazy { SpeechBridge(activity) }
     private val ttsLazy = lazy { TtsBridge(activity) }
     private val speech by speechLazy
+    private val bargeIn by lazy { BargeIn(activity) }
     private val tts by ttsLazy
 
     // One request of each kind can be open at a time: each launcher has one
@@ -611,6 +612,11 @@ class NativeChannels(
                 result.success(null)
             }
             "speech.status" -> speech.status { result.success(it) }
+            "bargein.start" -> result.success(bargeIn.start(call.argument<String>("language")))
+            "bargein.stop" -> {
+                bargeIn.stop()
+                result.success(null)
+            }
             "speech.start" -> {
                 speech.start(call.argument<Boolean>("continuous")!!)
                 result.success(null)
