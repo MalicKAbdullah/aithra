@@ -45,15 +45,6 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         /** Enough for two lines of preview after Markdown is stripped. */
         const val PREVIEW_CHARS = 240
 
-        /** Cosine similarity below which a past message is not recalled. */
-        const val RECALL_THRESHOLD = 0.45f
-
-        /** Similarity a message needs to show up in search. */
-        const val SEARCH_THRESHOLD = 0.4f
-
-        /** Characters of a message that are embedded. */
-        const val EMBED_CHARS = 1500
-
         /** Characters of context kept on each side of a text match. */
         const val SNIPPET_BEFORE = 40
         const val SNIPPET_AFTER = 110
@@ -810,21 +801,21 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
 
     /**
      * Past messages from other conversations closest in meaning to [query],
-     * most similar first, above [RECALL_THRESHOLD].
+     * most similar first, those that stand out for this query (see
+     * [rankAndLoad]). The embedding model reads as much of a message as its
+     * own context holds.
      */
-    fun recall(embedder: Embedder, modelPath: String, query: String, excludeConv: String?, limit: Int): List<Map<String, Any?>> {
+    fun recall(embedder: Embedder, modelPath: String, query: String, excludeConv: String?): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim().take(EMBED_CHARS)))).single()
-        return rankAndLoad(q, excludeConv, limit, RECALL_THRESHOLD)
+        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        return rankAndLoad(q, excludeConv)
     }
 
     /** Messages whose meaning matches [query], best first, one per conversation. */
-    fun searchMessages(embedder: Embedder, modelPath: String, query: String, limit: Int): List<Map<String, Any?>> {
+    fun searchMessages(embedder: Embedder, modelPath: String, query: String): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim().take(EMBED_CHARS)))).single()
-        return rankAndLoad(q, null, limit * 4, SEARCH_THRESHOLD)
-            .distinctBy { it["convId"] }
-            .take(limit)
+        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        return rankAndLoad(q, null).distinctBy { it["convId"] }
     }
 
     /** How many messages have a vector, of all messages. */
@@ -837,15 +828,23 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         mapOf("indexed" to c.getInt(0), "total" to c.getInt(1))
     }
 
-    private fun rankAndLoad(q: FloatArray, excludeConv: String?, limit: Int, threshold: Float): List<Map<String, Any?>> {
-        val top = vectors()
+    /**
+     * The stored messages that stand out for [q]: those whose similarity
+     * exceeds the mean of all similarities by more than their spread, best
+     * first. What counts as related is read off this query's own scores
+     * rather than a fixed cutoff, so a query that resembles nothing finds
+     * nothing.
+     */
+    private fun rankAndLoad(q: FloatArray, excludeConv: String?): List<Map<String, Any?>> {
+        val scored = vectors()
             .asSequence()
             .filter { it.convId != excludeConv && it.v.size == q.size }
             .map { it to dot(q, it.v) }
-            .filter { it.second >= threshold }
-            .sortedByDescending { it.second }
-            .take(limit)
             .toList()
+        if (scored.size < 2) return emptyList()
+        val mean = scored.sumOf { it.second.toDouble() } / scored.size
+        val spread = Math.sqrt(scored.sumOf { (it.second - mean) * (it.second - mean) } / scored.size)
+        val top = scored.filter { it.second > mean + spread }.sortedByDescending { it.second }
         val db = readableDatabase
         return top.mapNotNull { (vec, score) ->
             db.rawQuery(

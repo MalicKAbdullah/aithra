@@ -289,7 +289,6 @@ class FakeNative extends NativeBridge {
     String modelPath,
     String query,
     String? excludeConv,
-    int limit,
   ) async => [];
 
   @override
@@ -299,7 +298,6 @@ class FakeNative extends NativeBridge {
   Future<List<Map<String, Object?>>> dbSearchMessages(
     String modelPath,
     String query,
-    int limit,
   ) async => [];
 
   @override

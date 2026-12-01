@@ -118,7 +118,9 @@ class MemoryKeeper {
   Future<MemoryUpdate?> learn(BackgroundRun run, {required String asked}) =>
       _serially(() async {
         if (!_on || asked.trim().isEmpty) return null;
-        final raw = await run.generate(MemoryGate.prompt(asked));
+        final raw = await run.generate(
+          MemoryGate.prompt(asked, contextTokens: _engine.contextSize!),
+        );
         if (raw == null || !_on) return null;
         final verdict = MemoryGate.parse(raw, asked);
         if (verdict == null) return null;
@@ -220,7 +222,12 @@ class MemoryKeeper {
     final revision = _memories.revision;
     final profile = _profileText();
     final raw = await run.generate(
-      ProfileRewriter.prompt(profile: profile, words: words, origin: origin),
+      ProfileRewriter.prompt(
+        profile: profile,
+        words: words,
+        origin: origin,
+        contextTokens: _engine.contextSize!,
+      ),
     );
     if (raw == null || !_on || _memories.revision != revision) {
       return (_Filed.later, null);
@@ -238,7 +245,9 @@ class MemoryKeeper {
   /// Turns a hint into a suggestion, or files it when the same hint is
   /// already waiting as a suggestion: said twice, it is no passing remark.
   Future<MemoryUpdate?> _suggest(BackgroundRun run, String words) async {
-    final raw = await run.generate(SuggestionWriter.prompt(words));
+    final raw = await run.generate(
+      SuggestionWriter.prompt(words, contextTokens: _engine.contextSize!),
+    );
     if (raw == null || !_on) return null;
     final note = SuggestionWriter.parse(raw);
     if (note == null) return null;

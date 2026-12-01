@@ -57,7 +57,6 @@ class FakeNative extends NativeBridge with FakeReplies {
     String modelPath,
     String query,
     String? excludeConv,
-    int limit,
   ) async {
     recallQueries.add(query);
     if (recallError != null) throw recallError!;
@@ -68,7 +67,6 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<List<Map<String, Object?>>> dbSearchMessages(
     String modelPath,
     String query,
-    int limit,
   ) async {
     searches.add(query);
     return [
@@ -134,7 +132,7 @@ void main() {
     final [asked, answered] = out.messages;
     expect(asked.fromUser, isTrue);
     expect(asked.text, startsWith('Booked the ferry to Oslo'));
-    expect(asked.text.length, RecallIndex.maxChars + 1);
+    expect(asked.text, endsWith('x' * 300));
     expect(answered.fromUser, isFalse);
   });
 

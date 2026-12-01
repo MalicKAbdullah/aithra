@@ -277,7 +277,10 @@ void main() {
     });
 
     test('the prompt holds only the user\'s message', () {
-      final turns = MemoryGate.prompt('What watch am I wearing?');
+      final turns = MemoryGate.prompt(
+        'What watch am I wearing?',
+        contextTokens: 8192,
+      );
       expect(turns, hasLength(2));
       expect(turns.last.text, contains('What watch am I wearing?'));
     });
@@ -385,28 +388,20 @@ void main() {
       expect(parse({'section': 'about', 'items': <String>[]}), isNull);
     });
 
-    test('never grows a section past the cap, but keeps one the user grew', () {
-      final full = [for (var i = 0; i < 8; i++) 'Line $i'];
+    test('a section may grow as long as it adds one line at a time', () {
+      final many = [for (var i = 0; i < 12; i++) 'Line $i'];
       expect(
         parse({
           'section': 'interests',
-          'items': [...full, 'Line 8'],
-        }, profile(interests: full)),
-        isNull,
-      );
-      final grown = [for (var i = 0; i < 10; i++) 'Line $i'];
-      expect(
-        parse({
-          'section': 'interests',
-          'items': [...grown.take(9), 'Line nine, updated'],
-        }, profile(interests: grown)),
+          'items': [...many, 'Line 12'],
+        }, profile(interests: many)),
         isNotNull,
       );
       expect(
         parse({
           'section': 'interests',
-          'items': [...grown, 'Line 10'],
-        }, profile(interests: grown)),
+          'items': [...many, 'Line 12', 'Line 13'],
+        }, profile(interests: many)),
         isNull,
       );
     });
@@ -416,6 +411,7 @@ void main() {
         profile: current,
         words: 'We moved to Bergen',
         origin: MemoryOrigin.stated,
+        contextTokens: 8192,
       );
       expect(turns.last.text, contains('  - Lives in Oslo'));
       expect(turns.last.text, contains('projects:\n  (empty)'));
@@ -471,7 +467,7 @@ void main() {
     });
 
     test('rejects a note left out, used twice or unknown, a line folded in '
-        'twice, a line made only of old lines, and a section past the cap', () {
+        'twice, a line made only of old lines', () {
       Map<String, Object> keep(List<String> from, [String s = 'about']) => {
         'section': s,
         'text': 'Some line',
@@ -534,21 +530,6 @@ void main() {
       ]) {
         expect(parse(json), isNull, reason: '$json');
       }
-      final full = {...sizes}..[ProfileSection.work] = 8;
-      expect(
-        MemoryTidier.parse(
-          jsonEncode({
-            'keep': [
-              keep(['n1', 'n2', 'n3'], 'work'),
-            ],
-            'set_aside': <Object>[],
-          }),
-          notes: notes,
-          lines: lines,
-          sizes: full,
-        ),
-        isNull,
-      );
     });
   });
 

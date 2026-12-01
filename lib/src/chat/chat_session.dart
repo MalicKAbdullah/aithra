@@ -1047,8 +1047,7 @@ class ChatSession extends ChangeNotifier {
       return ReplyNotice(
         'Some pages not read',
         '$unreadable scanned ${unreadable == 1 ? 'page' : 'pages'} had no '
-            'text Aithra could read, or came after the scanned pages Aithra '
-            'reads in one document.',
+            'text Aithra could read.',
       );
     }
     return null;

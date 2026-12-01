@@ -68,8 +68,6 @@ class RecallIndex extends ChangeNotifier {
   /// Messages embedded per background step; small, so the user's next
   /// message waits at most for one step.
   static const int batch = 4;
-  static const int maxResults = 3;
-  static const int maxChars = 240;
 
   Future<void>? _indexing;
   bool _wasAvailable = false;
@@ -115,12 +113,12 @@ class RecallIndex extends ChangeNotifier {
     if (failed != null) return RecallFailed(failed);
     if (query.trim().isEmpty) return const Recalled([]);
     try {
-      final rows = await _native.dbRecall(path, query, excludeConv, maxResults);
+      final rows = await _native.dbRecall(path, query, excludeConv);
       return Recalled([
         for (final r in rows)
           RecalledMessage(
             fromUser: r['role'] == 'user',
-            text: clipChars(oneLine(r['content']! as String) ?? '', maxChars),
+            text: oneLine(r['content']! as String) ?? '',
           ),
       ]);
     } on PlatformException catch (e) {
@@ -137,7 +135,7 @@ class RecallIndex extends ChangeNotifier {
       return const [];
     }
     try {
-      final rows = await _native.dbSearchMessages(path, query, 20);
+      final rows = await _native.dbSearchMessages(path, query);
       return [
         for (final r in rows)
           SearchHit(

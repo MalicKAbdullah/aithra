@@ -323,24 +323,17 @@ class NativeBridge {
     String modelPath,
     String query,
     String? excludeConv,
-    int limit,
   ) => _rows('db.recall', {
     'modelPath': modelPath,
     'query': query,
     'excludeConv': excludeConv,
-    'limit': limit,
   });
 
   /// Messages closest in meaning to [query], one per conversation.
   Future<List<Map<String, Object?>>> dbSearchMessages(
     String modelPath,
     String query,
-    int limit,
-  ) => _rows('db.searchMessages', {
-    'modelPath': modelPath,
-    'query': query,
-    'limit': limit,
-  });
+  ) => _rows('db.searchMessages', {'modelPath': modelPath, 'query': query});
 
   /// Unit vectors for [texts] from the embedding model at [modelPath],
   /// embedded as search queries or as documents to be found.

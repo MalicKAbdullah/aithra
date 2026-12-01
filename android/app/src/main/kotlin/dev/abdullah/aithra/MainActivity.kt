@@ -74,7 +74,6 @@ class MainActivity : FlutterFragmentActivity() {
  * running and takes it at startup otherwise.
  */
 object Inbox {
-    private const val MAX_SHARED_FILES = 10
 
     @Volatile private var pending: Map<String, Any?>? = null
 
@@ -110,7 +109,7 @@ object Inbox {
         val uris = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
             else -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-        }.take(MAX_SHARED_FILES)
+        }
         val images = ArrayList<ByteArray>()
         val files = ArrayList<Map<String, Any?>>()
         val failures = ArrayList<String>()

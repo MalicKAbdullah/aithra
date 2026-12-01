@@ -10,9 +10,6 @@ import '../aithra_type.dart';
 class CustomInstructionsScreen extends StatefulWidget {
   const CustomInstructionsScreen({super.key});
 
-  /// Characters per field; together about a sixth of a 4K context at worst.
-  static const int maxChars = 1500;
-
   @override
   State<CustomInstructionsScreen> createState() =>
       _CustomInstructionsScreenState();
@@ -134,7 +131,6 @@ class _Field extends StatelessWidget {
           controller: controller,
           minLines: 4,
           maxLines: 10,
-          maxLength: CustomInstructionsScreen.maxChars,
           textCapitalization: TextCapitalization.sentences,
           style: AithraType.body.copyWith(color: c.textPrimary),
           decoration: InputDecoration(

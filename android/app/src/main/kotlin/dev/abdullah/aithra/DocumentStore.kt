@@ -162,8 +162,7 @@ class DocumentStore(private val chat: ChatDb) {
 
     /**
      * A document as Dart sees it. `unreadPages` are scans waiting for the
-     * vision model; `unreadablePages` are scans past [Documents.MAX_VISION_PAGES]
-     * or ones the model found no text on.
+     * vision model; `unreadablePages` are scans the model found no text on.
      */
     private fun row(c: android.database.Cursor): Map<String, Any?> = mapOf(
         "id" to c.getString(0),
