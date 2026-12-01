@@ -30,8 +30,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   static bool _modelReady(BuildContext context) {
     final s = context.services;
+    final suggested = s.models.recommended;
     return s.assistant.activeModel != null ||
-        s.models.availability(defaultModel) is Ready;
+        (suggested != null && s.models.availability(suggested) is Ready);
   }
 
   void _next() {
@@ -250,21 +251,28 @@ class _Download extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.services;
+    return ListenableBuilder(
+      listenable: s.models,
+      builder: (context, _) => _page(context, s),
+    );
+  }
+
+  Widget _page(BuildContext context, Services s) {
+    final suggested = s.models.recommended;
+    final ramGb = ((s.models.totalRamMb ?? 0) / 1024).round();
     return _Page(
       hero: const _HeroIcon(Icons.download_rounded),
       title: 'Download its brain',
-      body:
-          'Aithra needs a model file. Gemma 4 E2B is the best fit for most '
-          'phones. The download continues if you leave the app; once it '
-          "finishes, Aithra tunes itself to your phone's chip.",
+      body: suggested == null
+          ? 'Aithra needs a model file.'
+          : 'Aithra needs a model file. ${suggested.name} fits this phone '
+                '($ramGb GB of memory) best. The download continues if you '
+                'leave the app; once it finishes, Aithra tunes itself to '
+                "your phone's chip. Other sizes are a tap away.",
       extra: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ListenableBuilder(
-            listenable: s.models,
-            builder: (context, _) =>
-                ModelTile(spec: defaultModel, prominent: true),
-          ),
+          if (suggested != null) ModelTile(spec: suggested, prominent: true),
           const SizedBox(height: AppSpacing.sm),
           ListenableBuilder(
             listenable: s.models,

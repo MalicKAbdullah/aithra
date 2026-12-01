@@ -383,6 +383,19 @@ struct Embedder {
 
 }  // namespace
 
+// Whether llama.cpp can read the model at [path] (its architecture and
+// vocabulary), without loading the weights.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_abdullah_aithra_engine_LlamaNative_nativeProbe(JNIEnv *env, jobject, jstring jpath) {
+    std::string path = to_string(env, jpath);
+    llama_model_params mp = llama_model_default_params();
+    mp.vocab_only = true;
+    llama_model *model = llama_model_load_from_file(path.c_str(), mp);
+    if (!model) return JNI_FALSE;
+    llama_model_free(model);
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_abdullah_aithra_engine_LlamaNative_nativeEmbedLoad(JNIEnv *env, jobject, jstring jpath, jint threads) {
     std::string path = to_string(env, jpath);

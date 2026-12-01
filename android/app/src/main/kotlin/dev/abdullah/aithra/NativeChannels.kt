@@ -65,6 +65,9 @@ class NativeChannels(
     // result slot.
     private var pendingImage: MethodChannel.Result? = null
     private var pendingModel: MethodChannel.Result? = null
+
+    /** The model file the user picked, inspected and waiting for their go-ahead. */
+    private var pickedModel: Uri? = null
     private var pendingDocument: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var captureFile: File? = null
@@ -80,7 +83,12 @@ class NativeChannels(
         activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             val result = pendingModel ?: return@registerForActivityResult
             pendingModel = null
-            if (uri == null) result.success(null) else onIo(result) { Media.importModel(activity, uri) }
+            if (uri == null) {
+                result.success(null)
+            } else {
+                pickedModel = uri
+                onIo(result) { Media.inspectModel(activity, uri) }
+            }
         }
     private val pickDocument: ActivityResultLauncher<Array<String>> =
         activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -502,7 +510,16 @@ class NativeChannels(
                         it.isFile && !it.name.endsWith(Media.PARTIAL_SUFFIX) &&
                             !it.name.endsWith(ModelDownloads.PART_SUFFIX)
                     }
-                    .map { mapOf("path" to it.path, "name" to it.relativeTo(root).path, "size" to it.length()) }
+                    .filter { !it.name.endsWith(Media.SIDECAR_SUFFIX) }
+                    .map {
+                        val sidecar = File(it.path + Media.SIDECAR_SUFFIX)
+                        mapOf(
+                            "path" to it.path,
+                            "name" to it.relativeTo(root).path,
+                            "size" to it.length(),
+                            "meta" to if (sidecar.exists()) sidecar.readText() else null,
+                        )
+                    }
                     .toList()
             }
 
@@ -511,6 +528,13 @@ class NativeChannels(
             "import.model" -> claim(pendingModel, result) {
                 pendingModel = result
                 pickModel.launch(arrayOf("*/*"))
+            }
+            "import.confirm" -> onIo(result) {
+                Media.importModel(
+                    activity,
+                    checkNotNull(pickedModel) { "No model file was picked" },
+                    call.argument<Int>("contextTokens"),
+                )
             }
             "media.pickImage" -> claim(pendingImage, result) {
                 pendingImage = result

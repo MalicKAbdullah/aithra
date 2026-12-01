@@ -2,6 +2,7 @@ import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/catalog.dart';
+import '../../models/import_candidate.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
@@ -89,10 +90,95 @@ class ModelsScreen extends StatelessWidget {
     final s = context.services;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final spec = await s.models.import();
+      final candidate = await s.models.pick();
+      if (candidate == null || !context.mounted) return;
+      if (!await confirmImport(context, candidate)) return;
+      final spec = await s.models.import(candidate);
       if (spec != null) await s.assistant.select(spec);
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Import failed: $e')));
     }
   }
+}
+
+/// Shows what a picked model file is and asks to import it. A file that
+/// cannot be imported says why and offers nothing; a file that may be too
+/// big for the phone offers "Import anyway". True to import.
+Future<bool> confirmImport(BuildContext context, ImportCandidate c) async {
+  final ok = await showModalBottomSheet<bool>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheet) {
+      final colors = SuiteColors.of(sheet);
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.gutter,
+            0,
+            AppSpacing.gutter,
+            AppSpacing.md,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                c.name,
+                style: AithraType.h2.copyWith(color: colors.textPrimary),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                c.details,
+                style: AithraType.bodySmall.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              if (c.error != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  c.error!,
+                  style: AithraType.body.copyWith(color: colors.negative),
+                ),
+              ] else ...[
+                if (c.warning != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    c.warning!,
+                    style: AithraType.body.copyWith(color: colors.warning),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Imported models read text only.',
+                  style: AithraType.caption.copyWith(
+                    color: colors.textTertiary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.lg),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheet, false),
+                    child: Text(c.error == null ? 'Cancel' : 'Close'),
+                  ),
+                  if (c.error == null) ...[
+                    const SizedBox(width: AppSpacing.sm),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(sheet, true),
+                      child: Text(
+                        c.warning == null ? 'Import' : 'Import anyway',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  return ok ?? false;
 }

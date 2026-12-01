@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../chat/chat_session.dart';
-import '../../models/catalog.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
@@ -265,11 +264,13 @@ class _StatusBanner extends StatelessWidget {
           );
         }
         if (s.assistant.activeModel != null) return const SizedBox.shrink();
-        final download = s.models.availability(defaultModel);
+        final suggested = s.models.recommended;
+        if (suggested == null) return const SizedBox.shrink();
+        final download = s.models.availability(suggested);
         if (download is Downloading) {
           final pct = ((download.fraction ?? 0) * 100).round();
           return banner(
-            'Downloading ${defaultModel.name}',
+            'Downloading ${suggested.name}',
             download.waitingReason ?? '$pct% · you can leave the app',
             onTap: openModels,
             action: 'Details',

@@ -15,6 +15,7 @@ object LlamaNative {
 
     external fun nativeInit()
     external fun nativeSystemInfo(): String
+    external fun nativeProbe(path: String): Boolean
     external fun nativeLoad(path: String, threads: Int, nCtx: Int): Long
     external fun nativeFree(handle: Long)
     external fun nativeSetAbort(handle: Long, abort: Boolean)

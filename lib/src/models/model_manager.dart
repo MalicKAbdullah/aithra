@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 
 import '../platform/native.dart';
 import 'catalog.dart';
+import 'device_fit.dart';
 import 'download_state.dart';
+import 'import_candidate.dart';
 
 /// Model files on the phone and their downloads. Downloads run in Android's
 /// DownloadManager, so they continue with the app closed; this class only
@@ -47,7 +49,7 @@ class ModelManager extends ChangeNotifier {
           (!catalog.any((m) => m.fileName == f.name) &&
               f.name != embeddingModel.fileName &&
               (f.name.endsWith('.litertlm') || f.name.endsWith('.gguf'))))
-        ModelSpec.imported(f.name, f.size),
+        ModelSpec.imported(f.name, f.size, meta: f.meta),
   ];
 
   List<ModelSpec> get allModels => [...catalog, ...importedModels];
@@ -148,14 +150,39 @@ class ModelManager extends ChangeNotifier {
     await refresh();
   }
 
-  /// Returns the imported model, or null when the picker was dismissed.
-  Future<ModelSpec?> import() async {
+  /// The phone's RAM, read once by [loadDevice].
+  int? totalRamMb;
+
+  /// The model to offer first on this phone; null until [loadDevice] knows
+  /// its RAM.
+  ModelSpec? get recommended {
+    final ram = totalRamMb;
+    return ram == null ? null : recommendFor(ram);
+  }
+
+  Future<void> loadDevice() async {
+    if (totalRamMb != null) return;
+    totalRamMb = (await _native.deviceInfo())['totalRamMb']! as int;
+    notifyListeners();
+  }
+
+  /// Lets the user pick a model file and says what it is, without copying
+  /// it; null when the picker was dismissed. See [ImportCandidate].
+  Future<ImportCandidate?> pick() async {
+    await loadDevice();
+    final m = await _native.pickModelFile();
+    return m == null ? null : ImportCandidate.from(m, totalRamMb!);
+  }
+
+  /// Copies the file [pick] chose and returns the imported model.
+  Future<ModelSpec?> import(ImportCandidate candidate) async {
     importing = true;
     importProgress = null;
     notifyListeners();
     try {
-      final path = await _native.importModel();
-      if (path == null) return null;
+      final path = await _native.importPickedModel(
+        contextTokens: candidate.contextTokens,
+      );
       await refresh();
       final name = path.split('/').last;
       return allModels.where((m) => m.fileName == name).firstOrNull;

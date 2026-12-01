@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.StatFs
 import android.provider.OpenableColumns
 import dev.abdullah.aithra.engine.CpuFeatures
+import dev.abdullah.aithra.engine.GgufHeader
+import dev.abdullah.aithra.engine.GgufInfo
 import dev.abdullah.aithra.engine.LlamaNative
 import dev.abdullah.aithra.engine.ModelFormat
 import java.io.ByteArrayOutputStream
@@ -113,14 +115,62 @@ object Media {
     }
 
     const val PARTIAL_SUFFIX = ".importing"
+    const val SIDECAR_SUFFIX = ".aithra.json"
     private val MODEL_EXTENSIONS = listOf(".litertlm", ".gguf")
+
+    /**
+     * What a picked model file is, before anything is copied: its name and
+     * size, the free space, what a GGUF header says, and `error` when the
+     * file cannot be imported (not a model, not enough space, no chat
+     * template, an architecture llama.cpp cannot read). Importing is never
+     * blocked on RAM; the caller warns.
+     */
+    private fun ggufMap(info: GgufInfo) = mapOf(
+        "name" to info.name,
+        "architecture" to info.architecture,
+        "contextLength" to info.contextLength,
+        "quant" to GgufHeader.quantName(info.fileType),
+        "sizeLabel" to info.sizeLabel,
+        "kvBytesPerToken" to info.kvBytesPerToken,
+    )
+
+    fun inspectModel(context: Context, uri: Uri): Map<String, Any?> {
+        val name = displayName(context, uri).replace('/', '_')
+        val size = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst()) it.getLong(0) else -1L
+        } ?: -1L
+        val free = android.os.StatFs(modelsDir(context).path).availableBytes
+        val out = mutableMapOf<String, Any?>("name" to name, "size" to size, "free" to free)
+        fun fail(message: String): Map<String, Any?> = out + ("error" to message)
+        val gguf = name.endsWith(".gguf", ignoreCase = true)
+        if (!gguf && !name.endsWith(".litertlm", ignoreCase = true)) {
+            return fail("$name is not a model file. Aithra runs .litertlm and .gguf files.")
+        }
+        out["runtime"] = if (gguf) "llamacpp" else "litertlm"
+        if (size > free) return fail("Not enough storage: this file needs ${size / (1 shl 20)} MB and ${free / (1 shl 20)} MB is free.")
+        if (!gguf) return out
+        val info = try {
+            context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it) }
+        } catch (e: java.io.IOException) {
+            return fail("$name is not a valid GGUF file (${e.message}).")
+        }
+        out["gguf"] = ggufMap(info)
+        if (!info.hasChatTemplate) {
+            return fail("This file has no chat format, so Aithra can't hold a conversation with it.")
+        }
+        val readable = context.contentResolver.openFileDescriptor(uri, "r")!!.use {
+            LlamaNative.nativeProbe("/proc/self/fd/${it.fd}")
+        }
+        if (!readable) return fail("llama.cpp in this version of Aithra cannot read models of the \"${info.architecture}\" architecture.")
+        return out
+    }
 
     /**
      * Copies a picked model file into `models/imported/`, reporting progress
      * as `import` events. Imports live apart from catalog downloads so a
      * file named like a catalog model can neither replace nor hide one.
      */
-    fun importModel(context: Context, uri: Uri): String {
+    fun importModel(context: Context, uri: Uri, contextTokens: Int?): String {
         val name = displayName(context, uri).replace('/', '_')
         require(MODEL_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
             "$name is not a model file. Aithra runs .litertlm and .gguf files."
@@ -153,6 +203,13 @@ object Media {
                 "$name is not a model file Aithra can run"
             }
             check(partial.renameTo(target)) { "Could not move the imported file into place" }
+            // What the header said, kept for the model's name and context.
+            if (name.endsWith(".gguf", ignoreCase = true)) {
+                val info = context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it) }
+                File(target.path + SIDECAR_SUFFIX).writeText(
+                    org.json.JSONObject(ggufMap(info) + ("contextTokens" to contextTokens)).toString(),
+                )
+            }
         } finally {
             partial.delete()
         }

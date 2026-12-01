@@ -178,7 +178,11 @@ Future<Services> start(NativeBridge native) async {
 
 Future<void> _afterFirstFrame(Services s) async {
   s.inbox.start();
-  await Future.wait([s.models.refresh(), s.memories.load()]);
+  await Future.wait([
+    s.models.refresh(),
+    s.models.loadDevice(),
+    s.memories.load(),
+  ]);
   s.assistant.warmUp();
   await s.preparer.resumePending();
   await s.summarizer.resumePending();

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'catalog.dart';
 
 /// Android DownloadManager status codes (`DownloadManager.STATUS_*`).
@@ -46,17 +48,31 @@ class DownloadRecord {
 
 /// A file in the models folder.
 class LocalFile {
-  const LocalFile({required this.path, required this.name, required this.size});
+  const LocalFile({
+    required this.path,
+    required this.name,
+    required this.size,
+    this.meta,
+  });
 
   factory LocalFile.fromMap(Map<String, Object?> m) => LocalFile(
     path: m['path']! as String,
     name: m['name']! as String,
     size: m['size']! as int,
+    meta: switch (m['meta']) {
+      final String json => Map<String, Object?>.from(jsonDecode(json) as Map),
+      _ => null,
+    },
   );
 
   final String path;
   final String name;
   final int size;
+
+  /// What an import's GGUF header said (and the context it was imported
+  /// with), kept beside the file; null for catalog files and for imports
+  /// from before headers were read.
+  final Map<String, Object?>? meta;
 }
 
 sealed class ModelAvailability {

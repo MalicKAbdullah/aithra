@@ -54,7 +54,8 @@ class ModelTile extends StatelessWidget {
 
     final caption = AithraType.caption.copyWith(color: c.textSecondary);
     final badges = [
-      if (spec.recommended) badge('Recommended', c.accent),
+      if (context.services.models.recommended == spec)
+        badge('Recommended', c.accent),
       if (spec.vision) badge('Images', c.info),
       if (spec.experimental) badge('Experimental', c.warning),
       if (active) badge('In use', c.positive),

@@ -603,10 +603,19 @@ class NativeBridge {
   Future<void> removeDownload(int id) =>
       _channel.invokeMethod('download.remove', {'id': id});
 
-  /// Lets the user pick a model file and copies it into the models folder.
-  /// Returns the new path, or null when the picker was dismissed.
-  Future<String?> importModel() =>
-      _channel.invokeMethod<String>('import.model');
+  /// Lets the user pick a model file and reports what it is without copying
+  /// it: `name`, `size`, `free`, `runtime`, `gguf` (what its header says)
+  /// and `error` when it cannot be imported. Null when the picker was
+  /// dismissed.
+  Future<Map<String, Object?>?> pickModelFile() async =>
+      _optMap(await _channel.invokeMethod<Object?>('import.model'));
+
+  /// Copies the picked file into the models folder, to run with
+  /// [contextTokens] of context (GGUF). Returns the new path.
+  Future<String> importPickedModel({int? contextTokens}) async =>
+      (await _channel.invokeMethod<String>('import.confirm', {
+        'contextTokens': contextTokens,
+      }))!;
 
   // -- Media ----------------------------------------------------------------
 

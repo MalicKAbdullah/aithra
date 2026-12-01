@@ -12,7 +12,7 @@ DownloadRecord rec(
   String? file,
 }) => DownloadRecord(
   id: id,
-  fileName: file ?? defaultModel.fileName,
+  fileName: file ?? catalog.first.fileName,
   status: status,
   reason: reason,
   downloaded: done,
@@ -20,7 +20,7 @@ DownloadRecord rec(
 );
 
 void main() {
-  final spec = defaultModel;
+  final spec = catalog.first;
   LocalFile file(int size) =>
       LocalFile(path: '/m/${spec.fileName}', name: spec.fileName, size: size);
 

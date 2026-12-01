@@ -91,7 +91,6 @@ class ModelSpec {
     required this.backends,
     required this.vision,
     required this.contextTokens,
-    this.recommended = false,
     this.experimental = false,
     this.kind = ModelKind.chat,
     this.sampling = Sampling.gemma,
@@ -124,7 +123,6 @@ class ModelSpec {
   /// its new message once the chat's state is kept, so the larger context
   /// costs a full prefill only when a chat is first opened after a load.
   final int? contextTokens;
-  final bool recommended;
   final bool experimental;
   final ModelKind kind;
   final Sampling sampling;
@@ -135,12 +133,24 @@ class ModelSpec {
 
   /// A model the user imported from a file: run with the backends its
   /// runtime supports.
-  factory ModelSpec.imported(String fileName, int size) {
+  factory ModelSpec.imported(
+    String fileName,
+    int size, {
+    Map<String, Object?>? meta,
+  }) {
     final runtime = Runtime.forFileName(fileName);
+    final title = meta?['name'] as String?;
+    final detail = [
+      ?meta?['sizeLabel'] as String?,
+      ?meta?['quant'] as String?,
+    ].join(' · ');
     return ModelSpec(
       id: 'file:$fileName',
-      name: fileName.split('/').last,
-      summary: 'Imported from a file',
+      name: title ?? fileName.split('/').last,
+      summary: detail.isEmpty
+          ? 'Imported from a file'
+          : '$detail · imported · text only',
+      sampling: Sampling.forArchitecture(meta?['architecture'] as String?),
       url: '',
       fileName: fileName,
       sha256: null,
@@ -150,7 +160,10 @@ class ModelSpec {
           ? const [BackendOption.cpu4, BackendOption.cpu6]
           : const [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
       vision: false,
-      contextTokens: 4096,
+      // Imports made since headers were read carry the context they were
+      // sized for; an older import has none, and gets llama.cpp's default
+      // window.
+      contextTokens: (meta?['contextTokens'] as int?) ?? 4096,
     );
   }
 }
@@ -174,7 +187,6 @@ const List<ModelSpec> catalog = [
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
     contextTokens: 8192,
-    recommended: true,
     thinks: true,
   ),
   ModelSpec(
@@ -239,8 +251,6 @@ const List<ModelSpec> catalog = [
     experimental: true,
   ),
 ];
-
-ModelSpec get defaultModel => catalog.firstWhere((m) => m.recommended);
 
 /// The optional model behind "Memory across chats": EmbeddingGemma, run by
 /// llama.cpp in embedding mode. Without it, cross-chat recall is off.
