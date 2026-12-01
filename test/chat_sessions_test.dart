@@ -700,6 +700,36 @@ void main() {
     });
   });
 
+  group('direct mode', () {
+    test('a chat started in Direct mode says so in its system prompt and '
+        'its replies are marked', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      await a.setDirect(true);
+      unawaited(a.send('Is it safe to mix these?', const []));
+      await h.settle();
+      final system = h.native.replies.single.$2.first.text;
+      expect(system, contains('Direct mode'));
+      h.native.finish('Not with that.');
+      await h.settle();
+      expect(a.conversation!.direct, isTrue);
+      expect(a.messages.first.stats?.direct, isTrue);
+    });
+
+    test('a chat is careful unless Direct mode is turned on', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Hello', const []));
+      await h.settle();
+      expect(
+        h.native.replies.single.$2.first.text,
+        isNot(contains('Direct mode')),
+      );
+      h.native.finish('Hi.');
+      await h.settle();
+    });
+  });
+
   group('continue', () {
     test('a reply that filled the context offers Continue, which '
         'writes the rest onto it', () async {
