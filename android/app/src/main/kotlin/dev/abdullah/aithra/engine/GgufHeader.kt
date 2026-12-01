@@ -35,15 +35,22 @@ object GgufHeader {
 
     fun quantName(fileType: Int?): String? = fileType?.let { FILE_TYPES[it] }
 
-    /** Reads the header from [input]; throws [IOException] when it is not a GGUF file. */
-    fun read(input: InputStream): GgufInfo {
-        val inp = DataInputStream(input.buffered())
+    /**
+     * Reads the header from [input], a file of [fileSize] bytes; throws
+     * [IOException] when it is not a GGUF file or its counts and lengths
+     * say more than the file holds.
+     */
+    fun read(input: InputStream, fileSize: Long): GgufInfo {
+        val counting = Counting(input.buffered(), fileSize)
+        val inp = Header(counting)
         val magic = ByteArray(4).also { inp.readFully(it) }
         if (!magic.contentEquals(MAGIC)) throw IOException("not a GGUF file")
         val version = inp.readLeInt()
         if (version < 2) throw IOException("GGUF version $version is too old")
         inp.readLeLong() // tensor count
         val kvCount = inp.readLeLong()
+        // Every pair takes at least a key length, a type and a value.
+        if (kvCount < 0 || kvCount > fileSize / MIN_PAIR_BYTES) throw IOException("bad pair count $kvCount")
         var name: String? = null
         var arch: String? = null
         var sizeLabel: String? = null
@@ -63,7 +70,8 @@ object GgufHeader {
                     hasTemplate = inp.readString().isNotBlank()
                 }
                 (key.endsWith(".block_count") || key.endsWith(".embedding_length") ||
-                    key.endsWith(".attention.head_count") || key.endsWith(".attention.head_count_kv")) && type == UINT32 ->
+                    key.endsWith(".attention.head_count") || key.endsWith(".attention.head_count_kv") ||
+                    key.endsWith(".attention.key_length") || key.endsWith(".attention.value_length")) && type == UINT32 ->
                     shape[key] = inp.readLeInt().toLong() and 0xFFFFFFFFL
                 key.endsWith(".context_length") && (type == UINT32 || type == UINT64) ->
                     contexts[key] = if (type == UINT32) inp.readLeInt().toLong() and 0xFFFFFFFFL else inp.readLeLong()
@@ -75,8 +83,12 @@ object GgufHeader {
         val embd = shape["$architecture.embedding_length"]
         val heads = shape["$architecture.attention.head_count"]
         val kvHeads = shape["$architecture.attention.head_count_kv"] ?: heads
-        val kv = if (layers != null && embd != null && heads != null && heads > 0 && kvHeads != null) {
-            2L * layers * kvHeads * (embd / heads) * 2L
+        // Each head's key and value are as wide as the header says, else the head size.
+        val headSize = if (embd != null && heads != null && heads > 0) embd / heads else null
+        val keyLen = shape["$architecture.attention.key_length"] ?: headSize
+        val valueLen = shape["$architecture.attention.value_length"] ?: headSize
+        val kv = if (layers != null && kvHeads != null && keyLen != null && valueLen != null) {
+            layers * kvHeads * (keyLen + valueLen) * 2L
         } else {
             null
         }
@@ -102,7 +114,8 @@ object GgufHeader {
 
     private fun DataInputStream.readString(): String {
         val n = readLeLong()
-        if (n < 0 || n > Int.MAX_VALUE) throw IOException("bad string length $n")
+        // A length past the end of the file is a corrupt header, not an allocation to try.
+        if (n < 0 || n > (this as Header).remaining) throw IOException("bad string length $n")
         val bytes = ByteArray(n.toInt())
         readFully(bytes)
         return String(bytes, Charsets.UTF_8)
@@ -127,10 +140,15 @@ object GgufHeader {
             UINT16, INT16 -> skipFully(2)
             UINT32, INT32, FLOAT32 -> skipFully(4)
             UINT64, INT64, FLOAT64 -> skipFully(8)
-            STRING -> skipFully(readLeLong())
+            STRING -> {
+                val n = readLeLong()
+                if (n < 0 || n > (this as Header).remaining) throw IOException("bad string length $n")
+                skipFully(n)
+            }
             ARRAY -> {
                 val elementType = readLeInt()
                 val n = readLeLong()
+                if (n < 0 || n > (this as Header).remaining) throw IOException("bad array length $n")
                 val fixed = when (elementType) {
                     UINT8, INT8, BOOL -> 1L
                     UINT16, INT16 -> 2L
@@ -138,9 +156,29 @@ object GgufHeader {
                     UINT64, INT64, FLOAT64 -> 8L
                     else -> 0L
                 }
-                if (fixed > 0) skipFully(n * fixed) else for (i in 0 until n) skipValue(elementType)
+                if (fixed > 0) {
+                    if (n > (this as Header).remaining / fixed) throw IOException("bad array length $n")
+                    skipFully(n * fixed)
+                } else for (i in 0 until n) skipValue(elementType)
             }
             else -> throw IOException("unknown GGUF value type $type")
         }
+    }
+
+    private class Header(private val counting: Counting) : DataInputStream(counting) {
+        val remaining: Long get() = counting.remaining
+    }
+
+    /** The smallest a key-value pair can be: a zero-length key, a type and a one-byte value. */
+    private const val MIN_PAIR_BYTES = 13L
+
+    /** Counts what has been read, so lengths can be checked against what remains of the file. */
+    private class Counting(input: InputStream, private val size: Long) : java.io.FilterInputStream(input) {
+        private var position = 0L
+        val remaining: Long get() = size - position
+
+        override fun read(): Int = super.read().also { if (it >= 0) position++ }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) position += it }
+        override fun skip(n: Long): Long = super.skip(n).also { position += it }
     }
 }

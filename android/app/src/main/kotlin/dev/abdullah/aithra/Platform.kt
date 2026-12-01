@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.GgufHeader
 import dev.abdullah.aithra.engine.GgufInfo
+import dev.abdullah.aithra.engine.LiteRtModelInfo
 import dev.abdullah.aithra.engine.LlamaNative
 import dev.abdullah.aithra.engine.ModelFormat
 import java.io.ByteArrayOutputStream
@@ -42,6 +43,7 @@ object DeviceInfo {
             "socManufacturer" to Build.SOC_MANUFACTURER,
             "socModel" to Build.SOC_MODEL,
             "totalRamMb" to mem.totalMem / (1024 * 1024),
+            "availRamMb" to mem.availMem / (1024 * 1024),
             "appVersion" to pkg.versionName,
             "appBuild" to pkg.longVersionCode,
             "cpuFeatures" to features,
@@ -129,11 +131,31 @@ object Media {
      * The header summary kept beside an imported GGUF [file]; an import from
      * before headers were read gets it written now.
      */
+    /**
+     * A model file as the model list sees it: its path, name and size, and
+     * what it says about itself: a GGUF's header summary (`meta`) or a
+     * LiteRT-LM bundle's `info`. A file that cannot be read carries its
+     * `problem` instead, so one bad file never hides the others.
+     */
+    fun describeModelFile(file: File, root: File): Map<String, Any?> {
+        val base = mapOf("path" to file.path, "name" to file.relativeTo(root).path, "size" to file.length())
+        return try {
+            when {
+                file.name.endsWith(".gguf", ignoreCase = true) -> base + ("meta" to sidecarOf(file)?.readText())
+                file.name.endsWith(".litertlm", ignoreCase = true) ->
+                    LiteRtModelInfo.of(file).let { info -> if (info["problem"] != null) base + ("problem" to info["problem"]) else base + ("info" to info) }
+                else -> base
+            }
+        } catch (e: java.io.IOException) {
+            base + ("problem" to "${file.name} is not a readable model file (${e.message}).")
+        }
+    }
+
     fun sidecarOf(file: File): File? {
         if (!file.name.endsWith(".gguf", ignoreCase = true)) return null
         val sidecar = File(file.path + SIDECAR_SUFFIX)
         if (!sidecar.exists()) {
-            val info = file.inputStream().use { GgufHeader.read(it) }
+            val info = file.inputStream().use { GgufHeader.read(it, file.length()) }
             sidecar.writeText(org.json.JSONObject(ggufMap(info)).toString())
         }
         return sidecar
@@ -164,7 +186,7 @@ object Media {
         if (size > free) return fail("Not enough storage: this file needs ${size / (1 shl 20)} MB and ${free / (1 shl 20)} MB is free.")
         if (!gguf) return out
         val info = try {
-            context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it) }
+            context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it, if (size >= 0) size else Long.MAX_VALUE) }
         } catch (e: java.io.IOException) {
             return fail("$name is not a valid GGUF file (${e.message}).")
         }
@@ -222,7 +244,7 @@ object Media {
             check(partial.renameTo(target)) { "Could not move the imported file into place" }
             // What the header said, kept for the model's name and context.
             if (name.endsWith(".gguf", ignoreCase = true)) {
-                val info = context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it) }
+                val info = context.contentResolver.openInputStream(uri)!!.use { GgufHeader.read(it, target.length()) }
                 File(target.path + SIDECAR_SUFFIX).writeText(org.json.JSONObject(ggufMap(info)).toString())
             }
         } finally {

@@ -149,7 +149,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     // An imported model is sized to the phone's RAM.
     final selected = settings.selectedModelId;
     if (selected != null && selected.startsWith('file:')) {
-      await models.loadDevice();
+      await models.loadDevice(again: true);
     }
     final spec = activeModel;
     if (spec == null) return null;

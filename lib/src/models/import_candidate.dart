@@ -11,7 +11,11 @@ class ImportCandidate {
     required this.details,
   });
 
-  factory ImportCandidate.from(Map<String, Object?> m, int ramMb) {
+  factory ImportCandidate.from(
+    Map<String, Object?> m,
+    int ramMb,
+    int availRamMb,
+  ) {
     final size = m['size']! as int;
     final gguf = m['gguf'] as Map?;
     final trained = gguf?['contextLength'] as int?;
@@ -22,7 +26,7 @@ class ImportCandidate {
             trainedTokens: trained,
             kvBytesPerToken: kv,
             fileBytes: size,
-            ramMb: ramMb,
+            availRamMb: availRamMb,
           );
     final warn = exceedsRam(size, ramMb);
     final gb = (size / (1 << 30)).toStringAsFixed(1);

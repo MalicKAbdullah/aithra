@@ -58,52 +58,95 @@ class BargeIn(private val context: Context) {
             return false
         }
         record = rec
-        val pipe = ParcelFileDescriptor.createPipe()
+        this.language = language
         running = true
         rec.startRecording()
-        val sink = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
-        pump = Thread({
-            val buf = ByteArray(minBuffer)
-            try {
-                while (running) {
-                    val n = rec.read(buf, 0, buf.size)
-                    if (n > 0) sink.write(buf, 0, n)
-                }
-            } catch (_: java.io.IOException) {
-                // The recognizer closed its end.
-            } finally {
-                sink.close()
-            }
-        }, "aithra-bargein").apply { isDaemon = true; start() }
-        main.post {
-            if (!running) return@post
-            val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            recognizer = r
-            r.setRecognitionListener(object : RecognitionListener {
-                override fun onPartialResults(partialResults: Bundle?) = heard(partialResults)
-                override fun onResults(results: Bundle?) = heard(results)
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            r.startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                    language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
-                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
-                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
-                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                    putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
-                },
-            )
-        }
+        pump = Thread({ pumpAudio(rec, minBuffer) }, "aithra-bargein").apply { isDaemon = true; start() }
+        main.post { listen() }
         return true
+    }
+
+    /**
+     * Copies the echo-cancelled microphone into the pipe the recognizer
+     * reads. The pipe lives as long as the recognizer's turn: a new turn
+     * gets a new pipe, and the old one is closed with its recognizer.
+     */
+    private fun pumpAudio(rec: AudioRecord, bufferSize: Int) {
+        val buf = ByteArray(bufferSize)
+        while (running) {
+            val sink = synchronized(this) { sinkStream } ?: run {
+                Thread.sleep(PIPE_WAIT_MS)
+                null
+            } ?: continue
+            val n = rec.read(buf, 0, buf.size)
+            // A negative count is an error code (the record was stopped or
+            // broke): end the pump instead of spinning on it.
+            if (n < 0) break
+            if (n > 0) {
+                try {
+                    sink.write(buf, 0, n)
+                } catch (_: java.io.IOException) {
+                    // The recognizer closed its end; its next turn opens a new pipe.
+                    synchronized(this) { if (sinkStream === sink) sinkStream = null }
+                }
+            }
+        }
+    }
+
+    @Volatile private var sinkStream: ParcelFileDescriptor.AutoCloseOutputStream? = null
+    private var source: ParcelFileDescriptor? = null
+    private var language: String? = null
+
+    /** Starts one recognizer turn on the main thread; a turn that ends without speech starts the next while the reply is still being read. */
+    private fun listen() {
+        if (!running) return
+        closeTurn()
+        val pipe = ParcelFileDescriptor.createPipe()
+        source = pipe[0]
+        synchronized(this) { sinkStream = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]) }
+        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        recognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onPartialResults(partialResults: Bundle?) = heard(partialResults)
+            override fun onResults(results: Bundle?) {
+                heard(results)
+                // Silence or no match: listen again.
+                if (running) main.post { listen() }
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                if (running) main.post { listen() }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        r.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE)
+            },
+        )
+    }
+
+    /** Ends the current recognizer turn and closes both ends of its pipe. */
+    private fun closeTurn() {
+        recognizer?.destroy()
+        recognizer = null
+        synchronized(this) {
+            sinkStream?.close()
+            sinkStream = null
+        }
+        source?.close()
+        source = null
     }
 
     private fun heard(bundle: Bundle?) {
@@ -114,13 +157,11 @@ class BargeIn(private val context: Context) {
         }
     }
 
+    /** Stops listening. Any thread; nothing here waits for another thread. */
     fun stop() {
         running = false
-        main.post {
-            recognizer?.destroy()
-            recognizer = null
-        }
-        pump?.join(200)
+        main.post { closeTurn() }
+        // The pump sees `running` false (or a failed read) and ends by itself.
         pump = null
         record?.run {
             runCatching { stop() }
@@ -133,5 +174,6 @@ class BargeIn(private val context: Context) {
 
     private companion object {
         const val RATE = 16000
+        const val PIPE_WAIT_MS = 20L
     }
 }

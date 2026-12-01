@@ -131,7 +131,7 @@ class LiteRtEngine(
                     }
                 },
                 maxOutputToken = request.maxTokens,
-                thinkingConfig = if (request.thinking) ThinkingConfig(true, contextSize / THINKING_SHARE) else null,
+                thinkingConfig = if (request.thinking) ThinkingConfig(true) else null,
             )
             done.await()
             failure?.let { if (it !is java.util.concurrent.CancellationException) throw it }
@@ -214,8 +214,5 @@ class LiteRtEngine(
     private companion object {
         /** Gemma 4 writes its reasoning between these markers. */
         val THOUGHT_CHANNEL = Channel("thought", "<|channel>thought\n", "<channel|>")
-
-        /** Reasoning may use this fraction of the context, leaving the rest for the answer. */
-        const val THINKING_SHARE = 4
     }
 }

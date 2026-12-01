@@ -53,6 +53,7 @@ class DocumentStore(private val chat: ChatDb) {
                 db.delete("doc_pages", "doc_id = ?", arrayOf(id))
                 db.delete("doc_chunks", "doc_id = ?", arrayOf(id))
                 db.delete("chunk_terms", "doc_id = ?", arrayOf(id))
+                db.delete("chunk_terms_done", "doc_id = ?", arrayOf(id))
                 db.delete("citations", "doc_id = ?", arrayOf(id))
                 db.delete("documents", "id = ?", arrayOf(id))
             }
@@ -75,13 +76,37 @@ class DocumentStore(private val chat: ChatDb) {
         db.execSQL("CREATE TABLE chunk_terms(hash INTEGER NOT NULL, doc_id TEXT NOT NULL, ord INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX chunk_terms_hash ON chunk_terms(hash, doc_id)")
         db.execSQL("CREATE INDEX chunk_terms_doc ON chunk_terms(doc_id, ord)")
-        db.rawQuery("SELECT doc_id, ord, text FROM doc_chunks", null).use { c ->
-            while (c.moveToNext()) indexPassageTerms(db, c.getString(0), c.getInt(1), chat.openText(c.getBlob(2)))
-        }
+        // Documents whose passages are in the index. Those stored before the
+        // index existed are added in the background (see [backfillPassageTerms]).
+        db.execSQL("CREATE TABLE chunk_terms_done(doc_id TEXT PRIMARY KEY)")
     }
 
-    private fun indexPassageTerms(db: SQLiteDatabase, docId: String, ord: Int, text: String) {
-        val stmt = db.compileStatement("INSERT INTO chunk_terms(hash, doc_id, ord) VALUES(?,?,?)")
+    /**
+     * Indexes the passages of one document that was stored before the term
+     * index existed; returns how many documents it did (0 once all are in).
+     * One document per call, so the app stays usable while it catches up
+     * and a stop loses nothing.
+     */
+    fun backfillPassageTerms(): Int {
+        val id = readable.rawQuery(
+            "SELECT id FROM documents WHERE id NOT IN (SELECT doc_id FROM chunk_terms_done) LIMIT 1", null,
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: return 0
+        writable.transaction {
+            delete("chunk_terms", "doc_id = ?", arrayOf(id))
+            val stmt = compileStatement("INSERT INTO chunk_terms(hash, doc_id, ord) VALUES(?,?,?)")
+            try {
+                rawQuery("SELECT ord, text FROM doc_chunks WHERE doc_id = ?", arrayOf(id)).use { c ->
+                    while (c.moveToNext()) indexPassageTerms(stmt, id, c.getInt(0), chat.openText(c.getBlob(1)))
+                }
+            } finally {
+                stmt.close()
+            }
+            execSQL("INSERT OR REPLACE INTO chunk_terms_done(doc_id) VALUES(?)", arrayOf<Any>(id))
+        }
+        return 1
+    }
+
+    private fun indexPassageTerms(stmt: android.database.sqlite.SQLiteStatement, docId: String, ord: Int, text: String) {
         for (term in PassageTerms.terms(text)) {
             stmt.bindLong(1, chat.termHash(term))
             stmt.bindString(2, docId)
@@ -133,6 +158,7 @@ class DocumentStore(private val chat: ChatDb) {
                 put("chars", chars)
                 put("created", now)
             })
+            execSQL("INSERT INTO chunk_terms_done(doc_id) VALUES(?)", arrayOf<Any>(id))
         }
         Log.i(Documents.LOG_TAG, "chunk+store chunks=$chunks ms=${(System.nanoTime() - start) / 1_000_000}")
         return document(id)!!
@@ -143,15 +169,20 @@ class DocumentStore(private val chat: ChatDb) {
         var ord = db.rawQuery("SELECT COALESCE(MAX(ord), -1) + 1 FROM doc_chunks WHERE doc_id = ?", arrayOf(docId))
             .use { c -> c.moveToFirst(); c.getInt(0) }
         val passages = Chunker.chunk(text)
-        for (passage in passages) {
-            db.insertOrThrow("doc_chunks", null, ContentValues().apply {
-                put("doc_id", docId)
-                put("ord", ord)
-                put("page", page)
-                put("text", chat.sealText(passage))
-            })
-            indexPassageTerms(db, docId, ord, passage)
-            ord++
+        val stmt = db.compileStatement("INSERT INTO chunk_terms(hash, doc_id, ord) VALUES(?,?,?)")
+        try {
+            for (passage in passages) {
+                db.insertOrThrow("doc_chunks", null, ContentValues().apply {
+                    put("doc_id", docId)
+                    put("ord", ord)
+                    put("page", page)
+                    put("text", chat.sealText(passage))
+                })
+                indexPassageTerms(stmt, docId, ord, passage)
+                ord++
+            }
+        } finally {
+            stmt.close()
         }
         return passages.size
     }

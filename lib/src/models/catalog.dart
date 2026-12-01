@@ -79,8 +79,39 @@ class Sampling {
   }
 }
 
-/// The context an imported LiteRT-LM bundle is loaded with.
-const int importedLiteRtContext = 4096;
+/// What a LiteRT-LM bundle says about itself (`ModelInfo.from`).
+class ModelFacts {
+  const ModelFacts({
+    required this.maxContextTokens,
+    required this.dynamicContext,
+    required this.thinks,
+    required this.sampling,
+  });
+
+  factory ModelFacts.fromMap(Map<String, Object?> m) => ModelFacts(
+    maxContextTokens: m['maxContextTokens']! as int,
+    dynamicContext: m['dynamicContext']! as bool,
+    thinks: m['thinks']! as bool,
+    sampling: switch (m['sampler']) {
+      final Map s => Sampling(
+        temperature: (s['temperature']! as num).toDouble(),
+        topK: s['topK']! as int,
+        topP: (s['topP']! as num).toDouble(),
+      ),
+      _ => null,
+    },
+  );
+
+  /// The context the file supports (the compiled one when not dynamic).
+  final int maxContextTokens;
+
+  /// The context is chosen at load, up to [maxContextTokens].
+  final bool dynamicContext;
+  final bool thinks;
+
+  /// The sampler settings the file's makers recommend, when it says.
+  final Sampling? sampling;
+}
 
 /// A model Aithra knows how to download and run.
 class ModelSpec {
@@ -101,6 +132,7 @@ class ModelSpec {
     this.kind = ModelKind.chat,
     this.sampling = Sampling.gemma,
     this.thinks = false,
+    this.kvBytesPerToken,
   });
 
   final String id;
@@ -121,8 +153,9 @@ class ModelSpec {
   /// Accepts images.
   final bool vision;
 
-  /// KV-cache size requested at load; null keeps the size compiled into the
-  /// model (required for the Tensor NPU bundles). Gemma 4 E2B and E4B take
+  /// KV-cache size requested at load. Before the file is on the phone this
+  /// is the catalog's choice; once it is, [withFacts] holds it to what the
+  /// file says it supports. Gemma 4 E2B and E4B take
   /// 8192 of their 32k: only their few global-attention layers keep a key
   /// and value per token (the sliding-window layers hold 512), about 6 KB a
   /// token for E2B and 16 KB for E4B at 16 bits, and a turn prefills only
@@ -131,16 +164,47 @@ class ModelSpec {
   final int contextTokens;
 
   /// [contextTokens] is compiled into the file, so the engine is not asked
-  /// for a size. LiteRT-LM reports no model limits; the size is the one the
-  /// file's own name states (Tensor NPU bundles).
+  /// for a size (LiteRT-LM's `isDynamicContext` is false for it).
   final bool fixedContext;
   final bool experimental;
   final ModelKind kind;
   final Sampling sampling;
 
-  /// The model can reason before it answers (Gemma 4's thinking mode, which
-  /// LiteRT-LM exposes), offered as "Think longer".
+  /// The model can reason before it answers (LiteRT-LM's `supportsThinking`,
+  /// read from the file), offered as "Think longer".
   final bool thinks;
+
+  /// Bytes the key and value caches take per token, where known: used to
+  /// judge whether the model fits the phone's free memory.
+  final int? kvBytesPerToken;
+
+  /// This model as the file on the phone describes it: its real context
+  /// (a size chosen at load is held to what the file supports, a compiled
+  /// one is the file's), its recommended sampler settings and whether it
+  /// can think.
+  ModelSpec withFacts(ModelFacts f) => ModelSpec(
+    id: id,
+    name: name,
+    summary: summary,
+    url: url,
+    fileName: fileName,
+    sha256: sha256,
+    sizeBytes: sizeBytes,
+    runtime: runtime,
+    backends: backends,
+    vision: vision,
+    contextTokens: f.dynamicContext
+        ? (contextTokens < f.maxContextTokens
+              ? contextTokens
+              : f.maxContextTokens)
+        : f.maxContextTokens,
+    fixedContext: !f.dynamicContext,
+    experimental: experimental,
+    kind: kind,
+    sampling: f.sampling ?? sampling,
+    thinks: f.thinks,
+    kvBytesPerToken: kvBytesPerToken,
+  );
 
   /// A model the user imported from a file: run with the backends its
   /// runtime supports.
@@ -148,7 +212,8 @@ class ModelSpec {
     String fileName,
     int size, {
     Map<String, Object?>? meta,
-    int? ramMb,
+    ModelFacts? facts,
+    int? availRamMb,
   }) {
     final runtime = Runtime.forFileName(fileName);
     final title = meta?['name'] as String?;
@@ -162,7 +227,9 @@ class ModelSpec {
       summary: detail.isEmpty
           ? 'Imported from a file'
           : '$detail · imported · text only',
-      sampling: Sampling.forArchitecture(meta?['architecture'] as String?),
+      sampling:
+          facts?.sampling ??
+          Sampling.forArchitecture(meta?['architecture'] as String?),
       url: '',
       fileName: fileName,
       sha256: null,
@@ -173,18 +240,19 @@ class ModelSpec {
           : const [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
       vision: false,
       contextTokens: switch ((runtime, meta?['contextLength'])) {
-        // The trained size, held to what this phone's RAM carries beside
-        // the weights.
+        // The trained size, held to what this phone's free memory carries
+        // beside the weights.
         (Runtime.llamacpp, final int trained) => importContext(
           trainedTokens: trained,
           kvBytesPerToken: meta?['kvBytesPerToken'] as int?,
           fileBytes: size,
-          ramMb: ramMb,
+          availRamMb: availRamMb,
         ),
-        // LiteRT-LM reports no limits of a bundle it has not been asked to
-        // size, so an imported bundle is asked for this much.
-        _ => importedLiteRtContext,
+        // A LiteRT-LM bundle states its own context.
+        _ => facts!.maxContextTokens,
       },
+      fixedContext: facts != null && !facts.dynamicContext,
+      thinks: facts?.thinks ?? false,
     );
   }
 }
@@ -208,7 +276,7 @@ const List<ModelSpec> catalog = [
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
     contextTokens: 8192,
-    thinks: true,
+    kvBytesPerToken: 6 * 1024,
   ),
   ModelSpec(
     id: 'gemma4-e4b',
@@ -223,7 +291,7 @@ const List<ModelSpec> catalog = [
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
     contextTokens: 8192,
-    thinks: true,
+    kvBytesPerToken: 16 * 1024,
   ),
   ModelSpec(
     id: 'gemma3-1b-g3-npu',

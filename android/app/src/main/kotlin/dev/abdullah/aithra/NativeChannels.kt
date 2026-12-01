@@ -441,6 +441,7 @@ class NativeChannels(
                 docs.setSummary(call.argument<String>("id")!!, call.argument<String>("parts"), call.argument<String>("summary"))
             }
             "doc.pendingSummaries" -> onDb(result) { docs.pendingSummaries() }
+            "doc.backfillTerms" -> onDb(result) { docs.backfillPassageTerms() }
             "doc.passagesInOrder" -> onDb(result) {
                 docs.passagesInOrder(call.argument<List<String>>("ids")!!, call.argument<Int>("limit")!!)
             }
@@ -513,15 +514,7 @@ class NativeChannels(
                             !it.name.endsWith(ModelDownloads.PART_SUFFIX)
                     }
                     .filter { !it.name.endsWith(Media.SIDECAR_SUFFIX) }
-                    .map {
-                        val sidecar = Media.sidecarOf(it)
-                        mapOf(
-                            "path" to it.path,
-                            "name" to it.relativeTo(root).path,
-                            "size" to it.length(),
-                            "meta" to sidecar?.readText(),
-                        )
-                    }
+                    .map { Media.describeModelFile(it, root) }
                     .toList()
             }
 

@@ -45,7 +45,7 @@ class GgufHeaderTest {
             kvU32("general.file_type", 15)
             kvString("tokenizer.chat_template", "{{ messages }}")
         }
-        val info = GgufHeader.read(w.bytes())
+        val info = GgufHeader.read(w.bytes(), w.out.size().toLong())
         assertEquals("qwen2", info.architecture)
         assertEquals("Qwen2.5 7B Instruct", info.name)
         assertEquals(32768L, info.contextLength)
@@ -62,7 +62,7 @@ class GgufHeaderTest {
             kvString("general.architecture", "llama")
             kvU32("llama.context_length", 4096)
         }
-        val info = GgufHeader.read(w.bytes())
+        val info = GgufHeader.read(w.bytes(), w.out.size().toLong())
         assertFalse(info.hasChatTemplate)
         assertEquals(4096L, info.contextLength)
         assertNull(info.name)
@@ -70,6 +70,43 @@ class GgufHeaderTest {
 
     @Test(expected = IOException::class)
     fun aFileThatIsNotGgufIsRejected() {
-        GgufHeader.read(ByteArrayInputStream("LITERTLM-not-gguf-at-all".toByteArray()))
+        GgufHeader.read(ByteArrayInputStream("LITERTLM-not-gguf-at-all".toByteArray()), 24)
+    }
+
+    @Test(expected = IOException::class)
+    fun aStringLengthPastTheEndOfTheFileIsRejectedBeforeAllocating() {
+        val w = Writer().apply {
+            header(1)
+            str("general.name")
+            out.write(byteArrayOf(8, 0, 0, 0)) // string type
+            out.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(Long.MAX_VALUE / 2).array())
+        }
+        GgufHeader.read(w.bytes(), w.out.size().toLong())
+    }
+
+    @Test(expected = IOException::class)
+    fun aNegativePairCountIsRejected() {
+        val out = ByteArrayOutputStream()
+        out.write("GGUF".toByteArray())
+        out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(3).array())
+        out.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(0).array())
+        out.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(-5).array())
+        GgufHeader.read(ByteArrayInputStream(out.toByteArray()), out.size().toLong())
+    }
+
+    @Test
+    fun theCacheCostUsesTheHeadsKeyAndValueWidths() {
+        val w = Writer().apply {
+            header(7)
+            kvString("general.architecture", "gemma3")
+            kvU32("gemma3.context_length", 8192)
+            kvU32("gemma3.block_count", 10)
+            kvU32("gemma3.attention.head_count_kv", 2)
+            kvU32("gemma3.attention.key_length", 256)
+            kvU32("gemma3.attention.value_length", 128)
+            kvString("tokenizer.chat_template", "x")
+        }
+        // 10 layers * 2 kv heads * (256 + 128) * 2 bytes
+        assertEquals(15360L, GgufHeader.read(w.bytes(), w.out.size().toLong()).kvBytesPerToken)
     }
 }

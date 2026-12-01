@@ -11,6 +11,7 @@ import 'package:aithra/src/memory/memory_curator.dart';
 import 'package:aithra/src/memory/memory_keeper.dart';
 import 'package:aithra/src/memory/memory_store.dart';
 import 'package:aithra/src/memory/profile.dart';
+import 'package:aithra/src/memory/relatedness.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';

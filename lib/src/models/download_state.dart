@@ -53,6 +53,8 @@ class LocalFile {
     required this.name,
     required this.size,
     this.meta,
+    this.info,
+    this.problem,
   });
 
   factory LocalFile.fromMap(Map<String, Object?> m) => LocalFile(
@@ -63,6 +65,11 @@ class LocalFile {
       final String json => Map<String, Object?>.from(jsonDecode(json) as Map),
       _ => null,
     },
+    info: switch (m['info']) {
+      final Map i => ModelFacts.fromMap(Map<String, Object?>.from(i)),
+      _ => null,
+    },
+    problem: m['problem'] as String?,
   );
 
   final String path;
@@ -73,6 +80,13 @@ class LocalFile {
   /// with), kept beside the file; null for catalog files and for imports
   /// from before headers were read.
   final Map<String, Object?>? meta;
+
+  /// What a LiteRT-LM bundle says about itself.
+  final ModelFacts? info;
+
+  /// Why the file cannot be used (unreadable header or bundle); the other
+  /// files list normally.
+  final String? problem;
 }
 
 sealed class ModelAvailability {

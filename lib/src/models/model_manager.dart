@@ -42,17 +42,49 @@ class ModelManager extends ChangeNotifier {
       : availabilityOf(spec, _files, _downloads);
 
   /// Imported model files: those in `imported/`, and model files from
-  /// before imports had their own folder that are not catalog files.
+  /// before imports had their own folder that are not catalog files. A file
+  /// that cannot be read is left out (see [unreadable]).
+  Iterable<LocalFile> get _importedFiles => _files.where(
+    (f) =>
+        f.name.startsWith('imported/') ||
+        (!catalog.any((m) => m.fileName == f.name) &&
+            f.name != embeddingModel.fileName &&
+            (f.name.endsWith('.litertlm') || f.name.endsWith('.gguf'))),
+  );
+
   List<ModelSpec> get importedModels => [
-    for (final f in _files)
-      if (f.name.startsWith('imported/') ||
-          (!catalog.any((m) => m.fileName == f.name) &&
-              f.name != embeddingModel.fileName &&
-              (f.name.endsWith('.litertlm') || f.name.endsWith('.gguf'))))
-        ModelSpec.imported(f.name, f.size, meta: f.meta, ramMb: totalRamMb),
+    for (final f in _importedFiles)
+      if (f.problem == null)
+        ModelSpec.imported(
+          f.name,
+          f.size,
+          meta: f.meta,
+          facts: f.info,
+          availRamMb: availRamMb,
+        ),
   ];
 
-  List<ModelSpec> get allModels => [...catalog, ...importedModels];
+  /// Imported files that cannot be used, with why.
+  List<({String name, String problem})> get unreadable => [
+    for (final f in _importedFiles)
+      if (f.problem case final p?) (name: f.name, problem: p),
+  ];
+
+  LocalFile? unreadableFile(String name) =>
+      _files.where((f) => f.name == name).firstOrNull;
+
+  /// The catalog as the files on the phone describe it: a downloaded
+  /// bundle's real context, sampler settings and thinking support.
+  List<ModelSpec> get catalogModels => [
+    for (final m in catalog)
+      if (_files.where((f) => f.name == m.fileName).firstOrNull?.info
+          case final facts?)
+        m.withFacts(facts)
+      else
+        m,
+  ];
+
+  List<ModelSpec> get allModels => [...catalogModels, ...importedModels];
 
   ModelSpec? byId(String? id) =>
       id == null ? null : allModels.where((m) => m.id == id).firstOrNull;
@@ -150,19 +182,24 @@ class ModelManager extends ChangeNotifier {
     await refresh();
   }
 
-  /// The phone's RAM, read once by [loadDevice].
+  /// The phone's RAM and the memory free as of the last [loadDevice].
   int? totalRamMb;
+  int? availRamMb;
 
   /// The model to offer first on this phone; null until [loadDevice] knows
-  /// its RAM.
+  /// its free memory.
   ModelSpec? get recommended {
-    final ram = totalRamMb;
-    return ram == null ? null : recommendFor(ram);
+    final free = availRamMb;
+    return free == null ? null : recommendFor(free);
   }
 
-  Future<void> loadDevice() async {
-    if (totalRamMb != null) return;
-    totalRamMb = (await _native.deviceInfo())['totalRamMb']! as int;
+  /// Reads the phone's RAM and what is free now; with [again], also when it
+  /// has been read before (free memory moves).
+  Future<void> loadDevice({bool again = false}) async {
+    if (totalRamMb != null && !again) return;
+    final info = await _native.deviceInfo();
+    totalRamMb = info['totalRamMb']! as int;
+    availRamMb = info['availRamMb']! as int;
     notifyListeners();
   }
 
@@ -171,7 +208,7 @@ class ModelManager extends ChangeNotifier {
   Future<ImportCandidate?> pick() async {
     await loadDevice();
     final m = await _native.pickModelFile();
-    return m == null ? null : ImportCandidate.from(m, totalRamMb!);
+    return m == null ? null : ImportCandidate.from(m, totalRamMb!, availRamMb!);
   }
 
   /// Copies the file [pick] chose and returns the imported model.

@@ -106,10 +106,23 @@ void main() {
   });
 
   test('imported files pick backends by runtime', () {
-    final gguf = ModelSpec.imported('x.gguf', 10);
+    final gguf = ModelSpec.imported(
+      'x.gguf',
+      10,
+      meta: {'contextLength': 4096},
+    );
     expect(gguf.runtime, Runtime.llamacpp);
     expect(gguf.backends.map((b) => b.id), ['cpu4', 'cpu6']);
-    final lite = ModelSpec.imported('x.litertlm', 10);
+    final lite = ModelSpec.imported(
+      'x.litertlm',
+      10,
+      facts: const ModelFacts(
+        maxContextTokens: 4096,
+        dynamicContext: true,
+        thinks: false,
+        sampling: null,
+      ),
+    );
     expect(lite.runtime, Runtime.litertlm);
     expect(lite.backends.first, BackendOption.gpu);
   });
