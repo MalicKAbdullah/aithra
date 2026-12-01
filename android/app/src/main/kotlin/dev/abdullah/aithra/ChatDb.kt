@@ -33,8 +33,14 @@ import javax.crypto.spec.SecretKeySpec
  * A regenerated reply keeps its earlier versions in `message_versions`,
  * numbered by `ord` in the order they were written; the `messages` row holds
  * the version on show (its `version` is that version's ord).
+ *
+ * Editing a user message branches the chat: the message and everything
+ * after it move to an archived branch (`branches`, with the moved rows
+ * marked `arch = <branch id>`), and the edited message starts the live one
+ * (`arch = 0`). Every read of the conversation sees only `arch = 0`; the
+ * user message's `version` is its ord among its branches, like a reply's.
  */
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6) {
     private companion object {
         /** Enough for two lines of preview after Markdown is stripped. */
         const val PREVIEW_CHARS = 240
@@ -79,6 +85,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
         createSearchTables(db)
         addFindPrivateAndVersions(db)
         DocumentStore.createTables(db)
+        addDirectBranchesAndPassageTerms(db)
     }
 
     /**
@@ -101,6 +108,29 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
         db.rawQuery("SELECT id, conv_id, content FROM messages", null).use { c ->
             while (c.moveToNext()) indexMessage(db, c.getLong(0), c.getString(1), openText(c.getBlob(2)))
         }
+    }
+
+    /**
+     * Version 6: Direct mode per chat, archived branches of edited messages,
+     * and the blind term index over document passages (exact-term search).
+     * Existing chats stay as they were: every message is on the live branch
+     * and Direct mode is off.
+     */
+    private fun addDirectBranchesAndPassageTerms(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE conversations ADD COLUMN direct INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN arch INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE message_versions ADD COLUMN arch INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("DROP INDEX messages_conv_seq")
+        db.execSQL("CREATE UNIQUE INDEX messages_conv_seq ON messages(conv_id, seq, arch)")
+        db.execSQL("DROP INDEX message_versions_key")
+        db.execSQL("CREATE UNIQUE INDEX message_versions_key ON message_versions(conv_id, seq, ord, arch)")
+        db.execSQL(
+            """CREATE TABLE branches(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, conv_id TEXT NOT NULL, seq INTEGER NOT NULL,
+                ord INTEGER NOT NULL, docs TEXT NOT NULL DEFAULT '')""",
+        )
+        db.execSQL("CREATE INDEX branches_conv_seq ON branches(conv_id, seq)")
+        documents.createPassageTerms(db)
     }
 
     private fun createSearchTables(db: SQLiteDatabase) {
@@ -130,6 +160,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
         }
         if (oldVersion < 4) addFindPrivateAndVersions(db)
         if (oldVersion < 5) DocumentStore.createTables(db)
+        if (oldVersion < 6) addDirectBranchesAndPassageTerms(db)
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -168,7 +199,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
     // and the db and embed threads both reach this.
     private val termMac = ThreadLocal.withInitial { Mac.getInstance("HmacSHA256").apply { init(termKey!!) } }
 
-    private fun termHash(term: String): Long =
+    internal fun termHash(term: String): Long =
         ByteBuffer.wrap(termMac.get()!!.doFinal(term.toByteArray(Charsets.UTF_8)), 0, 8).long
 
     /** Replaces message [msgId]'s entries in the text index. */
@@ -209,15 +240,16 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
         "preview" to if (c.isNull(10)) null else openText(c.getBlob(10)).take(PREVIEW_CHARS),
         "previewRole" to c.getString(11),
         "private" to (c.getInt(12) == 1),
+        "direct" to (c.getInt(13) == 1),
     )
 
     // The latest message rides along for the list preview; the
     // (conv_id, seq) index makes each lookup a single index seek.
     private val conversationColumns =
         "id, title, created, updated, pinned, summary, summarized_upto, draft, scroll, message_count, " +
-            "(SELECT content FROM messages m WHERE m.conv_id = conversations.id ORDER BY m.seq DESC LIMIT 1), " +
-            "(SELECT role FROM messages m WHERE m.conv_id = conversations.id ORDER BY m.seq DESC LIMIT 1), " +
-            "private"
+            "(SELECT content FROM messages m WHERE m.conv_id = conversations.id AND m.arch = 0 ORDER BY m.seq DESC LIMIT 1), " +
+            "(SELECT role FROM messages m WHERE m.conv_id = conversations.id AND m.arch = 0 ORDER BY m.seq DESC LIMIT 1), " +
+            "private, direct"
 
     /** Pinned first, then most recently updated. */
     fun listConversations(offset: Int, limit: Int): List<Map<String, Any?>> =
@@ -230,7 +262,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
         readableDatabase.rawQuery("SELECT $conversationColumns FROM conversations WHERE id = ?", arrayOf(id))
             .use { c -> if (c.moveToFirst()) conversationRow(c) else null }
 
-    fun createConversation(id: String, title: String, now: Long, private: Boolean) {
+    fun createConversation(id: String, title: String, now: Long, private: Boolean, direct: Boolean) {
         writableDatabase.transaction {
             insertOrThrow("conversations", null, ContentValues().apply {
                 put("id", id)
@@ -238,6 +270,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
                 put("created", now)
                 put("updated", now)
                 put("private", if (private) 1 else 0)
+                put("direct", if (direct) 1 else 0)
             })
             indexTitle(this, id, title)
         }
@@ -262,6 +295,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
                 if (d.isNullOrEmpty()) values.putNull("draft") else values.put("draft", sealText(d))
             }
             fields["scroll"]?.let { values.put("scroll", (it as Number).toDouble()) }
+            fields["direct"]?.let { values.put("direct", if (it as Boolean) 1 else 0) }
             fields["private"]?.let {
                 values.put("private", if (it as Boolean) 1 else 0)
                 // Recall reads only stored vectors, so a chat made private
@@ -284,6 +318,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
             delete("vectors", "conv_id = ?", arrayOf(id))
             execSQL("DELETE FROM message_terms WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ?)", arrayOf(id))
             delete("message_versions", "conv_id = ?", arrayOf(id))
+            delete("branches", "conv_id = ?", arrayOf(id))
             delete("messages", "conv_id = ?", arrayOf(id))
             delete("conversations", "id = ?", arrayOf(id))
         }
@@ -308,19 +343,21 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
 
     private val messageColumns =
         "id, seq, role, content, images, created, stats, tokens, tokens_model, version, " +
-            "(SELECT COUNT(*) FROM message_versions v WHERE v.conv_id = messages.conv_id AND v.seq = messages.seq)"
+            "(CASE WHEN role = 'user' " +
+            "THEN (SELECT COUNT(*) FROM branches b WHERE b.conv_id = messages.conv_id AND b.seq = messages.seq) " +
+            "ELSE (SELECT COUNT(*) FROM message_versions v WHERE v.conv_id = messages.conv_id AND v.seq = messages.seq AND v.arch = 0) END)"
 
     /** The newest [limit] messages with seq < [beforeSeq], newest first. */
     fun messages(convId: String, beforeSeq: Int, limit: Int): List<Map<String, Any?>> =
         readableDatabase.rawQuery(
-            "SELECT $messageColumns FROM messages WHERE conv_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+            "SELECT $messageColumns FROM messages WHERE conv_id = ? AND arch = 0 AND seq < ? ORDER BY seq DESC LIMIT ?",
             arrayOf(convId, beforeSeq.toString(), limit.toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(messageRow(c)) } }
 
     /** Messages with seq in [fromSeq, toSeq), oldest first. */
     fun messageRange(convId: String, fromSeq: Int, toSeq: Int): List<Map<String, Any?>> =
         readableDatabase.rawQuery(
-            "SELECT $messageColumns FROM messages WHERE conv_id = ? AND seq >= ? AND seq < ? ORDER BY seq ASC",
+            "SELECT $messageColumns FROM messages WHERE conv_id = ? AND arch = 0 AND seq >= ? AND seq < ? ORDER BY seq ASC",
             arrayOf(convId, fromSeq.toString(), toSeq.toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(messageRow(c)) } }
 
@@ -329,16 +366,22 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
     fun addMessage(convId: String, role: String, content: String, images: List<String>, stats: String?, now: Long): Map<String, Any?> {
         var result: Map<String, Any?> = emptyMap()
         writableDatabase.transaction {
-            val seq = rawQuery("SELECT COALESCE(MAX(seq), -1) + 1 FROM messages WHERE conv_id = ?", arrayOf(convId))
+            val seq = rawQuery("SELECT COALESCE(MAX(seq), -1) + 1 FROM messages WHERE conv_id = ? AND arch = 0", arrayOf(convId))
                 .use { c -> c.moveToFirst(); c.getInt(0) }
             // A regenerated reply follows the versions archived at its seq;
             // a message from the user there (the regenerate failed and the
             // user moved on) replaces that reply, versions and all.
             if (role != "model") {
-                delete("message_versions", "conv_id = ? AND seq = ?", arrayOf(convId, seq.toString()))
+                delete("message_versions", "conv_id = ? AND seq = ? AND arch = 0", arrayOf(convId, seq.toString()))
             }
+            // A user message follows the branches archived at its seq (an
+            // edit), a reply the versions archived there (a regenerate).
             val (version, versionCount) = rawQuery(
-                "SELECT COALESCE(MAX(ord), -1) + 1, COUNT(*) + 1 FROM message_versions WHERE conv_id = ? AND seq = ?",
+                if (role == "user") {
+                    "SELECT COALESCE(MAX(ord), -1) + 1, COUNT(*) + 1 FROM branches WHERE conv_id = ? AND seq = ?"
+                } else {
+                    "SELECT COALESCE(MAX(ord), -1) + 1, COUNT(*) + 1 FROM message_versions WHERE conv_id = ? AND seq = ? AND arch = 0"
+                },
                 arrayOf(convId, seq.toString()),
             ).use { c -> c.moveToFirst(); c.getInt(0) to c.getInt(1) }
             val id = insertOrThrow("messages", null, ContentValues().apply {
@@ -405,16 +448,16 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
             if (archive) {
                 execSQL(
                     "INSERT INTO message_versions(conv_id, seq, ord, content, stats, created) " +
-                        "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE conv_id = ? AND seq = ?",
+                        "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE conv_id = ? AND seq = ? AND arch = 0",
                     arrayOf<Any>(convId, fromSeq),
                 )
             }
             delete(
                 "message_versions",
-                "conv_id = ? AND seq >= ?",
+                "conv_id = ? AND seq >= ? AND arch = 0",
                 arrayOf(convId, (if (archive) fromSeq + 1 else fromSeq).toString()),
             )
-            val ids = rawQuery("SELECT id, images FROM messages WHERE conv_id = ? AND seq >= ?", arrayOf(convId, fromSeq.toString()))
+            val ids = rawQuery("SELECT id, images FROM messages WHERE conv_id = ? AND seq >= ? AND arch = 0", arrayOf(convId, fromSeq.toString()))
                 .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) } }
             for ((id, images) in ids) {
                 delete("vectors", "msg_id = ?", arrayOf(id.toString()))
@@ -423,9 +466,9 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
                 images.split(',').filter { it.isNotEmpty() && it !in keepImages }
                     .forEach { delete("media", "id = ?", arrayOf(it)) }
             }
-            delete("messages", "conv_id = ? AND seq >= ?", arrayOf(convId, fromSeq.toString()))
+            delete("messages", "conv_id = ? AND seq >= ? AND arch = 0", arrayOf(convId, fromSeq.toString()))
             execSQL(
-                "UPDATE conversations SET message_count = (SELECT COUNT(*) FROM messages WHERE conv_id = ?), summarized_upto = MIN(summarized_upto, ?) WHERE id = ?",
+                "UPDATE conversations SET message_count = (SELECT COUNT(*) FROM messages WHERE conv_id = ? AND arch = 0), summarized_upto = MIN(summarized_upto, ?) WHERE id = ?",
                 arrayOf<Any>(convId, fromSeq, convId),
             )
         }
@@ -439,15 +482,24 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
      */
     fun messageVersions(convId: String, seq: Int): List<Map<String, Any?>> {
         val db = readableDatabase
-        val archived = db.rawQuery(
-            "SELECT ord, content, stats, created FROM message_versions WHERE conv_id = ? AND seq = ?",
+        val (current, role) = db.rawQuery(
+            "SELECT version, content, stats, created, role FROM messages WHERE conv_id = ? AND seq = ? AND arch = 0",
             arrayOf(convId, seq.toString()),
-        ).use { c -> buildList { while (c.moveToNext()) add(versionRow(c, current = false)) } }
-        val current = db.rawQuery(
-            "SELECT version, content, stats, created FROM messages WHERE conv_id = ? AND seq = ?",
-            arrayOf(convId, seq.toString()),
-        ).use { c -> if (c.moveToFirst()) versionRow(c, current = true) else null }
-        return (archived + listOfNotNull(current)).sortedBy { it["ord"] as Int }
+        ).use { c -> if (c.moveToFirst()) versionRow(c, current = true) to c.getString(4) else return emptyList() }
+        val archived = if (role == "user") {
+            // A branch's message at its root seq is the version it archived.
+            db.rawQuery(
+                "SELECT b.ord, m.content, m.stats, m.created FROM branches b " +
+                    "JOIN messages m ON m.arch = b.id AND m.seq = b.seq WHERE b.conv_id = ? AND b.seq = ?",
+                arrayOf(convId, seq.toString()),
+            )
+        } else {
+            db.rawQuery(
+                "SELECT ord, content, stats, created FROM message_versions WHERE conv_id = ? AND seq = ? AND arch = 0",
+                arrayOf(convId, seq.toString()),
+            )
+        }.use { c -> buildList { while (c.moveToNext()) add(versionRow(c, current = false)) } }
+        return (archived + current).sortedBy { it["ord"] as Int }
     }
 
     private fun versionRow(c: android.database.Cursor, current: Boolean) = mapOf(
@@ -459,18 +511,23 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
     )
 
     /**
-     * Shows version [ord] of the message at [seq]: it trades places with the
-     * version on show, which is archived under its own ord.
+     * Shows version [ord] of the message at [seq]. A reply's version trades
+     * places with the one on show, which is archived under its own ord; a
+     * user message's version brings its whole branch back (see [branchFrom]).
      */
     fun selectVersion(convId: String, seq: Int, ord: Int) {
         writableDatabase.transaction {
-            val (msgId, shown) = rawQuery(
-                "SELECT id, version FROM messages WHERE conv_id = ? AND seq = ?",
+            val (msgId, shown, role) = rawQuery(
+                "SELECT id, version, role FROM messages WHERE conv_id = ? AND seq = ? AND arch = 0",
                 arrayOf(convId, seq.toString()),
-            ).use { c -> check(c.moveToFirst()) { "No message at $seq" }; c.getLong(0) to c.getInt(1) }
+            ).use { c -> check(c.moveToFirst()) { "No message at $seq" }; Triple(c.getLong(0), c.getInt(1), c.getString(2)) }
             if (shown == ord) return@transaction
+            if (role == "user") {
+                selectBranch(this, convId, seq, msgId, shown, ord)
+                return@transaction
+            }
             val (content, stats, created) = rawQuery(
-                "SELECT content, stats, created FROM message_versions WHERE conv_id = ? AND seq = ? AND ord = ?",
+                "SELECT content, stats, created FROM message_versions WHERE conv_id = ? AND seq = ? AND ord = ? AND arch = 0",
                 arrayOf(convId, seq.toString(), ord.toString()),
             ).use { c ->
                 check(c.moveToFirst()) { "No version $ord at $seq" }
@@ -481,7 +538,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
                     "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE id = ?",
                 arrayOf<Any>(msgId),
             )
-            delete("message_versions", "conv_id = ? AND seq = ? AND ord = ?", arrayOf(convId, seq.toString(), ord.toString()))
+            delete("message_versions", "conv_id = ? AND seq = ? AND ord = ? AND arch = 0", arrayOf(convId, seq.toString(), ord.toString()))
             update("messages", ContentValues().apply {
                 put("content", content)
                 put("stats", stats)
@@ -494,6 +551,86 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
             indexMessage(this, msgId, convId, openText(content))
         }
         dropVectorCache()
+    }
+
+    /**
+     * Moves the live message at [seq] and everything after it into a new
+     * archived branch, so the user message can be rewritten without losing
+     * what followed. The archived messages leave the search and recall
+     * indexes; the documents attached to the first message are remembered
+     * with the branch.
+     */
+    fun branchFrom(convId: String, seq: Int) {
+        writableDatabase.transaction {
+            val (rootId, version) = rawQuery(
+                "SELECT id, version FROM messages WHERE conv_id = ? AND seq = ? AND arch = 0 AND role = 'user'",
+                arrayOf(convId, seq.toString()),
+            ).use { c -> check(c.moveToFirst()) { "No user message at $seq" }; c.getLong(0) to c.getInt(1) }
+            archiveLive(this, convId, seq, rootId, version)
+        }
+        dropVectorCache()
+    }
+
+    /** Archives the live tail from [seq] as a branch of ord [ord]; returns the branch id. */
+    private fun archiveLive(db: SQLiteDatabase, convId: String, seq: Int, rootId: Long, ord: Int): Long {
+        val docs = db.rawQuery("SELECT id FROM documents WHERE msg_id = ?", arrayOf(rootId.toString()))
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        val branchId = db.insertOrThrow("branches", null, ContentValues().apply {
+            put("conv_id", convId)
+            put("seq", seq)
+            put("ord", ord)
+            put("docs", docs.joinToString(","))
+        })
+        db.execSQL(
+            "DELETE FROM vectors WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ? AND seq >= ? AND arch = 0)",
+            arrayOf<Any>(convId, seq),
+        )
+        db.execSQL(
+            "DELETE FROM message_terms WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ? AND seq >= ? AND arch = 0)",
+            arrayOf<Any>(convId, seq),
+        )
+        db.execSQL("UPDATE messages SET arch = ? WHERE conv_id = ? AND seq >= ? AND arch = 0", arrayOf<Any>(branchId, convId, seq))
+        db.execSQL(
+            "UPDATE message_versions SET arch = ? WHERE conv_id = ? AND seq >= ? AND arch = 0",
+            arrayOf<Any>(branchId, convId, seq),
+        )
+        settleAfterBranchChange(db, convId, seq)
+        return branchId
+    }
+
+    /** Brings branch [ord] at [seq] back to life; the live one is archived in its place. */
+    private fun selectBranch(db: SQLiteDatabase, convId: String, seq: Int, liveRootId: Long, liveOrd: Int, ord: Int) {
+        val (target, docs) = db.rawQuery(
+            "SELECT id, docs FROM branches WHERE conv_id = ? AND seq = ? AND ord = ?",
+            arrayOf(convId, seq.toString(), ord.toString()),
+        ).use { c -> check(c.moveToFirst()) { "No version $ord at $seq" }; c.getLong(0) to c.getString(1) }
+        archiveLive(db, convId, seq, liveRootId, liveOrd)
+        db.execSQL("UPDATE messages SET arch = 0 WHERE conv_id = ? AND arch = ?", arrayOf<Any>(convId, target))
+        db.execSQL("UPDATE message_versions SET arch = 0 WHERE conv_id = ? AND arch = ?", arrayOf<Any>(convId, target))
+        db.delete("branches", "id = ?", arrayOf(target.toString()))
+        val restored = db.rawQuery(
+            "SELECT id, conv_id, content FROM messages WHERE conv_id = ? AND seq >= ? AND arch = 0",
+            arrayOf(convId, seq.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getLong(0), c.getString(1), openText(c.getBlob(2)))) } }
+        for ((id, conv, text) in restored) indexMessage(db, id, conv, text)
+        val rootId = restored.first().first
+        for (docId in docs.split(',').filter { it.isNotEmpty() }) {
+            db.execSQL("UPDATE documents SET msg_id = ? WHERE id = ?", arrayOf<Any>(rootId, docId))
+        }
+        settleAfterBranchChange(db, convId, seq)
+    }
+
+    /**
+     * The live message count, and the summary: one that folded messages
+     * from [seq] on describes a branch that is no longer shown, so it goes.
+     */
+    private fun settleAfterBranchChange(db: SQLiteDatabase, convId: String, seq: Int) {
+        db.execSQL(
+            "UPDATE conversations SET message_count = (SELECT COUNT(*) FROM messages WHERE conv_id = ? AND arch = 0), " +
+                "summary = CASE WHEN summarized_upto > ? THEN NULL ELSE summary END, " +
+                "summarized_upto = CASE WHEN summarized_upto > ? THEN 0 ELSE summarized_upto END WHERE id = ?",
+            arrayOf<Any>(convId, seq, seq, convId),
+        )
     }
 
     // -- Media ------------------------------------------------------------------
@@ -642,7 +779,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
         val pending = readableDatabase.rawQuery(
             "SELECT m.id, m.conv_id, m.content FROM messages m LEFT JOIN vectors v ON v.msg_id = m.id " +
                 "JOIN conversations c ON c.id = m.conv_id " +
-                "WHERE v.msg_id IS NULL AND c.private = 0 ORDER BY m.id DESC LIMIT ?",
+                "WHERE v.msg_id IS NULL AND m.arch = 0 AND c.private = 0 ORDER BY m.id DESC LIMIT ?",
             arrayOf(limit.toString()),
         ).use { c ->
             buildList { while (c.moveToNext()) add(Triple(c.getLong(0), c.getString(1), openText(c.getBlob(2)).trim())) }
@@ -693,7 +830,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 5)
     /** How many messages have a vector, of all messages. */
     fun vectorStatus(): Map<String, Any?> = readableDatabase.rawQuery(
         "SELECT (SELECT COUNT(*) FROM vectors), " +
-            "(SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conv_id WHERE c.private = 0)",
+            "(SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conv_id WHERE m.arch = 0 AND c.private = 0)",
         null,
     ).use { c ->
         c.moveToFirst()

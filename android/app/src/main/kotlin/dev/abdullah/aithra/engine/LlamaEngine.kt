@@ -27,6 +27,8 @@ object LlamaNative {
         maxTokens: Int,
         ignoreEos: Boolean,
         temperature: Float,
+        topK: Int,
+        topP: Float,
         keepContext: Boolean,
         callback: TokenCallback,
     ): DoubleArray
@@ -46,11 +48,12 @@ class LlamaEngine(path: String, threads: Int, nCtx: Int) : LlmEngine {
 
     override val contextSize: Int = LlamaNative.nativeContextSize(handle)
 
-    override fun generate(request: GenerateRequest, onText: (String) -> Boolean): GenerateStats {
+    override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {
         val roles = request.turns.map { it.role }.toTypedArray()
         val contents = request.turns.map { it.prompt }.toTypedArray()
         val r = LlamaNative.nativeGenerate(
-            handle, roles, contents, request.maxTokens, request.ignoreEos, request.temperature, request.keepContext,
+            handle, roles, contents, request.maxTokens ?: -1, request.ignoreEos,
+            request.sampling.temperature, request.sampling.topK, request.sampling.topP, request.keepContext,
         ) { bytes -> onText(String(bytes, Charsets.UTF_8)) && !cancelled.get() }
         val reused = r[6].toInt()
         return GenerateStats(
@@ -62,6 +65,7 @@ class LlamaEngine(path: String, threads: Int, nCtx: Int) : LlmEngine {
             contextTokens = r[0].toInt() + r[3].toInt(),
             note = null,
             cancelled = r[5] != 0.0,
+            contextFull = r[7] != 0.0,
             reusedTokens = reused,
         )
     }

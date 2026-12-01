@@ -47,6 +47,36 @@ enum ModelKind {
   embedding,
 }
 
+/// How the next token is chosen, from the model's published defaults.
+class Sampling {
+  const Sampling({
+    required this.temperature,
+    required this.topK,
+    required this.topP,
+  });
+
+  /// Google's published defaults for Gemma 3 and Gemma 4.
+  static const gemma = Sampling(temperature: 1.0, topK: 64, topP: 0.95);
+
+  /// Qwen's published defaults for its non-thinking mode.
+  static const qwen = Sampling(temperature: 0.7, topK: 20, topP: 0.8);
+
+  /// llama.cpp's own defaults, for a model whose family is not known.
+  static const generic = Sampling(temperature: 0.8, topK: 40, topP: 0.95);
+
+  final double temperature;
+  final int topK;
+  final double topP;
+
+  /// The family's defaults for the `general.architecture` of a GGUF file.
+  static Sampling forArchitecture(String? architecture) {
+    final a = architecture ?? '';
+    if (a.startsWith('gemma')) return gemma;
+    if (a.startsWith('qwen')) return qwen;
+    return generic;
+  }
+}
+
 /// A model Aithra knows how to download and run.
 class ModelSpec {
   const ModelSpec({
@@ -64,6 +94,7 @@ class ModelSpec {
     this.recommended = false,
     this.experimental = false,
     this.kind = ModelKind.chat,
+    this.sampling = Sampling.gemma,
   });
 
   final String id;
@@ -95,6 +126,7 @@ class ModelSpec {
   final bool recommended;
   final bool experimental;
   final ModelKind kind;
+  final Sampling sampling;
 
   /// A model the user imported from a file: run with the backends its
   /// runtime supports.
@@ -182,6 +214,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    sampling: Sampling.qwen,
   ),
   ModelSpec(
     id: 'gemma3-1b-q4',

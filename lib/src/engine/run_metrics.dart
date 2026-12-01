@@ -17,6 +17,8 @@ class RunMetrics {
     this.peakRssMb,
     this.note,
     this.reusedTokens,
+    this.contextFull = false,
+    this.direct,
   });
 
   factory RunMetrics.fromMap(Map<String, Object?> m) => RunMetrics(
@@ -29,6 +31,8 @@ class RunMetrics {
     peakRssMb: (m['peakRssMb'] as num?)?.toDouble(),
     note: m['note'] as String?,
     reusedTokens: m['reusedTokens'] as int?,
+    contextFull: m['contextFull'] as bool? ?? false,
+    direct: m['direct'] as bool?,
   );
 
   /// Prompt tokens prefilled by this run; [reusedTokens] more were already
@@ -48,6 +52,28 @@ class RunMetrics {
   /// prefill again; 0 when it prefilled the whole prompt.
   final int? reusedTokens;
 
+  /// The reply ended because the context filled up, not because the model
+  /// finished it.
+  final bool contextFull;
+
+  /// Whether the chat was in Direct mode when this reply was written; null
+  /// for replies that predate the mode.
+  final bool? direct;
+
+  RunMetrics withDirect(bool direct) => RunMetrics(
+    promptTokens: promptTokens,
+    prefillMs: prefillMs,
+    ttftMs: ttftMs,
+    decodeTokens: decodeTokens,
+    decodeMs: decodeMs,
+    contextTokens: contextTokens,
+    peakRssMb: peakRssMb,
+    note: note,
+    reusedTokens: reusedTokens,
+    contextFull: contextFull,
+    direct: direct,
+  );
+
   double? get prefillTps => tokensPerSecond(promptTokens, prefillMs);
   double? get decodeTps => tokensPerSecond(decodeTokens, decodeMs);
 
@@ -61,6 +87,8 @@ class RunMetrics {
     'peakRssMb': peakRssMb,
     'note': note,
     'reusedTokens': reusedTokens,
+    'contextFull': contextFull,
+    'direct': direct,
   };
 }
 

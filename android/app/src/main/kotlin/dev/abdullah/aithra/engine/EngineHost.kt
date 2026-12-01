@@ -120,7 +120,12 @@ class EngineHost(private val context: Context) {
         return result
     }
 
-    fun generate(requestId: Long, request: GenerateRequest, onText: (String) -> Boolean): Map<String, Any?> {
+    fun generate(
+        requestId: Long,
+        request: GenerateRequest,
+        onText: (String) -> Boolean,
+        onThought: (String) -> Unit,
+    ): Map<String, Any?> {
         try {
             val current = engine ?: throw IllegalStateException("No model is loaded")
             synchronized(lock) {
@@ -132,7 +137,7 @@ class EngineHost(private val context: Context) {
             }
             val sampler = RssSampler().also { it.start() }
             val stats = try {
-                current.generate(request, onText)
+                current.generate(request, onText, onThought)
             } finally {
                 sampler.stop()
             }

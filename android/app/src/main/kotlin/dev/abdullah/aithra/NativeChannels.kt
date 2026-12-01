@@ -18,6 +18,7 @@ import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.Embedder
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
+import dev.abdullah.aithra.engine.Sampling
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -236,17 +237,29 @@ class NativeChannels(
                 }
                 val request = GenerateRequest(
                     turns = turns,
-                    maxTokens = call.argument<Int>("maxTokens")!!,
-                    temperature = call.argument<Double>("temperature")!!.toFloat(),
+                    maxTokens = call.argument<Int>("maxTokens"),
+                    sampling = Sampling(
+                        temperature = call.argument<Double>("temperature")!!.toFloat(),
+                        topK = call.argument<Int>("topK")!!,
+                        topP = call.argument<Double>("topP")!!.toFloat(),
+                    ),
+                    thinking = call.argument<Boolean>("thinking") == true,
                     ignoreEos = call.argument<Boolean>("ignoreEos")!!,
                     keepContext = call.argument<Boolean>("keepContext")!!,
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {
-                    engineHost.generate(id, request) { text ->
-                        events.send(mapOf("type" to "token", "requestId" to requestId, "text" to text))
-                        true
-                    }
+                    engineHost.generate(
+                        id,
+                        request,
+                        onText = { text ->
+                            events.send(mapOf("type" to "token", "requestId" to requestId, "text" to text))
+                            true
+                        },
+                        onThought = { text ->
+                            events.send(mapOf("type" to "thought", "requestId" to requestId, "text" to text))
+                        },
+                    )
                 }
             }
             "engine.countTokens" -> {
@@ -288,6 +301,7 @@ class NativeChannels(
                     call.argument<String>("title")!!,
                     call.argument<Number>("now")!!.toLong(),
                     call.argument<Boolean>("private")!!,
+                    call.argument<Boolean>("direct")!!,
                 )
             }
             "db.updateConversation" -> onDb(result) {
@@ -328,6 +342,9 @@ class NativeChannels(
             }
             "db.messageVersions" -> onDb(result) {
                 db.messageVersions(call.argument<String>("convId")!!, call.argument<Int>("seq")!!)
+            }
+            "db.branchFrom" -> onDb(result) {
+                db.branchFrom(call.argument<String>("convId")!!, call.argument<Int>("seq")!!)
             }
             "db.selectVersion" -> onDb(result) {
                 db.selectVersion(call.argument<String>("convId")!!, call.argument<Int>("seq")!!, call.argument<Int>("ord")!!)
@@ -421,10 +438,11 @@ class NativeChannels(
             "doc.search" -> onEmbed(result) {
                 docs.search(
                     embedder,
-                    call.argument<String>("modelPath")!!,
+                    call.argument<String>("modelPath"),
                     call.argument<List<String>>("ids")!!,
                     call.argument<String>("query")!!,
                     call.argument<Int>("limit")!!,
+                    call.argument<Boolean>("perDocument")!!,
                 )
             }
             "doc.index" -> onEmbed(result) {

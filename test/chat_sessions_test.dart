@@ -67,10 +67,19 @@ class FakeNative extends NativeBridge with FakeReplies {
 
   /// Streams [text] as the oldest running reply and ends it, after
   /// [decodeTokens] tokens.
-  void finish(String text, {bool cancelled = false, int? decodeTokens}) {
+  void finish(
+    String text, {
+    bool cancelled = false,
+    int? decodeTokens,
+    bool contextFull = false,
+  }) {
     final (id, _, done) = replies.removeAt(0);
     _events.add({'type': 'token', 'requestId': id, 'text': text});
-    done.complete({'cancelled': cancelled, 'decodeTokens': decodeTokens});
+    done.complete({
+      'cancelled': cancelled,
+      'decodeTokens': decodeTokens,
+      'contextFull': contextFull,
+    });
   }
 
   /// Streams [text] as the oldest running reply, which goes on.
@@ -105,6 +114,19 @@ class FakeNative extends NativeBridge with FakeReplies {
     messages[convId]!.removeWhere((m) => (m['seq']! as int) >= fromSeq);
   }
 
+  /// The messages each edit moved out of the live chat, oldest branch first.
+  final List<List<Map<String, Object?>>> archivedBranches = [];
+
+  @override
+  Future<void> dbBranchFrom(String convId, int seq) async {
+    final live = messages[convId]!;
+    archivedBranches.add([
+      for (final m in live)
+        if ((m['seq']! as int) >= seq) m,
+    ]);
+    live.removeWhere((m) => (m['seq']! as int) >= seq);
+  }
+
   @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {
     for (final list in messages.values) {
@@ -131,7 +153,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     required bool vision,
     required int? maxTokens,
   }) async => {
-    'contextSize': 4096,
+    'contextSize': 8192,
     'loadMs': 1.0,
     'peakRssMb': 1.0,
     'cacheWrittenMb': 0.0,
@@ -141,11 +163,14 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) {
     if (!_isChat(turns)) {
       this.background.add(turns);
@@ -222,6 +247,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     String title,
     int now, {
     bool private = false,
+    bool direct = false,
   }) async {
     conversations[id] = {
       'id': id,
@@ -234,6 +260,7 @@ class FakeNative extends NativeBridge with FakeReplies {
       'draft': null,
       'scroll': 0.0,
       'private': private,
+      'direct': direct,
     };
     messages[id] = [];
   }
@@ -343,6 +370,9 @@ class Harness {
     final settings = SettingsStore(vault)
       ..onboarded = true
       ..selectedModelId = _e2b.id
+      // What a Gemma tokenizer measured on a real phone, so the full
+      // built-in prompt fits its budget as it does once a model has run.
+      ..tokensPerByte[_e2b.id] = 0.3
       ..calibrations[_e2b.id] = Calibration(
         modelId: _e2b.id,
         fileSize: _e2b.sizeBytes,
@@ -664,13 +694,13 @@ void main() {
   });
 
   group('continue', () {
-    test('a reply cut off at the token limit offers Continue, which '
+    test('a reply that filled the context offers Continue, which '
         'writes the rest onto it', () async {
       final h = await Harness.start();
       final a = h.sessions.current;
       unawaited(a.send('Write a long story', const []));
       await h.settle();
-      h.native.finish('Once upon a', decodeTokens: ChatSession.replyTokens);
+      h.native.finish('Once upon a', contextFull: true);
       await h.settle();
       final cut = a.messages.first;
       expect(a.canContinue(cut), isTrue);
@@ -810,6 +840,7 @@ void main() {
             'scroll': 0.0,
             'messageCount': 0,
             'private': false,
+            'direct': false,
           });
       expect(ChatGroup.of(at(DateTime(2026, 11, 14, 9)), now), ChatGroup.today);
       expect(
@@ -836,22 +867,34 @@ void main() {
       return (h, a, a.conversation!.id);
     }
 
-    test('any user message can be edited; what followed it goes', () async {
-      final (h, a, id) = await chat();
-      unawaited(a.send('And another', const []));
-      await h.settle();
-      h.native.finish('Green.');
-      await h.settle();
-      final first = a.messages.lastWhere((m) => m.role == Role.user);
-      unawaited(a.edit(first, 'Name a fruit'));
-      await h.settle();
-      h.native.finish('Apple.');
-      await h.settle();
-      expect(h.contents(id), ['Name a fruit', 'Apple.']);
-      expect(
-        [for (final m in a.messages) m.content],
-        ['Apple.', 'Name a fruit'],
-      );
-    });
+    test(
+      'any user message can be edited; what followed it becomes a branch',
+      () async {
+        final (h, a, id) = await chat();
+        unawaited(a.send('And another', const []));
+        await h.settle();
+        h.native.finish('Green.');
+        await h.settle();
+        final first = a.messages.lastWhere((m) => m.role == Role.user);
+        unawaited(a.edit(first, 'Name a fruit'));
+        await h.settle();
+        h.native.finish('Apple.');
+        await h.settle();
+        expect(h.contents(id), ['Name a fruit', 'Apple.']);
+        expect(
+          [for (final m in a.messages) m.content],
+          ['Apple.', 'Name a fruit'],
+        );
+        // The original question and everything after it moved to a branch
+        // instead of being deleted.
+        expect(h.native.archivedBranches.single.map((m) => m['content']), [
+          first.content,
+          'Red.',
+          'And another',
+          'Green.',
+        ]);
+        expect(h.native.truncations, isEmpty);
+      },
+    );
   });
 }

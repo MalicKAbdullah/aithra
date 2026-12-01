@@ -1,6 +1,7 @@
 import 'package:aithra/src/chat/chat_models.dart';
 import 'package:aithra/src/chat/context_builder.dart';
 import 'package:aithra/src/chat/markdown.dart';
+import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/voice/sentence_splitter.dart';
 import 'package:aithra/src/voice/speech_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +20,7 @@ void main() {
           msg(2, 'how?', tokens: 6),
         ],
         contextTokens: 4096,
-        replyTokens: 1024,
+        headroomTokens: 1024,
         systemTokens: 40,
         overheadTokens: 3,
       );
@@ -37,7 +38,7 @@ void main() {
           msg(3, 'newest', tokens: 10),
         ],
         contextTokens: 3000,
-        replyTokens: 1024,
+        headroomTokens: 1024,
         systemTokens: 60,
         overheadTokens: 4,
       );
@@ -50,7 +51,7 @@ void main() {
         system: 'sys',
         history: [msg(0, 'long', tokens: 9000)],
         contextTokens: 2048,
-        replyTokens: 1024,
+        headroomTokens: 1024,
         systemTokens: 10,
         overheadTokens: 2,
       );
@@ -94,22 +95,8 @@ void main() {
     });
 
     test('summarize once another turn would pass 80% of the context', () {
-      expect(
-        shouldSummarize(
-          usedTokens: 2300,
-          contextTokens: 4096,
-          replyTokens: 1024,
-        ),
-        isTrue,
-      );
-      expect(
-        shouldSummarize(
-          usedTokens: 2200,
-          contextTokens: 4096,
-          replyTokens: 1024,
-        ),
-        isFalse,
-      );
+      expect(shouldSummarize(usedTokens: 2300, contextTokens: 4096), isTrue);
+      expect(shouldSummarize(usedTokens: 2200, contextTokens: 4096), isFalse);
     });
 
     test('summary folds everything but the recent turns', () {
@@ -130,19 +117,21 @@ void main() {
       );
       expect(p, contains('Today is 2026-03-04.'));
       expect(p, contains('LaTeX'));
+      expect(p, contains(customInstructionsIntro));
       expect(p, contains('know about them:\nI teach physics.'));
       expect(p, contains('respond:\nBe brief.'));
       expect(p, contains("- User's name is Sam"));
       expect(p, endsWith('Sam is planning a trip.'));
       final bare = buildSystemPrompt(SystemContext(now: DateTime(2026)));
-      expect(bare, isNot(contains('know about the user')));
-      expect(bare, isNot(contains('custom instructions')));
+      expect(bare, isNot(contains('What you know about the user')));
+      expect(bare, isNot(contains(customInstructionsIntro)));
     });
 
     test('an over-budget system prompt sheds memories, then shortens '
         'instructions, and keeps the summary', () async {
       final full = SystemContext(
         now: DateTime(2026),
+        tier: PromptTier.compact,
         aboutUser: 'a' * 1000,
         replyStyle: 'b' * 1000,
         memories: [for (var i = 0; i < 8; i++) 'Memory $i'],
@@ -163,12 +152,12 @@ void main() {
 
       final tight = await fitSystemPrompt(
         full,
-        budget: 1200,
+        budget: 1600,
         firstCost: first.length,
         cost: cost,
       );
       expect(tight, isNot(contains('Memory 0')));
-      expect(tight.length, lessThanOrEqualTo(1200));
+      expect(tight.length, lessThanOrEqualTo(1600));
       expect(tight, endsWith('The summary.'));
 
       expect(
@@ -180,6 +169,19 @@ void main() {
         ),
         first,
       );
+    });
+
+    test('the built-in instruction tier follows the measured cost', () async {
+      final ctx = SystemContext(now: DateTime(2026));
+      Future<int> chars(String s) async => s.length;
+      final full = buildSystemPrompt(ctx).length;
+      expect(await chooseTier(ctx, budget: full, cost: chars), PromptTier.full);
+      expect(
+        await chooseTier(ctx, budget: full - 1, cost: chars),
+        PromptTier.compact,
+      );
+      // Nothing smaller exists, so a tiny budget still gets the smallest.
+      expect(await chooseTier(ctx, budget: 1, cost: chars), PromptTier.compact);
     });
 
     test('memories are shed from the end of the list, so the first one '

@@ -165,18 +165,27 @@ class AskController extends ChangeNotifier {
       final prepared = await _assistant.prepare();
       final (spec, _) = prepared!;
       final contextSize = _engine.contextSize!;
-      final system = buildSystemPrompt(
-        SystemContext(
-          now: DateTime.now(),
-          aboutUser: _settings.aboutUser,
-          replyStyle: _settings.replyStyle,
-        ),
+      final draft = SystemContext(
+        now: DateTime.now(),
+        aboutUser: _settings.aboutUser,
+        replyStyle: _settings.replyStyle,
+        direct: _settings.directDefault,
       );
+      final ratio = _assistant.tokensPerByte(spec);
+      final tier = await chooseTier(
+        draft,
+        budget: systemBudget(contextSize),
+        cost: (text) async =>
+            (await _engine.countTokens([
+              EngineTurn('user', text),
+            ])).counts?.single ??
+            estimateTokens(text, ratio),
+      );
+      final system = buildSystemPrompt(draft.withTier(tier));
       final counted = await _engine.countTokens([
         EngineTurn('system', system),
         EngineTurn('user', _prompt),
       ]);
-      final ratio = _assistant.tokensPerByte(spec);
       Future<int> cost(String text) async => counted.counts == null
           ? estimateTokens(text, ratio)
           : (await _engine.countTokens([
@@ -193,7 +202,7 @@ class AskController extends ChangeNotifier {
         ),
         room:
             contextSize -
-            ChatSession.replyTokens -
+            replyHeadroom(contextSize) -
             systemTokens -
             (counted.overhead ?? 0),
         cost: cost,
@@ -203,7 +212,7 @@ class AskController extends ChangeNotifier {
       final g = _generation = _engine.generate([
         EngineTurn('system', system),
         EngineTurn('user', message.text),
-      ], maxTokens: ChatSession.replyTokens);
+      ]);
       final sub = g.text.listen((chunk) {
         // A stopped answer's last tokens can still arrive after the next
         // request has begun.

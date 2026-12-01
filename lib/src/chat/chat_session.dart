@@ -107,8 +107,6 @@ class ChatSession extends ChangeNotifier {
        _conversation = conversation;
 
   static const int pageSize = 30;
-  static const int replyTokens = 1024;
-  static const int summaryTokens = 256;
 
   final NativeBridge _native;
   final Assistant _assistant;
@@ -175,6 +173,31 @@ class ChatSession extends ChangeNotifier {
 
   /// Set before the first message for a chat that starts private.
   bool _startPrivate = false;
+
+  /// Direct mode for a chat not yet saved: the Settings default, until the
+  /// user changes it for this chat.
+  late bool _startDirect = _assistant.settings.directDefault;
+
+  /// Whether this chat answers in Direct mode (see
+  /// [ConversationInfo.direct]).
+  bool get direct => switch (_conversation) {
+    final c? => c.direct,
+    null => _startDirect,
+  };
+
+  /// Turns Direct mode on or off from the next message; a chat not yet
+  /// saved takes it with its first message.
+  Future<void> setDirect(bool value) async {
+    final conv = _conversation;
+    if (conv == null) {
+      _startDirect = value;
+    } else {
+      await _native.dbUpdateConversation(conv.id, {'direct': value});
+      _conversation = conv.copyWith(direct: value);
+    }
+    unawaited(HapticFeedback.selectionClick());
+    notifyListeners();
+  }
 
   /// Whether this chat is private (see [ConversationInfo.private]).
   bool get private => switch (_conversation) {
@@ -309,6 +332,7 @@ class ChatSession extends ChangeNotifier {
     List<String> keepImageIds = const [],
     List<DocInfo> docs = const [],
     bool reply = true,
+    bool compare = false,
   }) async {
     if (busy ||
         (text.trim().isEmpty &&
@@ -361,7 +385,10 @@ class ChatSession extends ChangeNotifier {
         content: text.trim(),
         imageIds: imageIds,
         created: now,
+        version: saved['version']! as int,
+        versionCount: saved['versionCount']! as int,
       );
+      if (compare) _compared.add(saved['seq']! as int);
       if (docs.isNotEmpty) {
         final msgId = saved['id']! as int;
         await _native.attachDocuments(convId, msgId, [
@@ -399,6 +426,7 @@ class ChatSession extends ChangeNotifier {
       titleFrom(firstText),
       now,
       private: _startPrivate,
+      direct: _startDirect,
     );
     _conversation = ConversationInfo.fromMap(
       (await _native.dbConversation(id))!,
@@ -425,7 +453,7 @@ class ChatSession extends ChangeNotifier {
   }
 
   /// Answers the latest message, or with [continuing] (the newest reply,
-  /// cut off at [replyTokens]) writes the rest of that reply onto it.
+  /// that filled the context) writes the rest of that reply onto it.
   /// Returns whether a reply was saved.
   Future<bool> _replyIn(
     ConversationInfo conv,
@@ -484,24 +512,40 @@ class ChatSession extends ChangeNotifier {
               rank: recall is Recalled || continuing != null,
             )
           : (stable: const <String>[], related: const <String>[]);
-      final context = SystemContext(
+      final draft = SystemContext(
         now: DateTime.now(),
         aboutUser: settings.aboutUser,
         replyStyle: settings.replyStyle,
         memories: profile.stable,
         summary: fresh.summary,
         spoken: spoken,
+        direct: fresh.direct,
       );
+      final counted = await _countTokens(
+        spec,
+        buildSystemPrompt(draft),
+        history,
+      );
+      // The richest built-in instruction the loaded model's real context
+      // can afford, measured rather than assumed from a model name.
+      final tier = await chooseTier(
+        draft,
+        budget: systemBudget(contextSize),
+        cost: counted.cost,
+      );
+      final context = draft.withTier(tier);
       final full = buildSystemPrompt(context);
-      final counted = await _countTokens(spec, full, history);
+      final fullTokens = tier == draft.tier
+          ? counted.system
+          : await counted.cost(full);
       final system = await fitSystemPrompt(
         context,
         budget: systemBudget(contextSize),
-        firstCost: counted.system,
+        firstCost: fullTokens,
         cost: counted.cost,
       );
       final systemTokens = identical(system, full)
-          ? counted.system
+          ? fullTokens
           : await counted.cost(system);
       final messages = [
         for (final m in history)
@@ -521,7 +565,11 @@ class ChatSession extends ChangeNotifier {
           ),
       ];
       final latest = messages.last;
-      final room = contextSize - replyTokens - systemTokens - counted.overhead;
+      final room =
+          contextSize -
+          replyHeadroom(contextSize) -
+          systemTokens -
+          counted.overhead;
       final fitted = await fitMessage(latest, room: room, cost: counted.cost);
       // Documents come first in what the newest turn carries, then the
       // profile lines and recalled messages in what they leave.
@@ -531,7 +579,8 @@ class ChatSession extends ChangeNotifier {
       final reading = await readDocuments(
         native: _native,
         docs: docs,
-        question: history.lastWhere((m) => m.role == Role.user).content,
+        question: _documentQuestion(history),
+        compare: _compared.contains(history.lastWhere(_isUser).seq),
         budget: min(documentBudget(contextSize), room - fitted.tokens),
         embedderPath: _assistant.models.pathOf(embeddingModel),
         costs: counted.costs,
@@ -564,7 +613,7 @@ class ChatSession extends ChangeNotifier {
         system: system,
         history: messages,
         contextTokens: contextSize,
-        replyTokens: replyTokens,
+        headroomTokens: replyHeadroom(contextSize),
         systemTokens: systemTokens,
         overheadTokens: counted.overhead,
       );
@@ -590,11 +639,7 @@ class ChatSession extends ChangeNotifier {
 
       // Stop pressed while the model loaded or the prompt was assembled.
       if (_stopRequested) return false;
-      final generation = _assistant.engine.generate(
-        turns,
-        maxTokens: replyTokens,
-        keepContext: true,
-      );
+      final generation = _assistant.engine.generate(turns, keepContext: true);
       _generation = generation;
       final promptReadyMs = clock.elapsedMilliseconds;
       final sub = generation.text.listen((chunk) {
@@ -609,7 +654,7 @@ class ChatSession extends ChangeNotifier {
         }
         streaming.add(chunk);
       });
-      final metrics = await generation.done;
+      final metrics = (await generation.done).withDirect(fresh.direct);
       await sub.cancel();
       logStage(
         'aithra.reply',
@@ -709,31 +754,14 @@ class ChatSession extends ChangeNotifier {
               'beginning and end and left out part of the middle.',
         );
       }
-      if (reading != null && reading.cited.isNotEmpty) {
-        final replyId = saved['id']! as int;
-        await _native.putCitations(replyId, [
-          for (final p in reading.cited) {'docId': p.docId, 'ord': p.ord},
-        ]);
-        final names = {for (final d in docs) d.id: d.name};
-        sources[replyId] = [
-          for (final p in reading.cited)
-            Source(
-              docId: p.docId,
-              ord: p.ord,
-              page: p.page,
-              name: names[p.docId]!,
-            ),
-        ];
+      if (reading != null) {
+        await _recordSources(saved['id']! as int, conv.id, reading, text);
       }
       if (_documentNotice(docs, reading, spec) case final notice?) {
         notices[replySeq] = notice;
       }
       final used = metrics.contextTokens ?? plan.promptTokens;
-      if (shouldSummarize(
-        usedTokens: used,
-        contextTokens: contextSize,
-        replyTokens: replyTokens,
-      )) {
+      if (shouldSummarize(usedTokens: used, contextTokens: contextSize)) {
         _reportFailures(
           replySeq,
           _summarize(cost: counted.cost, contextTokens: contextSize),
@@ -757,6 +785,46 @@ class ChatSession extends ChangeNotifier {
       streaming._buffer.clear();
       notifyListeners();
     }
+  }
+
+  static bool _isUser(ChatMessage m) => m.role == Role.user;
+
+  /// What to look up in the documents for the newest question: it and the
+  /// user message before it, so a follow-up such as "and the fees?" still
+  /// carries its subject.
+  String _documentQuestion(List<ChatMessage> history) {
+    final asked = history.where(_isUser).toList();
+    return [
+      for (final m in asked.skip(max(0, asked.length - 2))) m.content,
+    ].join('\n');
+  }
+
+  /// Seqs of the user messages that asked to compare the documents.
+  final Set<int> _compared = {};
+
+  /// Stores and shows what the reply at [replyId] cites: the source tags it
+  /// wrote, or, when it wrote none, the passages it was given by search.
+  Future<void> _recordSources(
+    int replyId,
+    String convId,
+    DocumentContext reading,
+    String reply,
+  ) async {
+    final tags = reading.citedIn(reply);
+    final cites = tags.isNotEmpty
+        ? [
+            for (final t in tags) {'docId': t.docId, 'page': t.page},
+          ]
+        : [
+            for (final p in reading.cited) {'docId': p.docId, 'ord': p.ord},
+          ];
+    if (cites.isEmpty) return;
+    await _native.putCitations(replyId, cites);
+    final stored = await _native.citations(convId);
+    sources[replyId] = [
+      for (final c in stored)
+        if (c['msgId'] == replyId) Source.fromMap(c),
+    ];
   }
 
   /// Shows a failure of [work], which runs after the reply, under it.
@@ -791,10 +859,7 @@ class ChatSession extends ChangeNotifier {
     final firstUser = history.where((m) => m.role == Role.user).toList();
     if (firstUser.length == 1 && history.first.seq == 0) {
       final provisional = titleFrom(firstUser.single.content);
-      final raw = await run.generate(
-        ChatTitler.prompt(asked, reply),
-        maxTokens: ChatTitler.maxTokens,
-      );
+      final raw = await run.generate(ChatTitler.prompt(asked, reply));
       final title = raw == null ? null : ChatTitler.parse(raw);
       final current = await _native.dbConversation(convId);
       // Only replace the provisional title, never one the user chose.
@@ -903,13 +968,9 @@ class ChatSession extends ChangeNotifier {
             p['image']! as String,
             thumb: false,
           );
-          final g = _assistant.engine.generate(
-            [
-              EngineTurn('user', readPagePrompt, [image!]),
-            ],
-            maxTokens: readPageTokens,
-            temperature: 0,
-          );
+          final g = _assistant.engine.generate([
+            EngineTurn('user', readPagePrompt, [image!]),
+          ], temperature: 0);
           _generation = g;
           final text = await g.text.join();
           await g.done;
@@ -1008,14 +1069,12 @@ class ChatSession extends ChangeNotifier {
     // own reply, so the summary request is fitted the same way.
     final request = await fitMessage(
       PromptMessage(seq: 0, isUser: true, text: text, tokens: await cost(text)),
-      room: contextTokens - summaryTokens,
+      room: contextTokens - taskHeadroom(contextTokens),
       cost: cost,
     );
-    final raw = await _assistant.engine.backgroundRun().generate(
-      [EngineTurn('user', request.text)],
-      maxTokens: summaryTokens,
-      temperature: 0.2,
-    );
+    final raw = await _assistant.engine.backgroundRun().generate([
+      EngineTurn('user', request.text),
+    ], temperature: 0.2);
     if (raw == null) return;
     final summary = raw.trim();
     if (summary.isEmpty) return;
@@ -1048,19 +1107,16 @@ class ChatSession extends ChangeNotifier {
     await _reply(recallQuery: lastUser.content);
   }
 
-  /// Whether [m] is the newest reply and stopped because it reached
-  /// [replyTokens], so [continueReply] can write the rest.
+  /// Whether [m] is the newest reply and stopped because the context
+  /// filled, so [continueReply] can write the rest.
   bool canContinue(ChatMessage m) =>
       !busy &&
       _messages.isNotEmpty &&
       identical(_messages.first, m) &&
       m.role == Role.model &&
-      switch (m.stats?.decodeTokens) {
-        final n? => n >= replyTokens,
-        null => false,
-      };
+      (m.stats?.contextFull ?? false);
 
-  /// Writes the rest of the newest reply, which reached [replyTokens].
+  /// Writes the rest of the newest reply, which filled the context.
   Future<void> continueReply() async {
     if (_messages.isEmpty || !canContinue(_messages.first)) return;
     _assistant.engine.preemptBackground();
@@ -1074,29 +1130,38 @@ class ChatSession extends ChangeNotifier {
       MessageVersion.fromMap(v),
   ];
 
-  /// Shows version [ord] of the reply at [seq].
+  /// Shows version [ord] of the message at [seq]. A reply's version
+  /// replaces it; a user message's version brings back the chat that
+  /// followed it.
   Future<void> selectVersion(int seq, int ord) async {
     if (busy) return;
     final conv = _conversation!;
     await _native.dbSelectVersion(conv.id, seq, ord);
+    final selected = _messages.firstWhere((m) => m.seq == seq);
+    if (selected.role == Role.user) {
+      notices.removeWhere((s, _) => s >= seq);
+      memoryUpdates.removeWhere((s, _) => s >= seq);
+      _messages.clear();
+      _hasMore = true;
+      await loadMore();
+      return;
+    }
     final row = (await _native.dbMessageRange(conv.id, seq, seq + 1)).single;
     final at = _messages.indexWhere((m) => m.seq == seq);
     if (at >= 0) _messages[at] = ChatMessage.fromMap(row);
     notifyListeners();
   }
 
-  /// Rewrites [message], a user message, and answers it again; everything
-  /// after it in the chat goes. Its photos and documents stay with it.
+  /// Rewrites [message], a user message, and answers it again. What
+  /// followed it is not lost: it stays as the message's earlier version (see
+  /// [selectVersion]). Its photos and documents carry over.
   Future<void> edit(ChatMessage message, String text) async {
     if (busy || message.role != Role.user) return;
+    final docs = attachments[message.id] ?? const <DocInfo>[];
+    await _native.dbBranchFrom(_conversation!.id, message.seq);
     _messages.removeWhere((m) => m.seq >= message.seq);
-    final docs = attachments.remove(message.id) ?? const [];
-    await _native.dbTruncate(
-      _conversation!.id,
-      message.seq,
-      keepImages: message.imageIds,
-      keepDocs: [for (final d in docs) d.id],
-    );
+    notices.removeWhere((s, _) => s >= message.seq);
+    memoryUpdates.removeWhere((s, _) => s >= message.seq);
     await send(text, const [], keepImageIds: message.imageIds, docs: docs);
   }
 

@@ -64,11 +64,14 @@ class CancellingEngine extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) async => {'cancelled': cancelled, 'stopped': false, 'promptTokens': 10};
 
   @override
@@ -111,11 +114,14 @@ class LeavingEngine extends NativeBridge with FakeReplies {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) async {
     if (_first == null) {
       _first = Completer();

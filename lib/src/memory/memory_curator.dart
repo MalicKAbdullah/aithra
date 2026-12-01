@@ -70,7 +70,6 @@ class GateVerdict {
 /// and then nothing else runs. The model never sees the reply, so nothing
 /// the assistant said or saw in an image can become a memory.
 abstract final class MemoryGate {
-  static const int maxTokens = 48;
   static const int maxMessageChars = 1500;
 
   static const String _instruction =
@@ -137,8 +136,6 @@ class SectionRewrite {
 /// belongs to: it corrects, merges or extends existing lines and adds a
 /// line only when nothing covers it.
 abstract final class ProfileRewriter {
-  static const int maxTokens = 400;
-
   static const String _instruction =
       'You keep a short profile of the user that their private assistant '
       'reads at the start of every chat. Its sections:\n'
@@ -209,8 +206,6 @@ abstract final class ProfileRewriter {
 /// Turns words that only hint at something lasting into one suggested
 /// profile line, which the user accepts or dismisses.
 abstract final class SuggestionWriter {
-  static const int maxTokens = 80;
-
   static const String _instruction =
       "Write what the user's words suggest about them as one short profile "
       'line in the third person, such as "Enjoys hiking", in the language of '
@@ -248,7 +243,6 @@ abstract final class SuggestionWriter {
 /// about the user.
 abstract final class MemoryTidier {
   static const int batch = 12;
-  static const int maxTokens = 640;
 
   static const String _instruction =
       'You are sorting notes an assistant kept about its user into a profile '

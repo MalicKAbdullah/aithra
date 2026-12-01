@@ -81,16 +81,22 @@ class NativeBridge {
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
-    required int maxTokens,
+    required int? maxTokens,
     required double temperature,
+    required int topK,
+    required double topP,
     required bool ignoreEos,
     bool keepContext = false,
     bool background = false,
+    bool thinking = false,
   }) => _map('engine.generate', {
     'requestId': requestId,
     'turns': [for (final t in turns) t.toMap()],
     'maxTokens': maxTokens,
     'temperature': temperature,
+    'topK': topK,
+    'topP': topP,
+    'thinking': thinking,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
     'background': background,
@@ -176,11 +182,13 @@ class NativeBridge {
     String title,
     int now, {
     bool private = false,
+    bool direct = false,
   }) => _channel.invokeMethod('db.createConversation', {
     'id': id,
     'title': title,
     'now': now,
     'private': private,
+    'direct': direct,
   });
 
   Future<void> dbUpdateConversation(String id, Map<String, Object?> fields) =>
@@ -277,6 +285,12 @@ class NativeBridge {
         'seq': seq,
         'ord': ord,
       });
+
+  /// Moves the user message at [seq] and everything after it into an
+  /// archived branch, so it can be rewritten without losing them; the
+  /// branch comes back through [dbSelectVersion] on that message.
+  Future<void> dbBranchFrom(String convId, int seq) =>
+      _channel.invokeMethod('db.branchFrom', {'convId': convId, 'seq': seq});
 
   Future<void> dbPutImage(String id, Uint8List jpeg) =>
       _channel.invokeMethod('db.putImage', {'id': id, 'jpeg': jpeg});
@@ -464,17 +478,21 @@ class NativeBridge {
     required bool withPassages,
   }) => _rows('doc.unprepared', {'withPassages': withPassages});
 
-  /// The [limit] passages of [ids] closest in meaning to [query].
+  /// The [limit] passages of [ids] that best answer [query], by meaning
+  /// (with the embedding model at [modelPath]) and by its exact words;
+  /// per document with [perDocument].
   Future<List<Map<String, Object?>>> searchDocuments(
-    String modelPath,
+    String? modelPath,
     List<String> ids,
     String query,
-    int limit,
-  ) => _rows('doc.search', {
+    int limit, {
+    bool perDocument = false,
+  }) => _rows('doc.search', {
     'modelPath': modelPath,
     'ids': ids,
     'query': query,
     'limit': limit,
+    'perDocument': perDocument,
   });
 
   Future<void> putCitations(int msgId, List<Map<String, Object?>> cites) =>
