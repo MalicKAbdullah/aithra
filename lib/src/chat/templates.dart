@@ -143,9 +143,17 @@ String _explainScreen(String _, String _) =>
     'This is a screenshot. Explain what is on this screen and what I can '
     'do here.';
 
+String _compareDocs(String _, String _) => 'Compare these documents';
+
 /// The chips over an attached document; Summarise runs the full-document
 /// summary (DocSummarizer) rather than a reply.
 const documentTemplates = [
+  PromptTemplate(
+    'doc.compare',
+    'Compare',
+    Icons.compare_arrows_rounded,
+    _compareDocs,
+  ),
   PromptTemplate(
     'doc.summarise',
     'Summarise',

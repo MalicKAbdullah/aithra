@@ -17,6 +17,7 @@ import '../widgets/file_chip.dart';
 import '../widgets/composer_attach.dart';
 import '../widgets/find_bar.dart';
 import '../widgets/greeting.dart';
+import '../widgets/markdown_view.dart' show CitationScope;
 import '../widgets/message_actions.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/perf_hud.dart';
@@ -62,6 +63,7 @@ class _ChatViewState extends State<ChatView> {
     _composer.text.text = _session.conversation?.draft ?? '';
     _composer.text.addListener(_onDraftChanged);
     _composer.summarise = _summarise;
+    _composer.compare = _compare;
     _composer.docs.addListener(_prepareDocs);
     _session.incoming.addListener(_takeIncoming);
     _takeIncoming();
@@ -128,6 +130,20 @@ class _ChatViewState extends State<ChatView> {
     for (final d in _session.attachments[sent?.id] ?? const <DocInfo>[]) {
       unawaited(summarizer.summarize(d));
     }
+  }
+
+  /// Sends [docs] with a request to compare them; each gets its share of
+  /// the passages the answer reads.
+  Future<void> _compare(List<DocInfo> docs) async {
+    _composer.clear();
+    final sending = _session.send(
+      'Compare these documents',
+      const [],
+      docs: docs,
+      compare: true,
+    );
+    _readReplyAloud();
+    await sending;
   }
 
   /// "Ask about a photo" opened this new chat to pick the photo in it.
@@ -367,6 +383,7 @@ class _ChatViewState extends State<ChatView> {
       );
     }
     final notice = _session.notices[m.seq];
+    final sources = _session.sources[m.id];
     final turn = ModelTurn(
       session: _session,
       message: m,
@@ -392,12 +409,24 @@ class _ChatViewState extends State<ChatView> {
       ],
     );
     final changed = _modeChange(m);
-    return changed == null
+    final shown = sources == null
         ? turn
+        : CitationScope(
+            open: {
+              for (final src in sources) ...{
+                passageHeader(src.name, src.page): () =>
+                    showSource(context, src),
+                passageHeader(src.name, 0): () => showSource(context, src),
+              },
+            },
+            child: turn,
+          );
+    return changed == null
+        ? shown
         : Column(
             children: [
               _ModeDivider(direct: changed),
-              turn,
+              shown,
             ],
           );
   }

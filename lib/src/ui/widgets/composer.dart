@@ -31,6 +31,9 @@ class ComposerController {
   /// Starts the full-document summary of [docs] (their Summarise chip).
   void Function(List<DocInfo> docs)? summarise;
 
+  /// Sends the attached documents with a request to compare them.
+  void Function(List<DocInfo> docs)? compare;
+
   /// The next send replaces the last user message.
   bool editing = false;
 

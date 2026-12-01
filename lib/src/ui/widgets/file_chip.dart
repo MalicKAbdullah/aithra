@@ -255,53 +255,64 @@ Future<void> showDocumentSheet(BuildContext context, DocInfo doc) =>
       },
     );
 
+/// Opens the passage or page [s] cites in a sheet.
+Future<void> showSource(BuildContext context, Source s) async {
+  final native = context.services.native;
+  final String text;
+  if (s.page > 0) {
+    final pages = await native.documentPages(s.docId);
+    final page = pages.where((p) => p['page'] == s.page).firstOrNull;
+    if (page == null || !context.mounted) return;
+    text = page['text']! as String;
+  } else {
+    final passage = await native.passage(s.docId, s.ord);
+    if (passage == null || !context.mounted) return;
+    text = passage['text']! as String;
+  }
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheet) {
+      final c = SuiteColors.of(sheet);
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheet).height * 0.7,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.gutter,
+              AppSpacing.lg,
+              AppSpacing.gutter,
+              AppSpacing.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${s.name} · ${s.label}',
+                  style: AithraType.h3.copyWith(color: c.textPrimary),
+                ),
+                const SizedBox(height: AppSpacing.smd),
+                SelectableText(
+                  text,
+                  style: AithraType.body.copyWith(color: c.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// "Sources · p.3 · p.12" in the footer of a reply that was given document
 /// passages, above its actions; tap one to read the passage.
 class SourcesRow extends StatelessWidget {
   const SourcesRow({required this.sources, super.key});
 
   final List<Source> sources;
-
-  Future<void> _show(BuildContext context, Source s) async {
-    final passage = await context.services.native.passage(s.docId, s.ord);
-    if (passage == null || !context.mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheet) {
-        final c = SuiteColors.of(sheet);
-        return SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheet).height * 0.7,
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.gutter,
-                AppSpacing.lg,
-                AppSpacing.gutter,
-                AppSpacing.lg,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${s.name} · ${s.label}',
-                    style: AithraType.h3.copyWith(color: c.textPrimary),
-                  ),
-                  const SizedBox(height: AppSpacing.smd),
-                  SelectableText(
-                    passage['text']! as String,
-                    style: AithraType.body.copyWith(color: c.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -322,7 +333,7 @@ class SourcesRow extends StatelessWidget {
           for (final s in sources)
             InkWell(
               borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-              onTap: () => _show(context, s),
+              onTap: () => showSource(context, s),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.sm,
