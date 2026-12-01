@@ -17,7 +17,7 @@ class RunMetrics {
     this.peakRssMb,
     this.note,
     this.reusedTokens,
-    this.contextFull = false,
+    this.contextFull,
     this.direct,
   });
 
@@ -31,7 +31,7 @@ class RunMetrics {
     peakRssMb: (m['peakRssMb'] as num?)?.toDouble(),
     note: m['note'] as String?,
     reusedTokens: m['reusedTokens'] as int?,
-    contextFull: m['contextFull'] as bool? ?? false,
+    contextFull: m['contextFull'] as bool?,
     direct: m['direct'] as bool?,
   );
 
@@ -53,8 +53,9 @@ class RunMetrics {
   final int? reusedTokens;
 
   /// The reply ended because the context filled up, not because the model
-  /// finished it.
-  final bool contextFull;
+  /// finished it; null for replies written before the engine reported it
+  /// (v0.2.0 and earlier), which are told apart by [legacyReplyCap].
+  final bool? contextFull;
 
   /// Whether the chat was in Direct mode when this reply was written; null
   /// for replies that predate the mode.
@@ -91,6 +92,10 @@ class RunMetrics {
     'direct': direct,
   };
 }
+
+/// The reply-length cap releases before v0.3.0 stopped at. A stored reply
+/// with no `contextFull` that decoded this many tokens was cut off by it.
+const int legacyReplyCap = 1024;
 
 /// Tokens per second, or null when either input is missing or zero.
 double? tokensPerSecond(int? tokens, double? ms) {

@@ -392,7 +392,7 @@ class ChatSession extends ChangeNotifier {
         version: saved['version']! as int,
         versionCount: saved['versionCount']! as int,
       );
-      if (compare) _compared.add(saved['seq']! as int);
+      if (compare) _compared.add(saved['id']! as int);
       if (docs.isNotEmpty) {
         final msgId = saved['id']! as int;
         await _native.attachDocuments(convId, msgId, [
@@ -533,11 +533,14 @@ class ChatSession extends ChangeNotifier {
         spoken: spoken,
         direct: fresh.direct,
       );
-      final counted = await _countTokens(
-        spec,
-        buildSystemPrompt(draft),
-        history,
-      );
+      var counted = await _countTokens(spec, buildSystemPrompt(draft), history);
+      // A runtime without a tokenizer is measured once on the real system
+      // message, so the first reply picks its tier from a real count (it
+      // would otherwise flip on the second reply, discarding the kept state).
+      if (counted.estimated && !_assistant.hasMeasuredRatio(spec)) {
+        await _assistant.measureRatio(spec, buildSystemPrompt(draft));
+        counted = await _countTokens(spec, buildSystemPrompt(draft), history);
+      }
       // The richest built-in instruction the loaded model's real context
       // can afford, measured rather than assumed from a model name.
       final tier = await chooseTier(
@@ -592,7 +595,7 @@ class ChatSession extends ChangeNotifier {
         native: _native,
         docs: docs,
         question: _documentQuestion(history),
-        compare: _compared.contains(history.lastWhere(_isUser).seq),
+        compare: _compared.contains(history.lastWhere(_isUser).id),
         budget: min(documentBudget(contextSize), room - fitted.tokens),
         embedderPath: _assistant.models.pathOf(embeddingModel),
         costs: counted.costs,
@@ -829,7 +832,11 @@ class ChatSession extends ChangeNotifier {
   /// this session.
   final Map<int, String> thoughts = {};
 
-  /// Seqs of the user messages that asked to compare the documents.
+  /// Whether the user asked, with [message], to compare the documents.
+  bool comparing(ChatMessage message) => _compared.contains(message.id);
+
+  /// Ids of the user messages that asked to compare the documents (a seq is
+  /// reused by an edit's new message; an id never is).
   final Set<int> _compared = {};
 
   /// Stores and shows what the reply at [replyId] cites: the source tags it
@@ -1143,7 +1150,14 @@ class ChatSession extends ChangeNotifier {
       _messages.isNotEmpty &&
       identical(_messages.first, m) &&
       m.role == Role.model &&
-      (m.stats?.contextFull ?? false);
+      switch (m.stats) {
+        final stats? => switch (stats.contextFull) {
+          final full? => full,
+          // Written before the engine reported it: cut at the old cap?
+          null => (stats.decodeTokens ?? 0) >= legacyReplyCap,
+        },
+        null => false,
+      };
 
   /// Writes the rest of the newest reply, which filled the context.
   Future<void> continueReply() async {

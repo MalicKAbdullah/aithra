@@ -173,6 +173,16 @@ class FakeNative extends NativeBridge with FakeReplies {
     bool background = false,
     bool thinking = false,
   }) {
+    // A one-token run measures a prompt's tokens (as a real engine reports
+    // them, about 0.3 a byte).
+    if (maxTokens == 1) {
+      final bytes = turns.fold(0, (n, t) => n + utf8.encode(t.text).length);
+      return Future.value({
+        'cancelled': false,
+        'stopped': false,
+        'promptTokens': (bytes * 0.3).round(),
+      });
+    }
     if (!_isChat(turns)) {
       this.background.add(turns);
       _events.add({
@@ -365,7 +375,7 @@ class Harness {
   final ChatStore store;
   final MemoryStore memories;
 
-  static Future<Harness> start() async {
+  static Future<Harness> start({bool measured = true}) async {
     final native = FakeNative();
     final vault = MemVault();
     final settings = SettingsStore(vault)
@@ -373,7 +383,7 @@ class Harness {
       ..selectedModelId = _e2b.id
       // What a Gemma tokenizer measured on a real phone, so the full
       // built-in prompt fits its budget as it does once a model has run.
-      ..tokensPerByte[_e2b.id] = 0.3
+      ..tokensPerByte.addAll({if (measured) _e2b.id: 0.3})
       ..calibrations[_e2b.id] = Calibration(
         modelId: _e2b.id,
         fileSize: _e2b.sizeBytes,
@@ -700,6 +710,55 @@ void main() {
     });
   });
 
+  group('the first reply on a model whose tokens were never measured', () {
+    test(
+      'measures the real system message first, so it gets the full '
+      'instructions and the tier does not change on the next reply',
+      () async {
+        final h = await Harness.start(measured: false);
+        final a = h.sessions.current;
+        unawaited(a.send('Hello', const []));
+        await h.settle();
+        expect(
+          h.native.replies.single.$2.first.text,
+          contains('How to answer'),
+        );
+        h.native.finish('Hi.');
+        await h.settle();
+        unawaited(a.send('And again', const []));
+        await h.settle();
+        expect(
+          h.native.replies.single.$2.first.text,
+          contains('How to answer'),
+        );
+        h.native.finish('Again.');
+        await h.settle();
+      },
+    );
+  });
+
+  group('compare', () {
+    test('belongs to the message that asked, not to its position, so an edit '
+        'of it is an ordinary question', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Compare these documents', const [], compare: true));
+      await h.settle();
+      h.native.finish('They differ.');
+      await h.settle();
+      final asked = a.messages.last;
+      expect(a.comparing(asked), isTrue);
+      unawaited(a.edit(asked, 'Summarise the first one'));
+      await h.settle();
+      h.native.finish('It says.');
+      await h.settle();
+      final edited = a.messages.last;
+      expect(edited.seq, asked.seq);
+      expect(edited.id, isNot(asked.id));
+      expect(a.comparing(edited), isFalse);
+    });
+  });
+
   group('direct mode', () {
     test('a chat started in Direct mode says so in its system prompt and '
         'its replies are marked', () async {
@@ -716,6 +775,23 @@ void main() {
       expect(a.messages.first.stats?.direct, isTrue);
     });
 
+    test(
+      'a spoken chat in Direct mode carries Direct into its prompt',
+      () async {
+        final h = await Harness.start();
+        final a = h.sessions.current..spoken = true;
+        await a.setDirect(true);
+        unawaited(a.send('Is it safe to mix these?', const []));
+        await h.settle();
+        final system = h.native.replies.single.$2.first.text;
+        expect(system, contains('read aloud'));
+        expect(system, contains('frank, complete answers'));
+        expect(system, isNot(contains('answer sensitive questions directly.')));
+        h.native.finish('No.');
+        await h.settle();
+      },
+    );
+
     test('a chat is careful unless Direct mode is turned on', () async {
       final h = await Harness.start();
       final a = h.sessions.current;
@@ -727,6 +803,49 @@ void main() {
       );
       h.native.finish('Hi.');
       await h.settle();
+    });
+  });
+
+  group('replies written before the engine reported why they stopped', () {
+    Future<ChatSession> stored(String stats) async {
+      final h = await Harness.start();
+      await h.native.dbCreateConversation('old', 'Old chat', 1);
+      await h.native.dbAddMessage(
+        convId: 'old',
+        role: 'user',
+        content: 'Write a story',
+        images: const [],
+        stats: null,
+        now: 1,
+      );
+      await h.native.dbAddMessage(
+        convId: 'old',
+        role: 'model',
+        content: 'Once upon a time',
+        images: const [],
+        stats: stats,
+        now: 2,
+      );
+      h.sessions.open(await h.info('old'));
+      final session = h.sessions.current;
+      await session.loadMore();
+      return session;
+    }
+
+    test('one cut at the old 1024-token cap still offers Continue', () async {
+      final s = await stored('{"decodeTokens": 1024}');
+      expect(s.canContinue(s.messages.first), isTrue);
+    });
+
+    test('one that ended on its own does not', () async {
+      final s = await stored('{"decodeTokens": 300}');
+      expect(s.canContinue(s.messages.first), isFalse);
+    });
+
+    test('a reply that says it filled the context offers Continue whatever '
+        'its length', () async {
+      final s = await stored('{"decodeTokens": 300, "contextFull": true}');
+      expect(s.canContinue(s.messages.first), isTrue);
     });
   });
 

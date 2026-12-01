@@ -424,7 +424,7 @@ class BackgroundRun {
   Future<String?> generate(
     List<EngineTurn> turns, {
     int? maxTokens,
-    double temperature = 0.1,
+    double temperature = 0,
   }) {
     final e = _engine;
     return e._background(_epoch, () async {

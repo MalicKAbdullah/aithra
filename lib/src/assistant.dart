@@ -10,6 +10,7 @@ import 'data/settings_store.dart';
 import 'engine/engine_service.dart';
 import 'models/catalog.dart';
 import 'models/download_state.dart';
+import 'platform/native.dart' show EngineTurn;
 import 'models/model_manager.dart';
 
 /// Calibration progress for the UI.
@@ -66,26 +67,54 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     return c != null && c.fileSize == models.sizeOf(spec) ? c : null;
   }
 
-  /// Prompt tokens per UTF-8 byte for [spec] on a runtime without a
-  /// tokenizer: the highest ratio seen in calibration's speed run or in any
-  /// chat turn since, or the byte bound before anything was measured.
-  double tokensPerByte(ModelSpec spec) {
+  /// The highest prompt tokens per UTF-8 byte measured for [spec], in
+  /// calibration's speed run or in any chat turn since; null when none was.
+  double? measuredRatio(ModelSpec spec) {
     final seen = [
       ?settings.tokensPerByte[spec.id],
       for (final r in [...?calibrationFor(spec)?.results])
         if (r.speed?.promptTokens case final tokens?)
           tokens / utf8.encode(speedPrompt).length,
     ];
-    return seen.isEmpty
-        ? byteBoundTokensPerByte
-        : seen.reduce((a, b) => a > b ? a : b);
+    return seen.isEmpty ? null : seen.reduce((a, b) => a > b ? a : b);
+  }
+
+  /// Prompt tokens per UTF-8 byte for [spec] on a runtime without a
+  /// tokenizer: the measured ratio, or the byte bound before anything was
+  /// measured.
+  double tokensPerByte(ModelSpec spec) =>
+      measuredRatio(spec) ?? byteBoundTokensPerByte;
+
+  /// Whether a prompt-tokens-per-byte ratio was measured for [spec], in
+  /// calibration or a chat, rather than assumed.
+  bool hasMeasuredRatio(ModelSpec spec) => measuredRatio(spec) != null;
+
+  /// Measures [spec]'s tokens per byte on [prompt], the system message about
+  /// to be used, with a one-token greedy run, so the first reply plans its
+  /// context on a real count instead of the byte bound.
+  Future<void> measureRatio(ModelSpec spec, String prompt) async {
+    const probe = 'Hi';
+    final turns = [
+      EngineTurn('system', prompt),
+      const EngineTurn('user', probe),
+    ];
+    final g = engine.generate(turns, maxTokens: 1, temperature: 0);
+    await g.text.drain<void>();
+    final m = await g.done;
+    final tokens = m.promptTokens;
+    if (tokens != null) {
+      final bytes = utf8.encode(prompt).length + utf8.encode(probe).length;
+      await observeTokensPerByte(spec, tokens / bytes);
+    }
   }
 
   /// Records the ratio a chat turn showed when it is the highest so far.
-  Future<void> observeTokensPerByte(ModelSpec spec, double ratio) =>
-      ratio > tokensPerByte(spec)
-      ? settings.putTokensPerByte(spec.id, ratio)
-      : Future.value();
+  Future<void> observeTokensPerByte(ModelSpec spec, double ratio) {
+    final seen = measuredRatio(spec);
+    return seen == null || ratio > seen
+        ? settings.putTokensPerByte(spec.id, ratio)
+        : Future.value();
+  }
 
   BackendOption? backendFor(ModelSpec spec) {
     final id = calibrationFor(spec)?.chosenBackend;

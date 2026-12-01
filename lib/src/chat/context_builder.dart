@@ -223,7 +223,9 @@ String buildSystemPrompt(SystemContext context) {
     :direct,
   ) = context;
   final b = StringBuffer()
-    ..writeln(spoken ? spokenPrompt : basePrompt(tier, direct: direct))
+    ..writeln(
+      spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
+    )
     ..writeln('Today is ${now.year}-${_two(now.month)}-${_two(now.day)}.');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
     b.writeln('\n$customInstructionsIntro');
