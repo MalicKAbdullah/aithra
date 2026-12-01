@@ -675,7 +675,7 @@ void main() {
       expect(await h.learn('Another weekend of fell walking!'), isNull);
       expect(h.memories.suggested.single.text, 'Enjoys fell walking');
       expect(h.memories.count, 0);
-      expect((await h.keeper.forPrompt('hello', rank: false)).stable, isEmpty);
+      expect((await h.keeper.forPrompt('hello')).stable, isEmpty);
 
       final update = await h.learn('More fell walking this Sunday');
       expect(update, isNotNull);
@@ -799,8 +799,8 @@ void main() {
   });
 
   group('into a chat', () {
-    test('About and Preferences first, then the rest by section, then old '
-        'notes not tidied yet', () async {
+    test('only About and Preferences go in the system prompt; the rest '
+        'never ride along without the embedding model', () async {
       final h = await Harness.start(
         docs: {
           'memories': [
@@ -813,36 +813,50 @@ void main() {
       await h.memories.add(ProfileSection.preferences, 'Metric units');
       await h.memories.add(ProfileSection.work, 'Nurse');
       await h.memories.add(ProfileSection.about, 'Name is Sam');
-      expect((await h.keeper.forPrompt('hi', rank: true)).stable, [
-        'Name is Sam',
-        'Metric units',
-        'Nurse',
-        'Chess',
-        'Building a shed',
-        'Old note',
-      ]);
+      final lines = await h.keeper.forPrompt('hi');
+      expect(lines.stable, ['Name is Sam', 'Metric units']);
+      expect(lines.related, isEmpty);
     });
 
-    test('with many lines, picks those closest to the message but keeps '
-        'section order', () async {
+    /// A profile whose interests are about machine learning, and one
+    /// unrelated line, with vectors as an embedding model would give them.
+    Future<Harness> mlProfile() async {
       final h = await Harness.start(embedder: true);
       await h.memories.add(ProfileSection.about, 'Name is Sam');
-      for (var i = 0; i < 12; i++) {
-        await h.memories.add(ProfileSection.interests, 'Interest $i');
-        h.model.vectors['Interest $i'] = unit([0, 1, 0]);
-      }
+      await h.memories.add(ProfileSection.preferences, 'Metric units');
+      await h.memories.add(ProfileSection.interests, 'Machine learning');
+      await h.memories.add(ProfileSection.interests, 'The singularity');
       await h.memories.add(ProfileSection.work, 'Bakes bread for a living');
-      h.model.vectors['Bakes bread for a living'] = unit([1, 0, 0]);
-      h.model.vectors['How long to proof dough?'] = unit([1, 0.1, 0]);
-      final lines = await h.keeper.forPrompt(
-        'How long to proof dough?',
-        rank: true,
-      );
-      // The picks change with each message, so they ride with it and the
-      // system prompt keeps only what stays.
-      expect(lines.stable, ['Name is Sam']);
-      expect(lines.related.first, 'Bakes bread for a living');
-      expect(lines.related, hasLength(MemoryKeeper.picked));
+      h.model.vectors['Name is Sam'] = unit([0, 0, 1]);
+      h.model.vectors['Metric units'] = unit([0, 0.2, 1]);
+      h.model.vectors['Machine learning'] = unit([1, 0.3, 0]);
+      h.model.vectors['The singularity'] = unit([1, 0.2, 0.1]);
+      h.model.vectors['Bakes bread for a living'] = unit([0, 1, 0.1]);
+      return h;
+    }
+
+    test('a joke request pulls in no interests', () async {
+      final h = await mlProfile();
+      h.model.vectors['Tell me a joke'] = unit([0, 0.1, 0.9]);
+      final lines = await h.keeper.forPrompt('Tell me a joke');
+      expect(lines.stable, ['Name is Sam', 'Metric units']);
+      expect(lines.related, isEmpty);
+    });
+
+    test('a question about their interest includes it', () async {
+      final h = await mlProfile();
+      h.model.vectors['Explain backprop simply'] = unit([1, 0.2, 0]);
+      final lines = await h.keeper.forPrompt('Explain backprop simply');
+      expect(lines.related, contains('Machine learning'));
+      expect(lines.related, isNot(contains('Bakes bread for a living')));
+    });
+
+    test('a follow-up keeps the subject of the turn before it', () async {
+      final h = await mlProfile();
+      const turns = 'Explain backprop simply\nand in more depth?';
+      h.model.vectors[turns] = unit([1, 0.25, 0]);
+      final lines = await h.keeper.forPrompt(turns);
+      expect(lines.related, contains('Machine learning'));
     });
   });
 
@@ -990,11 +1004,7 @@ void main() {
       h.model.whileGenerating = (_) => h.engine.preemptBackground();
       await h.catchUp();
       expect(h.memories.tidying, isTrue);
-      expect((await h.keeper.forPrompt('hi', rank: false)).stable, [
-        'Old note 1',
-        'Old note 2',
-        'Old note 3',
-      ]);
+      expect((await h.keeper.forPrompt('hi')).stable, isEmpty);
       h.model.whileGenerating = null;
       await h.catchUp();
       expect(h.memories.tidying, isFalse);

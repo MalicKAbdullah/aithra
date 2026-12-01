@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -70,10 +71,6 @@ class MemoryKeeper {
 
   /// Cosine similarity at which two lines say the same thing.
   static const double sameMeaning = 0.9;
-
-  /// Lines from the work, interests and projects sections given to a chat;
-  /// with more than this, the ones closest in meaning to the message go.
-  static const int picked = 10;
 
   /// Why the last background pass failed, shown on the Memory screen;
   /// null once one succeeds.
@@ -344,66 +341,63 @@ class MemoryKeeper {
   // -- Into a chat ---------------------------------------------------------
 
   /// The profile lines for a chat, in section order. [stable] goes in the
-  /// system prompt: all of About and Preferences, the work, interests and
-  /// projects lines when they are all used, and old memories not tidied
-  /// yet last; a prompt over budget sheds from the end (see
-  /// SystemContext.shed), so who the user is goes last. When there are more
-  /// than [picked] of the other lines and [rank] (the embedding model
-  /// works this turn), only the [picked] closest in meaning to [message]
-  /// are used, as [related]: they change with each message, so they ride
-  /// with it rather than in the system prompt, which then stays the same
-  /// from turn to turn and the engine can keep the conversation.
+  /// system prompt: About and Preferences, which shape how Aithra talks and
+  /// not what it talks about. Every other line (work, interests, projects
+  /// and memories not tidied yet) is [related], and only when it bears on
+  /// [message] (the newest turns, so a follow-up keeps its subject): it
+  /// rides with that message rather than in the system prompt, which stays
+  /// the same from turn to turn so the engine can keep the conversation.
+  ///
+  /// A line bears on the message when the message is closer to it than the
+  /// line is to the rest of the profile, by more than that spread: the
+  /// profile's other lines measure what "unrelated" looks like to this
+  /// embedding model, so no fixed similarity or count decides. With no
+  /// embedding model, or no other line to measure against, none qualify;
+  /// none at all is the usual outcome.
   Future<({List<String> stable, List<String> related})> forPrompt(
-    String message, {
-    required bool rank,
-  }) async {
+    String message,
+  ) async {
     const core = [ProfileSection.about, ProfileSection.preferences];
+    final stable = [
+      for (final s in core)
+        for (final i in _memories.section(s)) i.text,
+    ];
     final rest = [
       for (final s in ProfileSection.values)
-        if (!core.contains(s)) ..._memories.section(s),
+        if (!core.contains(s)) ..._memories.section(s).map((i) => i.text),
+      for (final m in _memories.untidied) m.text,
     ];
     final path = _models.pathOf(embeddingModel);
-    if (rank && path != null && rest.length > picked) {
-      final missing = [
-        for (final i in rest)
-          if (!_vectors.containsKey(i.text)) i.text,
-      ];
-      final query = await _native.embed(path, [message], query: true);
-      if (missing.isNotEmpty) {
-        final vectors = await _native.embed(path, missing, query: false);
-        for (final (i, t) in missing.indexed) {
-          _vectors[t] = vectors[i];
-        }
-      }
-      final ranked = [...rest]
-        ..sort(
-          (a, b) => _dot(
-            query.single,
-            _vectors[b.text]!,
-          ).compareTo(_dot(query.single, _vectors[a.text]!)),
-        );
-      final keep = ranked.take(picked).toSet();
-      return (
-        stable: [
-          for (final s in core)
-            for (final i in _memories.section(s)) i.text,
-          for (final m in _memories.untidied) m.text,
-        ],
-        related: [
-          for (final i in rest)
-            if (keep.contains(i)) i.text,
-        ],
-      );
+    if (rest.isEmpty || path == null || message.trim().isEmpty) {
+      return (stable: stable, related: const <String>[]);
     }
-    return (
-      stable: [
-        for (final s in core)
-          for (final i in _memories.section(s)) i.text,
-        for (final i in rest) i.text,
-        for (final m in _memories.untidied) m.text,
-      ],
-      related: const <String>[],
-    );
+    final all = [...stable, ...rest];
+    final missing = [
+      for (final t in all)
+        if (!_vectors.containsKey(t)) t,
+    ];
+    if (missing.isNotEmpty) {
+      final vectors = await _native.embed(path, missing, query: false);
+      for (final (i, t) in missing.indexed) {
+        _vectors[t] = vectors[i];
+      }
+    }
+    final query = (await _native.embed(path, [message], query: true)).single;
+    final related = <String>[];
+    for (final line in rest) {
+      final own = _vectors[line]!;
+      final others = [
+        for (final t in all)
+          if (t != line) _dot(own, _vectors[t]!),
+      ];
+      if (others.length < 2) continue;
+      final mean = others.reduce((a, b) => a + b) / others.length;
+      final variance =
+          others.fold(0.0, (v, x) => v + (x - mean) * (x - mean)) /
+          others.length;
+      if (_dot(query, own) > mean + sqrt(variance)) related.add(line);
+    }
+    return (stable: stable, related: related);
   }
 
   static double _dot(Float32List a, Float32List b) {

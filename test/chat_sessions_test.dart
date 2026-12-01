@@ -634,23 +634,29 @@ void main() {
       expect(h.sessions.current.memoryUpdates, isEmpty);
     });
 
-    test('the profile goes into the chat in section order', () async {
-      final h = await Harness.start();
-      await h.memories.add(ProfileSection.projects, 'Building a shed');
-      await h.memories.add(ProfileSection.about, "User's name is Sam");
-      await h.memories.add(ProfileSection.preferences, 'Prefers metric units');
-      unawaited(h.sessions.current.send('Hi', const []));
-      await h.settle();
-      final system = h.native.replies.single.$2.first.text;
-      final name = system.indexOf("- User's name is Sam");
-      final metric = system.indexOf('- Prefers metric units');
-      final shed = system.indexOf('- Building a shed');
-      expect(name, greaterThan(0));
-      expect(name, lessThan(metric));
-      expect(metric, lessThan(shed));
-      h.native.finish('Hello Sam.');
-      await h.settle();
-    });
+    test(
+      'only About and Preferences go into the chat, in section order',
+      () async {
+        final h = await Harness.start();
+        await h.memories.add(ProfileSection.projects, 'Building a shed');
+        await h.memories.add(ProfileSection.about, "User's name is Sam");
+        await h.memories.add(
+          ProfileSection.preferences,
+          'Prefers metric units',
+        );
+        unawaited(h.sessions.current.send('Hi', const []));
+        await h.settle();
+        final system = h.native.replies.single.$2.first.text;
+        final name = system.indexOf("- User's name is Sam");
+        final metric = system.indexOf('- Prefers metric units');
+        expect(name, greaterThan(0));
+        expect(name, lessThan(metric));
+        // Topics ride along only when a message is about them.
+        expect(system, isNot(contains('Building a shed')));
+        h.native.finish('Hello Sam.');
+        await h.settle();
+      },
+    );
 
     test('a private chat is stored private and neither uses nor learns '
         'memory', () async {

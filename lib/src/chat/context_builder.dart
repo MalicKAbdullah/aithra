@@ -3,6 +3,21 @@ import 'dart:convert';
 import '../model_output.dart';
 import 'prompts.dart';
 
+/// What one tap can do about a failed reply.
+enum ErrorAction { newChat, openModels, openMemories }
+
+/// A reply that cannot be written for a reason the user can fix, with the
+/// action that fixes it.
+class ReplyFailure implements Exception {
+  const ReplyFailure(this.message, this.action);
+
+  final String message;
+  final ErrorAction action;
+
+  @override
+  String toString() => message;
+}
+
 /// One message of history as the prompt builder sees it.
 class PromptMessage {
   const PromptMessage({
@@ -323,9 +338,10 @@ Future<PromptMessage> fitMessage(
   required Future<int> Function(String text) cost,
 }) async {
   if (room <= 0) {
-    throw StateError(
+    throw const ReplyFailure(
       "Your memories and this chat's summary fill the model's context. "
       'Remove some memories or start a new chat.',
+      ErrorAction.openMemories,
     );
   }
   var fitted = newest;
@@ -336,7 +352,11 @@ Future<PromptMessage> fitMessage(
     final proportional = (keep * room / fitted.tokens).floor();
     keep = proportional < keep ? proportional : keep - 1;
     if (keep <= 0) {
-      throw StateError("This message cannot fit in the model's context.");
+      throw const ReplyFailure(
+        "This message cannot fit in the model's context. Start a new chat "
+        'and send it in parts.',
+        ErrorAction.newChat,
+      );
     }
     final text = clipMiddle(newest.text, keep);
     fitted = newest.withText(text, await cost(text));

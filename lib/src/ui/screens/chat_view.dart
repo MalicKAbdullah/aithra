@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../chat/chat_models.dart';
 import '../../chat/chat_session.dart';
+import '../../chat/context_builder.dart';
 import '../../docs/documents.dart';
 import '../../memory/profile.dart';
 import '../../quick_actions.dart';
@@ -243,6 +244,7 @@ class _ChatViewState extends State<ChatView> {
                   controller: _composer,
                   speech: s.speech,
                   busy: _session.busy,
+                  direct: _session.direct,
                   onSend: () {
                     final editing = _editing;
                     if (_composer.editing && editing != null) {
@@ -350,6 +352,11 @@ class _ChatViewState extends State<ChatView> {
         footer: [
           if (_session.attachments[m.id] case final files?)
             MessageFiles(docs: files),
+          if (m.versionCount > 1)
+            Align(
+              alignment: Alignment.centerRight,
+              child: VersionPager(message: m, session: _session),
+            ),
           if (_actionsFor == m.seq)
             UserActions(
               message: m,
@@ -360,10 +367,11 @@ class _ChatViewState extends State<ChatView> {
       );
     }
     final notice = _session.notices[m.seq];
-    return ModelTurn(
+    final turn = ModelTurn(
       session: _session,
       message: m,
       footer: [
+        if (_session.thoughts[m.id] case final thought?) _ThoughtsRow(thought),
         if (_session.sources[m.id] case final sources?)
           SourcesRow(sources: sources),
         ReplyActions(
@@ -383,6 +391,29 @@ class _ChatViewState extends State<ChatView> {
         if (notice != null) _NoticeRow(notice),
       ],
     );
+    final changed = _modeChange(m);
+    return changed == null
+        ? turn
+        : Column(
+            children: [
+              _ModeDivider(direct: changed),
+              turn,
+            ],
+          );
+  }
+
+  /// Whether Direct mode was switched on (true) or off (false) between the
+  /// reply before [m] and [m]; null when it was not.
+  bool? _modeChange(ChatMessage m) {
+    final now = m.stats?.direct;
+    if (now == null) return null;
+    final list = _session.messages;
+    final older = list
+        .skip(list.indexOf(m) + 1)
+        .where((x) => x.role == Role.model && x.stats?.direct != null)
+        .firstOrNull;
+    final before = older?.stats!.direct ?? false;
+    return before == now ? null : now;
   }
 
   Widget _errorRow(BuildContext context) {
@@ -402,15 +433,109 @@ class _ChatViewState extends State<ChatView> {
               style: AithraType.bodySmall.copyWith(color: c.negative),
             ),
           ),
-          TextButton(onPressed: _session.retry, child: const Text('Retry')),
+          switch (_session.errorAction) {
+            ErrorAction.newChat => TextButton(
+              onPressed: context.services.sessions.startNew,
+              child: const Text('New chat'),
+            ),
+            ErrorAction.openModels => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const ModelsScreen()),
+              ),
+              child: const Text('Open Models'),
+            ),
+            ErrorAction.openMemories => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const MemoriesScreen()),
+              ),
+              child: const Text('Memories'),
+            ),
+            null => TextButton(
+              onPressed: _session.retry,
+              child: const Text('Retry'),
+            ),
+          },
         ],
       ),
     );
   }
 }
 
-/// Under a reply that stopped at the reply length limit: writes the rest
-/// onto it.
+/// The reasoning behind a reply that was asked to think longer, collapsed.
+class _ThoughtsRow extends StatelessWidget {
+  const _ThoughtsRow(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuiteColors.of(context);
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: AppSpacing.gutter),
+        dense: true,
+        leading: Icon(
+          Icons.psychology_outlined,
+          size: 18,
+          color: c.textTertiary,
+        ),
+        title: Text(
+          'Thought it through',
+          style: AithraType.caption.copyWith(color: c.textTertiary),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(
+          AppSpacing.gutter,
+          0,
+          AppSpacing.gutter,
+          AppSpacing.sm,
+        ),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            text.trim(),
+            style: AithraType.bodySmall.copyWith(color: c.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A quiet divider where Direct mode was switched, so the history shows
+/// which answers used which mode.
+class _ModeDivider extends StatelessWidget {
+  const _ModeDivider({required this.direct});
+
+  final bool direct;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuiteColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.gutter,
+        vertical: AppSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: c.border)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+            child: Text(
+              direct ? 'Direct mode on' : 'Direct mode off',
+              style: AithraType.caption.copyWith(color: c.textTertiary),
+            ),
+          ),
+          Expanded(child: Divider(color: c.border)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Under a reply that stopped because the model's memory filled: writes the
+/// rest onto it.
 class _ContinueRow extends StatelessWidget {
   const _ContinueRow({required this.onContinue});
 
@@ -430,7 +555,7 @@ class _ContinueRow extends StatelessWidget {
         children: [
           Flexible(
             child: Text(
-              'Reply reached its length limit',
+              'The reply filled the model\'s memory',
               style: AithraType.caption.copyWith(color: c.textTertiary),
             ),
           ),

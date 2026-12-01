@@ -878,7 +878,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 6)
         val conv = "selftest-" + System.nanoTime()
         val random = java.util.Random(7)
         val t0 = System.nanoTime()
-        createConversation(conv, "Self test harbour lights", System.currentTimeMillis(), private = false)
+        createConversation(conv, "Self test harbour lights", System.currentTimeMillis(), private = false, direct = false)
         writableDatabase.transaction {
             for (i in 0 until messages) {
                 val id = (addMessage(conv, if (i % 2 == 0) "user" else "model",

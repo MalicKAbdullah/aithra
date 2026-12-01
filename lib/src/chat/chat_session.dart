@@ -133,6 +133,9 @@ class ChatSession extends ChangeNotifier {
   bool _stopRequested = false;
   String? error;
 
+  /// What one tap does about [error], when something can be done.
+  ErrorAction? errorAction;
+
   /// Full text of the most recent reply, including the tail that may not
   /// have been published to [streaming] before the reply ended.
   String lastReply = '';
@@ -345,6 +348,7 @@ class ChatSession extends ChangeNotifier {
     unawaited(HapticFeedback.lightImpact());
     unawaited(_native.askNotificationsOnce());
     error = null;
+    errorAction = null;
     final now = DateTime.now();
     // Optimistic: the message shows before anything is written.
     final optimistic = ChatMessage(
@@ -435,12 +439,21 @@ class ChatSession extends ChangeNotifier {
     return id;
   }
 
-  Future<void> _reply({String? recallQuery, ChatMessage? continuing}) async {
+  Future<void> _reply({
+    String? recallQuery,
+    ChatMessage? continuing,
+    bool thinking = false,
+  }) async {
     final done = _replying = Completer<void>();
     final hold = _assistant.engine.holdReply(onStop: () => unawaited(stop()));
     var delivered = false;
     try {
-      delivered = await _replyIn(_conversation!, recallQuery, continuing);
+      delivered = await _replyIn(
+        _conversation!,
+        recallQuery,
+        continuing,
+        thinking,
+      );
     } finally {
       final conv = _conversation!;
       hold.end(
@@ -459,6 +472,7 @@ class ChatSession extends ChangeNotifier {
     ConversationInfo conv,
     String? recallQuery,
     ChatMessage? continuing,
+    bool thinking,
   ) async {
     phase = _queue.busy ? ReplyPhase.queued : ReplyPhase.preparing;
     lastReply = '';
@@ -478,7 +492,10 @@ class ChatSession extends ChangeNotifier {
     try {
       final prepared = await _assistant.prepare();
       if (prepared == null) {
-        throw StateError('No model is ready. Download one in Models.');
+        throw const ReplyFailure(
+          'No model is ready. Download one in Models.',
+          ErrorAction.openModels,
+        );
       }
       final (spec, _) = prepared;
       logStage('aithra.reply', 'modelReadyMs=${clock.elapsedMilliseconds}');
@@ -504,13 +521,8 @@ class ChatSession extends ChangeNotifier {
         Recalled(:final messages) => messages,
         RecallOff() || RecallFailed() => const <RecalledMessage>[],
       };
-      // A continuation picks the profile lines its question did.
       final profile = remembering
-          ? await _keeper.forPrompt(
-              recallQuery ??
-                  history.lastWhere((m) => m.role == Role.user).content,
-              rank: recall is Recalled || continuing != null,
-            )
+          ? await _keeper.forPrompt(_documentQuestion(history))
           : (stable: const <String>[], related: const <String>[]);
       final draft = SystemContext(
         now: DateTime.now(),
@@ -639,8 +651,14 @@ class ChatSession extends ChangeNotifier {
 
       // Stop pressed while the model loaded or the prompt was assembled.
       if (_stopRequested) return false;
-      final generation = _assistant.engine.generate(turns, keepContext: true);
+      final generation = _assistant.engine.generate(
+        turns,
+        keepContext: true,
+        thinking: thinking,
+      );
       _generation = generation;
+      final thought = StringBuffer();
+      final thoughtSub = generation.thoughts.listen(thought.write);
       final promptReadyMs = clock.elapsedMilliseconds;
       final sub = generation.text.listen((chunk) {
         if (phase != ReplyPhase.streaming) {
@@ -656,6 +674,7 @@ class ChatSession extends ChangeNotifier {
       });
       final metrics = (await generation.done).withDirect(fresh.direct);
       await sub.cancel();
+      await thoughtSub.cancel();
       logStage(
         'aithra.reply',
         'doneMs=${clock.elapsedMilliseconds} '
@@ -737,6 +756,9 @@ class ChatSession extends ChangeNotifier {
       unawaited(HapticFeedback.selectionClick());
       unawaited(_store.upsert(conv.id));
       final replySeq = saved['seq']! as int;
+      if (thought.isNotEmpty) {
+        thoughts[saved['id']! as int] = thought.toString();
+      }
       if (recall case RecallFailed(:final message)) {
         notices[replySeq] = ReplyNotice.recall(message);
       }
@@ -775,6 +797,7 @@ class ChatSession extends ChangeNotifier {
       return true;
     } catch (e) {
       error = e is PlatformException ? (e.message ?? e.code) : '$e';
+      errorAction = e is ReplyFailure ? e.action : null;
       return false;
     } finally {
       _queue.release(this);
@@ -798,6 +821,10 @@ class ChatSession extends ChangeNotifier {
       for (final m in asked.skip(max(0, asked.length - 2))) m.content,
     ].join('\n');
   }
+
+  /// The reasoning behind a reply asked to think longer, by message id, for
+  /// this session.
+  final Map<int, String> thoughts = {};
 
   /// Seqs of the user messages that asked to compare the documents.
   final Set<int> _compared = {};
@@ -1096,7 +1123,7 @@ class ChatSession extends ChangeNotifier {
 
   /// Replaces the last reply with a new one; the old one stays among the
   /// reply's versions (see [messageVersions]).
-  Future<void> regenerate() async {
+  Future<void> regenerate({bool thinking = false}) async {
     if (busy || _messages.isEmpty) return;
     final last = _messages.first;
     if (last.role != Role.model) return;
@@ -1104,7 +1131,7 @@ class ChatSession extends ChangeNotifier {
     notifyListeners();
     await _native.dbTruncate(_conversation!.id, last.seq, archive: true);
     final lastUser = _messages.firstWhere((m) => m.role == Role.user);
-    await _reply(recallQuery: lastUser.content);
+    await _reply(recallQuery: lastUser.content, thinking: thinking);
   }
 
   /// Whether [m] is the newest reply and stopped because the context
@@ -1121,6 +1148,7 @@ class ChatSession extends ChangeNotifier {
     if (_messages.isEmpty || !canContinue(_messages.first)) return;
     _assistant.engine.preemptBackground();
     error = null;
+    errorAction = null;
     await _reply(continuing: _messages.first);
   }
 
@@ -1170,6 +1198,7 @@ class ChatSession extends ChangeNotifier {
     if (busy || _messages.isEmpty) return;
     final lastUser = _messages.firstWhere((m) => m.role == Role.user);
     error = null;
+    errorAction = null;
     await _reply(recallQuery: lastUser.content);
   }
 

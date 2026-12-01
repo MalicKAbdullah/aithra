@@ -95,6 +95,7 @@ class ModelSpec {
     this.experimental = false,
     this.kind = ModelKind.chat,
     this.sampling = Sampling.gemma,
+    this.thinks = false,
   });
 
   final String id;
@@ -127,6 +128,10 @@ class ModelSpec {
   final bool experimental;
   final ModelKind kind;
   final Sampling sampling;
+
+  /// The model can reason before it answers (Gemma 4's thinking mode, which
+  /// LiteRT-LM exposes), offered as "Think longer".
+  final bool thinks;
 
   /// A model the user imported from a file: run with the backends its
   /// runtime supports.
@@ -170,6 +175,7 @@ const List<ModelSpec> catalog = [
     vision: true,
     contextTokens: 8192,
     recommended: true,
+    thinks: true,
   ),
   ModelSpec(
     id: 'gemma4-e4b',
@@ -184,6 +190,7 @@ const List<ModelSpec> catalog = [
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
     contextTokens: 8192,
+    thinks: true,
   ),
   ModelSpec(
     id: 'gemma3-1b-g3-npu',

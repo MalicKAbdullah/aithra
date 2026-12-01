@@ -64,6 +64,50 @@ class _ActionIcon extends StatelessWidget {
   }
 }
 
+/// A ‹2/3› pager over the versions of a message: a reply's regenerations,
+/// or a user message's edits, each with the chat that followed it.
+class VersionPager extends StatelessWidget {
+  const VersionPager({required this.message, required this.session, super.key});
+
+  final ChatMessage message;
+  final ChatSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuiteColors.of(context);
+    final busy = session.busy;
+    final version = message.version;
+    final count = message.versionCount;
+    final user = message.role == Role.user;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ActionIcon(
+          icon: Icons.chevron_left_rounded,
+          label: user ? 'Previous version' : 'Previous answer',
+          onPressed: busy || version == 0
+              ? null
+              : () => session.selectVersion(message.seq, version - 1),
+        ),
+        Text(
+          '${version + 1}/$count',
+          style: AithraType.caption.copyWith(
+            color: c.textSecondary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        _ActionIcon(
+          icon: Icons.chevron_right_rounded,
+          label: user ? 'Next version' : 'Next answer',
+          onPressed: busy || version == count - 1
+              ? null
+              : () => session.selectVersion(message.seq, version + 1),
+        ),
+      ],
+    );
+  }
+}
+
 /// The row under each finished reply: Copy, Read aloud, Regenerate (on the
 /// newest reply), Share and More, with a ‹2/3› pager once the reply has been
 /// regenerated.
@@ -85,7 +129,6 @@ class ReplyActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
     final busy = session.busy;
-    final version = message.version;
     final count = message.versionCount;
     return Transform.translate(
       // The first icon's glyph lines up with the reply's text.
@@ -93,29 +136,7 @@ class ReplyActions extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (count > 1) ...[
-            _ActionIcon(
-              icon: Icons.chevron_left_rounded,
-              label: 'Previous answer',
-              onPressed: busy || version == 0
-                  ? null
-                  : () => session.selectVersion(message.seq, version - 1),
-            ),
-            Text(
-              '${version + 1}/$count',
-              style: AithraType.caption.copyWith(
-                color: c.textSecondary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            _ActionIcon(
-              icon: Icons.chevron_right_rounded,
-              label: 'Next answer',
-              onPressed: busy || version == count - 1
-                  ? null
-                  : () => session.selectVersion(message.seq, version + 1),
-            ),
-          ],
+          if (count > 1) VersionPager(message: message, session: session),
           _ActionIcon(
             icon: Icons.content_copy_rounded,
             label: 'Copy',
@@ -164,6 +185,8 @@ class ReplyActions extends StatelessWidget {
 
   Future<void> _more(BuildContext context) async {
     final stats = message.stats;
+    final model = context.services.assistant.activeModel;
+    final thinks = model != null && model.thinks;
     final action = await showModalBottomSheet<String>(
       context: context,
       builder: (sheet) => SafeArea(
@@ -182,6 +205,13 @@ class ReplyActions extends StatelessWidget {
               'View as plain text',
               'plain',
             ),
+            if (canRegenerate && thinks)
+              _sheetItem(
+                sheet,
+                Icons.psychology_outlined,
+                'Think longer',
+                'think',
+              ),
             if (stats?.decodeTps != null)
               Padding(
                 padding: const EdgeInsets.all(AppSpacing.md),
@@ -202,6 +232,8 @@ class ReplyActions extends StatelessWidget {
     switch (action) {
       case 'markdown':
         await _copyText(context, message.content, 'Markdown copied');
+      case 'think':
+        await session.regenerate(thinking: true);
       case 'plain':
         await Navigator.of(context).push(
           MaterialPageRoute<void>(

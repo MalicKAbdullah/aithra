@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../services.dart';
 import '../../voice/speech_service.dart';
 import '../aithra_type.dart';
+import '../widgets/direct_intro.dart';
 import '../widgets/section_label.dart';
 import 'custom_instructions_screen.dart';
 import 'memories_screen.dart';
@@ -24,6 +25,12 @@ class SettingsScreen extends StatelessWidget {
   void _push(BuildContext context, Widget screen) => Navigator.of(
     context,
   ).push(MaterialPageRoute<void>(builder: (_) => screen));
+
+  Future<void> _toggleDirect(BuildContext context, bool on) async {
+    final s = context.services;
+    if (on && !await confirmDirectMode(context)) return;
+    await s.settings.update((x) => x.directDefault = on);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +82,28 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               ListenableBuilder(
+                listenable: s.settings,
+                builder: (context, _) => SettingsTile(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: 'Direct mode for new chats',
+                  subtitle: s.settings.directDefault
+                      ? 'Frank answers without warnings or disclaimers'
+                      : 'Off · you can turn it on in any chat',
+                  onTap: () =>
+                      _toggleDirect(context, !s.settings.directDefault),
+                  trailing: Switch(
+                    value: s.settings.directDefault,
+                    onChanged: (v) => _toggleDirect(context, v),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SectionLabel('Memory'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [
+              ListenableBuilder(
                 listenable: Listenable.merge([s.memories, s.settings]),
                 builder: (context, _) => SettingsTile(
                   icon: Icons.auto_awesome_outlined,
@@ -87,6 +116,12 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => _push(context, const MemoriesScreen()),
                 ),
               ),
+            ],
+          ),
+          const SectionLabel('Shortcuts'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [
               ListenableBuilder(
                 listenable: s.settings,
                 builder: (context, _) => SettingsTile(
@@ -102,15 +137,9 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => _push(context, const PromptShortcutsScreen()),
                 ),
               ),
-              SettingsTile(
-                icon: Icons.speed_rounded,
-                title: 'Performance',
-                subtitle: 'Speed test results and diagnostics',
-                onTap: () => _push(context, const PerformanceScreen()),
-              ),
             ],
           ),
-          const SectionLabel('Voice and display'),
+          const SectionLabel('Voice'),
           RowGroup(
             separatorIndent: _indent,
             children: [
@@ -144,11 +173,27 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              AppearanceSetting(controller: s.appearance),
             ],
           ),
-          const SectionLabel('Privacy'),
+          const SectionLabel('Appearance and privacy'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [AppearanceSetting(controller: s.appearance)],
+          ),
+          const SizedBox(height: AppSpacing.md),
           AppLockSettings(controller: s.lock),
+          const SectionLabel('Advanced'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [
+              SettingsTile(
+                icon: Icons.speed_rounded,
+                title: 'Performance',
+                subtitle: 'Speed test results and diagnostics',
+                onTap: () => _push(context, const PerformanceScreen()),
+              ),
+            ],
+          ),
           const SizedBox(height: AppSpacing.md),
           Text(
             'Aithra runs its model on this phone. It connects to the internet '

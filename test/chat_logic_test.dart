@@ -90,7 +90,7 @@ void main() {
     test('with no room left the prompt cannot be fitted', () {
       expect(
         fitMessage(msg(0, 'hi', tokens: 1), room: 0, cost: (t) async => 1),
-        throwsStateError,
+        throwsA(isA<ReplyFailure>()),
       );
     });
 
@@ -168,6 +168,24 @@ void main() {
           cost: cost,
         ),
         first,
+      );
+    });
+
+    test('every built-in variant tells the model to use memories quietly', () {
+      final now = DateTime(2026);
+      for (final tier in PromptTier.values) {
+        for (final direct in [false, true]) {
+          expect(
+            buildSystemPrompt(
+              SystemContext(now: now, tier: tier, direct: direct),
+            ),
+            contains(useQuietly),
+          );
+        }
+      }
+      expect(
+        buildSystemPrompt(SystemContext(now: now, spoken: true)),
+        contains(useQuietly),
       );
     });
 
