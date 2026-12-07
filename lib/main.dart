@@ -190,6 +190,8 @@ Future<void> _afterFirstFrame(Services s) async {
   unawaited(backfillPassageTerms(s.native));
   await s.preparer.resumePending();
   await s.summarizer.resumePending();
+  s.models.addListener(s.library.embedderMayHaveArrived);
+  unawaited(s.library.kick(scanAll: true));
 }
 
 /// The Ask sheet's engine (AskActivity), over another app's selected text.

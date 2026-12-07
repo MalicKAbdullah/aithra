@@ -13,6 +13,7 @@ import 'data/settings_store.dart';
 import 'docs/doc_preparer.dart';
 import 'docs/doc_summarizer.dart';
 import 'engine/engine_service.dart';
+import 'library/library_indexer.dart';
 import 'memory/memory_keeper.dart';
 import 'memory/memory_store.dart';
 import 'memory/recall_index.dart';
@@ -75,6 +76,13 @@ class Services {
   late final DocPreparer preparer = DocPreparer(
     native: native,
     assistant: assistant,
+  );
+
+  /// Keeps the library folders' index current.
+  late final LibraryIndexer library = LibraryIndexer(
+    native: native,
+    assistant: assistant,
+    preparer: preparer,
   );
 
   late final Inbox inbox = Inbox(

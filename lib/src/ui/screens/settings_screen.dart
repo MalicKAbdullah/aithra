@@ -10,6 +10,7 @@ import '../aithra_type.dart';
 import '../widgets/direct_intro.dart';
 import '../widgets/section_label.dart';
 import 'custom_instructions_screen.dart';
+import 'library_screen.dart';
 import 'memories_screen.dart';
 import 'models_screen.dart';
 import 'performance_screen.dart';
@@ -114,6 +115,25 @@ class SettingsScreen extends StatelessWidget {
                       ? 'Aithra tidied your memory · Review'
                       : 'On · ${s.memories.count} saved on this phone',
                   onTap: () => _push(context, const MemoriesScreen()),
+                ),
+              ),
+            ],
+          ),
+          const SectionLabel('Library'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [
+              ListenableBuilder(
+                listenable: s.library,
+                builder: (context, _) => SettingsTile(
+                  icon: Icons.folder_copy_outlined,
+                  title: 'Library',
+                  subtitle: s.library.folderCount == 0
+                      ? 'Let Aithra answer from your folders of documents'
+                      : '${s.library.folderCount} '
+                            '${s.library.folderCount == 1 ? 'folder' : 'folders'}'
+                            '${s.library.running ? ' · Indexing' : ''}',
+                  onTap: () => _push(context, const LibraryScreen()),
                 ),
               ),
             ],
