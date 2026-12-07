@@ -4,25 +4,47 @@ import 'package:aithra/src/models/import_candidate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('model recommendation follows the memory free on the phone', () {
+  group('model recommendation follows the fit badge', () {
+    const roomy = 16 * 1024;
+    ModelSpec? pick(int free, {int total = roomy}) =>
+        recommendFor(totalRamMb: total, availRamMb: free);
+
     test('a phone with 6 GB free gets Gemma 4 E4B, one with 3.5 GB E2B', () {
-      expect(recommendFor(6 * 1024).id, 'gemma4-e4b');
-      expect(recommendFor((3.5 * 1024).round()).id, 'gemma4-e2b');
+      expect(pick(6 * 1024)!.id, 'gemma4-e4b');
+      expect(pick((3.5 * 1024).round())!.id, 'gemma4-e2b');
     });
 
     test('the weights and the cache both count', () {
       final e4b = catalog.firstWhere((m) => m.id == 'gemma4-e4b');
       final fits = (residentBytes(e4b)! / (1024 * 1024)).ceil();
-      expect(recommendFor(fits).id, 'gemma4-e4b');
-      expect(recommendFor(fits - 1).id, 'gemma4-e2b');
+      expect(pick(fits)!.id, 'gemma4-e4b');
+      expect(pick(fits - 1)!.id, 'gemma4-e2b');
     });
 
-    test(
-      'a phone with nothing to spare still gets the smallest chat model',
-      () {
-        expect(recommendFor(1024).id, 'gemma4-e2b');
-      },
-    );
+    test('with too little free, the model closest to fitting', () {
+      expect(pick(1024)!.id, 'gemma4-e2b');
+      // A Pixel 8 (7.4 GB) with 1 GB free: E4B is too big, E2B is tight.
+      final pixel8 = pick(1024, total: 7578)!;
+      expect(pixel8.id, 'gemma4-e2b');
+      expect(fitFor(pixel8, totalRamMb: 7578, availRamMb: 1024), Fit.tight);
+    });
+
+    test('nothing is recommended when every model is too big', () {
+      expect(pick(1024, total: 2048), isNull);
+    });
+
+    test('the recommendation is never badged too big', () {
+      for (final total in [2048, 4096, 6144, 7578, 8192, 12288]) {
+        for (final free in [512, 1024, 2048, 4096]) {
+          final m = recommendFor(totalRamMb: total, availRamMb: free);
+          if (m == null) continue;
+          expect(
+            fitFor(m, totalRamMb: total, availRamMb: free),
+            isNot(Fit.tooBig),
+          );
+        }
+      }
+    });
   });
 
   group('imported context is sized to the file and the free memory', () {

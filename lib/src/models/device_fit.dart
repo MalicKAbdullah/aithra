@@ -17,20 +17,21 @@ int? residentBytes(ModelSpec m) => switch (m.kvBytesPerToken) {
   null => null,
 };
 
-/// The most capable catalog chat model that fits in the memory the phone
-/// has free right now ([availRamMb]): the largest whose known
-/// [residentBytes] fit; the smallest chat model when none does, as nothing
-/// smaller exists.
-ModelSpec recommendFor(int availRamMb) {
+/// The catalog chat model to offer first on a phone with [totalRamMb] of
+/// RAM, [availRamMb] of it free: the largest whose [fitFor] is
+/// [Fit.comfortable], else the smallest that is [Fit.tight] (the closest to
+/// fitting). Null when every
+/// model is [Fit.tooBig], so a model the fit badge calls too big is never
+/// the recommendation.
+ModelSpec? recommendFor({required int totalRamMb, required int availRamMb}) {
   final chat = [
     for (final m in catalog)
       if (m.kind == ModelKind.chat && !m.experimental) m,
   ]..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
-  final free = availRamMb * 1024 * 1024;
-  for (final m in chat) {
-    if (residentBytes(m) case final bytes? when bytes <= free) return m;
-  }
-  return chat.last;
+  Fit fit(ModelSpec m) =>
+      fitFor(m, totalRamMb: totalRamMb, availRamMb: availRamMb);
+  return chat.where((m) => fit(m) == Fit.comfortable).firstOrNull ??
+      chat.where((m) => fit(m) == Fit.tight).lastOrNull;
 }
 
 /// The context to load an imported model with: what it was trained for,

@@ -57,7 +57,11 @@ class ModelTile extends StatelessWidget {
     final caption = AithraType.caption.copyWith(color: c.textSecondary);
     final ram = s.models.totalRamMb;
     final free = s.models.availRamMb;
-    final fit = ram == null || free == null || spec.kind == ModelKind.embedding
+    final fit =
+        ram == null ||
+            free == null ||
+            spec.kind == ModelKind.embedding ||
+            s.models.availability(spec) is Unsupported
         ? null
         : fitFor(spec, totalRamMb: ram, availRamMb: free);
     final speed = _measuredSpeed(s.settings.calibrations[spec.id]);
