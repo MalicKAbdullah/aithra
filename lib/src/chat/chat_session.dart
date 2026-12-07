@@ -206,6 +206,31 @@ class ChatSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Library search for a chat not yet saved: the Settings default, until
+  /// the user changes it for this chat.
+  late bool _startLibrary = _assistant.settings.libraryDefault;
+
+  /// Whether replies in this chat also search the library folders (see
+  /// [ConversationInfo.searchLibrary]).
+  bool get searchLibrary => switch (_conversation) {
+    final c? => c.searchLibrary,
+    null => _startLibrary,
+  };
+
+  /// Turns library search on or off from the next message; a chat not yet
+  /// saved takes it with its first message.
+  Future<void> setSearchLibrary(bool value) async {
+    final conv = _conversation;
+    if (conv == null) {
+      _startLibrary = value;
+    } else {
+      await _native.dbUpdateConversation(conv.id, {'searchLibrary': value});
+      _conversation = conv.copyWith(searchLibrary: value);
+    }
+    unawaited(HapticFeedback.selectionClick());
+    notifyListeners();
+  }
+
   /// Whether this chat is private (see [ConversationInfo.private]).
   bool get private => switch (_conversation) {
     final c? => c.private,
@@ -438,6 +463,7 @@ class ChatSession extends ChangeNotifier {
       now,
       private: _startPrivate,
       direct: _startDirect,
+      searchLibrary: _startLibrary,
     );
     _conversation = ConversationInfo.fromMap(
       (await _native.dbConversation(id))!,
@@ -615,7 +641,29 @@ class ChatSession extends ChangeNotifier {
               'passages=${reading?.cited.length} tokens=${reading?.tokens}',
         );
       }
-      final docTokens = reading?.tokens ?? 0;
+      // The library gets what the attached documents leave of the budget.
+      final library = fresh.searchLibrary
+          ? await readLibrary(
+              native: _native,
+              attached: docs,
+              question: _documentQuestion(history),
+              budget:
+                  min(documentBudget(contextSize), room - fitted.tokens) -
+                  (reading?.tokens ?? 0),
+              embedderPath: _assistant.models.pathOf(embeddingModel),
+              costs: counted.costs,
+            )
+          : null;
+      if (_stopRequested) return false;
+      final cited = switch ((reading, library)) {
+        (final a?, final b?) => a.withLibrary(
+          b,
+          (await counted.costs(['${a.text}\n\n${b.text}'])).single,
+        ),
+        (final a?, null) => a,
+        (null, final b) => b,
+      };
+      final docTokens = cited?.tokens ?? 0;
       final turnContext = await fitTurnContext(
         related: profile.related,
         recalled: recalled,
@@ -623,7 +671,7 @@ class ChatSession extends ChangeNotifier {
         cost: counted.cost,
       );
       final contextText = [
-        ?reading?.text,
+        ?cited?.text,
         turnContext.text,
       ].where((t) => t.isNotEmpty).join('\n\n');
       final newest = fitted.withText(
@@ -789,11 +837,12 @@ class ChatSession extends ChangeNotifier {
               'beginning and end and left out part of the middle.',
         );
       }
-      if (reading != null) {
+      if (cited != null) {
         tagName
           ..clear()
-          ..addAll(tagNames(docs));
-        await _recordSources(saved['id']! as int, conv.id, reading, text);
+          ..addAll(tagNames(docs))
+          ..addAll(cited.names);
+        await _recordSources(saved['id']! as int, conv.id, cited, text);
       }
       if (_documentNotice(docs, reading, spec) case final notice?) {
         notices[replySeq] = notice;
