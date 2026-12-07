@@ -35,6 +35,12 @@ class AskActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        // The sheet can end without "ask.close" (back, swipe away); the
+        // system's assist session must not outlive it.
+        if (intent.action == ACTION_ASSIST) {
+            AssistHandoff.session?.hide()
+            AssistHandoff.session = null
+        }
         channels.destroy()
         app.surfaces--
         if (isFinishing && !isChangingConfigurations) app.releaseIfNoSurface()

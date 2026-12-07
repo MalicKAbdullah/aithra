@@ -54,6 +54,10 @@ class AssistController extends ChangeNotifier {
   bool busy = false;
 
   final List<EngineTurn> _history = [];
+
+  /// Whether the first turn, which carries the screen's text, has been cut
+  /// to the model's context.
+  bool _firstFitted = false;
   AssistReply? _awaiting;
   ToolMode _mode = ToolMode.off;
   ToolRegistry? _registry;
@@ -99,7 +103,8 @@ class AssistController extends ChangeNotifier {
         ..writeln(screenText!.trim())
         ..writeln('---');
     }
-    if (screenshotUsed == true) b.writeln('A screenshot of the screen is attached.');
+    if (screenshotUsed == true)
+      b.writeln('A screenshot of the screen is attached.');
     b.write(question);
     return b.toString();
   }
@@ -108,7 +113,8 @@ class AssistController extends ChangeNotifier {
     final waiting = _awaiting;
     if (waiting == null) return;
     for (final (i, r) in waiting.runs.indexed) {
-      if (r.state == RunState.pending) waiting.runs[i] = r.withState(RunState.skipped);
+      if (r.state == RunState.pending)
+        waiting.runs[i] = r.withState(RunState.skipped);
     }
     _finishExchange(waiting);
   }
@@ -125,7 +131,9 @@ class AssistController extends ChangeNotifier {
     t.role == 'tool' ? '' : t.text,
     const [],
     '',
-    [for (final c in t.calls) {'name': c.name, 'arguments': c.arguments}],
+    [
+      for (final c in t.calls) {'name': c.name, 'arguments': c.arguments},
+    ],
     [
       for (final r in t.results)
         {'name': r.name, (r.isError ? 'error' : 'result'): r.modelResult},
@@ -146,7 +154,8 @@ class AssistController extends ChangeNotifier {
         final prepared = await base.assistant.prepare();
         final (spec, _) = prepared!;
         final contextSize = engine.contextSize!;
-        if (_usedTokens case final used? when used + replyHeadroom(contextSize) > contextSize) {
+        if (_usedTokens case final used?
+            when used + replyHeadroom(contextSize) > contextSize) {
           throw const ReplyFailure(
             'This conversation has filled the sheet. Continue it in Aithra.',
             ErrorAction.newChat,
@@ -154,10 +163,17 @@ class AssistController extends ChangeNotifier {
         }
         final setup = await _setup(spec, contextSize);
         if (_stopRequested) return;
+        if (!_firstFitted) {
+          _history[0] = await _fitFirstTurn(spec, setup.system, contextSize);
+          _firstFitted = true;
+        }
+        if (_stopRequested) return;
         final g = _generation = engine.generate(
           [EngineTurn('system', setup.system), ..._history],
           keepContext: true,
-          tools: _mode == ToolMode.native ? _registry!.declarationsJson() : null,
+          tools: _mode == ToolMode.native
+              ? _registry!.declarationsJson()
+              : null,
         );
         final raw = StringBuffer();
         var shown = 0;
@@ -222,6 +238,45 @@ class AssistController extends ChangeNotifier {
     }
   }
 
+  /// The first turn, its screen text shortened to what the context leaves
+  /// beside the system message and the reply (as the Ask sheet does for a
+  /// long selection).
+  Future<EngineTurn> _fitFirstTurn(
+    ModelSpec spec,
+    String system,
+    int contextSize,
+  ) async {
+    final engine = base.engine;
+    final first = _history.first;
+    final ratio = base.assistant.tokensPerByte(spec);
+    final counted = await engine.countTokens([
+      EngineTurn('system', system),
+      EngineTurn('user', first.text),
+    ]);
+    Future<int> cost(String text) async => counted.counts == null
+        ? estimateTokens(text, ratio)
+        : (await engine.countTokens([EngineTurn('user', text)])).counts!.single;
+    final declarations = _mode == ToolMode.native
+        ? await cost(_registry!.declarationsJson())
+        : 0;
+    final fitted = await fitMessage(
+      PromptMessage(
+        seq: 0,
+        isUser: true,
+        text: first.text,
+        tokens: counted.counts?[1] ?? estimateTokens(first.text, ratio),
+      ),
+      room:
+          contextSize -
+          replyHeadroom(contextSize) -
+          (counted.counts?.first ?? estimateTokens(system, ratio)) -
+          (counted.overhead ?? 0) -
+          declarations,
+      cost: cost,
+    );
+    return EngineTurn(first.role, fitted.text, first.images);
+  }
+
   /// The system message, and whether tools are offered (full tier, and
   /// their declarations fit beside the bare instructions).
   Future<({String system})> _setup(ModelSpec spec, int contextSize) async {
@@ -245,7 +300,9 @@ class AssistController extends ChangeNotifier {
     _mode = ToolMode.off;
     _registry = null;
     var toolText = '';
-    final registry = tier == PromptTier.full ? await base.tools.registry() : null;
+    final registry = tier == PromptTier.full
+        ? await base.tools.registry()
+        : null;
     if (registry != null) {
       final native = spec.runtime == Runtime.litertlm;
       final text = native ? '' : toolInstructions(registry);
@@ -267,7 +324,8 @@ class AssistController extends ChangeNotifier {
   /// The user's tap on card [ord] of [reply]. When every card is answered,
   /// the model finishes with the results.
   Future<void> resolve(AssistReply reply, int ord, {required bool run}) async {
-    if (!identical(reply, _awaiting) || reply.runs[ord].state != RunState.pending) {
+    if (!identical(reply, _awaiting) ||
+        reply.runs[ord].state != RunState.pending) {
       return;
     }
     var r = reply.runs[ord];
@@ -289,6 +347,7 @@ class AssistController extends ChangeNotifier {
 
   Future<void> stop() async {
     _stopRequested = true;
+    await base.tools.cancelCalls();
     await _generation?.cancel();
   }
 

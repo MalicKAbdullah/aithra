@@ -51,6 +51,9 @@ class AithraSessionService : VoiceInteractionSessionService() {
  */
 class AithraSession(private val service: Context) : VoiceInteractionSession(service) {
     private var awaitingAssist = false
+
+    /** One entry per visible activity, by [AssistState.getIndex]; null until it arrives. */
+    private var assistPieces: Array<String?> = emptyArray()
     private var awaitingScreenshot = false
 
     override fun onCreate() {
@@ -61,13 +64,19 @@ class AithraSession(private val service: Context) : VoiceInteractionSession(serv
     override fun onShow(args: Bundle?, showFlags: Int) {
         AssistHandoff.session = this
         AssistHandoff.take()
+        assistPieces = emptyArray()
         awaitingAssist = showFlags and SHOW_WITH_ASSIST != 0
         awaitingScreenshot = showFlags and SHOW_WITH_SCREENSHOT != 0
         openSheetIfReady()
     }
 
     override fun onHandleAssist(state: AssistState) {
-        AssistHandoff.screenText = state.assistStructure?.let(::screenText)
+        // The system calls this once per visible activity (split screen,
+        // picture-in-picture); the sheet opens when the last has arrived.
+        if (assistPieces.size != state.count) assistPieces = arrayOfNulls(state.count)
+        assistPieces[state.index] = state.assistStructure?.let(::screenText).orEmpty()
+        if (assistPieces.any { it == null }) return
+        AssistHandoff.screenText = assistPieces.filter { !it.isNullOrEmpty() }.joinToString("\n")
         awaitingAssist = false
         openSheetIfReady()
     }
