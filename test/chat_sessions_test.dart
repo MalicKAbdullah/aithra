@@ -974,6 +974,60 @@ void main() {
     });
   });
 
+  group('chart repair', () {
+    const bad =
+        '{"type":"bar","labels":["A","B"],"series":[{"data":["1,200","45%"]}]}';
+    const good =
+        '{"type":"bar","labels":["A","B"],"series":[{"data":[1200,45]}]}';
+    bool isRepair(List<EngineTurn> t) =>
+        t.first.text.contains('could not be drawn');
+
+    test('the model fixes a chart that cannot be drawn and the stored '
+        'reply is updated', () async {
+      final h = await Harness.start();
+      h.native.backgroundReply = (turns) =>
+          isRepair(turns) ? good : '{"title": "Sales"}';
+      final a = h.sessions.current;
+      unawaited(a.send('Chart sales', const []));
+      await h.settle();
+      h.native.finish('Here:\n```chart\n$bad\n```');
+      await h.settle();
+      final request = h.native.background.where(isRepair).single;
+      expect(request.single.text, contains(bad));
+      expect(request.single.text, contains('not a number'));
+      final convId = a.conversation!.id;
+      expect(h.contents(convId).last, 'Here:\n```chart\n$good\n```');
+      expect(a.messages.first.content, h.contents(convId).last);
+    });
+
+    test(
+      'a repair that still cannot be drawn leaves the reply as written',
+      () async {
+        final h = await Harness.start();
+        h.native.backgroundReply = (turns) =>
+            isRepair(turns) ? bad : '{"title": "Sales"}';
+        final a = h.sessions.current;
+        unawaited(a.send('Chart sales', const []));
+        await h.settle();
+        final reply = 'Here:\n```chart\n$bad\n```';
+        h.native.finish(reply);
+        await h.settle();
+        expect(h.native.background.where(isRepair), hasLength(1));
+        expect(h.contents(a.conversation!.id).last, reply);
+      },
+    );
+
+    test('a reply with drawable charts asks nothing', () async {
+      final h = await Harness.start();
+      h.native.backgroundReply = (_) => '{"title": "Sales"}';
+      unawaited(h.sessions.current.send('Chart sales', const []));
+      await h.settle();
+      h.native.finish('```chart\n$good\n```');
+      await h.settle();
+      expect(h.native.background.where(isRepair), isEmpty);
+    });
+  });
+
   group('drawer search', () {
     test('finds chats by title and by message text, with the matching '
         'message for text hits', () async {

@@ -13,6 +13,12 @@ import '../../services.dart';
 import '../aithra_type.dart';
 import 'markdown_view.dart';
 
+extension on List<Color> {
+  /// The colour for series [i]; past the end of the palette it repeats, and
+  /// the legend and tooltips carry the identity.
+  Color cycle(int i) => this[i % length];
+}
+
 /// A ```plot or ```chart fence: drawn once it has closed, a "Drawing…"
 /// placeholder while it streams, and the fence's source with a caption
 /// when the spec cannot be drawn.
@@ -349,7 +355,7 @@ class _ChartCardState extends State<ChartCard> {
                           runSpacing: AppSpacing.xs,
                           children: [
                             for (final (i, e) in entries.indexed)
-                              _LegendEntry(color: c.chart[i], label: e),
+                              _LegendEntry(color: c.chart.cycle(i), label: e),
                           ],
                         ),
                       ),
@@ -769,7 +775,7 @@ class _ChartPainter extends CustomPainter {
         }
         prev = py;
       }
-      canvas.drawPath(path, _stroke(chart.colors.chart[i]));
+      canvas.drawPath(path, _stroke(chart.colors.chart.cycle(i)));
     }
   }
 
@@ -798,7 +804,7 @@ class _ChartPainter extends CustomPainter {
           v >= 0
               ? RRect.fromRectAndCorners(rect, topLeft: r, topRight: r)
               : RRect.fromRectAndCorners(rect, bottomLeft: r, bottomRight: r),
-          Paint()..color = chart.colors.chart[s],
+          Paint()..color = chart.colors.chart.cycle(s),
         );
       }
     }
@@ -807,7 +813,7 @@ class _ChartPainter extends CustomPainter {
   void _lines(Canvas canvas, DataChart spec) {
     final markers = spec.labels.length <= 24;
     for (final (s, series) in spec.series.indexed) {
-      final color = chart.colors.chart[s];
+      final color = chart.colors.chart.cycle(s);
       final path = Path();
       for (final (i, v) in series.values.indexed) {
         final p = Offset(chart.sx(i.toDouble()), chart.sy(v.$2));
@@ -832,7 +838,7 @@ class _ChartPainter extends CustomPainter {
         _dot(
           canvas,
           Offset(chart.sx(p.$1), chart.sy(p.$2)),
-          chart.colors.chart[s],
+          chart.colors.chart.cycle(s),
           4,
         );
       }
@@ -864,7 +870,7 @@ class _ChartPainter extends CustomPainter {
         start,
         sweep,
         true,
-        Paint()..color = chart.colors.chart[i],
+        Paint()..color = chart.colors.chart.cycle(i),
       );
       start += sweep;
     }
@@ -919,9 +925,9 @@ class _ProbePainter extends CustomPainter {
         rows.add((null, 'x = ${_value(x)}'));
         for (final (i, f) in spec.functions.indexed) {
           final y = f(x);
-          rows.add((c.chart[i], '${spec.sources[i]} = ${_value(y)}'));
+          rows.add((c.chart.cycle(i), '${spec.sources[i]} = ${_value(y)}'));
           if (y.isFinite && y >= chart.yMin && y <= chart.yMax) {
-            _ring(canvas, Offset(at.dx, chart.sy(y)), c.chart[i]);
+            _ring(canvas, Offset(at.dx, chart.sy(y)), c.chart.cycle(i));
           }
         }
         anchor = Offset(at.dx, chart.plot.top);
@@ -936,7 +942,7 @@ class _ProbePainter extends CustomPainter {
           acc += s.share * 2 * math.pi;
           if (angle <= acc) {
             rows.add((
-              c.chart[i],
+              c.chart.cycle(i),
               '${s.label}: ${_value(s.value)} · ${_percent(s.share)}',
             ));
             break;
@@ -958,9 +964,9 @@ class _ProbePainter extends CustomPainter {
         if (best == null) return;
         final (s, p, i) = best;
         final point = Offset(chart.sx(p.$1), chart.sy(p.$2));
-        _ring(canvas, point, c.chart[i]);
+        _ring(canvas, point, c.chart.cycle(i));
         rows.add((
-          c.chart[i],
+          c.chart.cycle(i),
           '${s.name.isEmpty ? '' : '${s.name}: '}(${_value(p.$1)}, ${_value(p.$2)})',
         ));
         anchor = point;
@@ -976,11 +982,11 @@ class _ProbePainter extends CustomPainter {
         for (final (k, s) in series.indexed) {
           final v = s.values[i].$2;
           rows.add((
-            c.chart[k],
+            c.chart.cycle(k),
             '${s.name.isEmpty ? '' : '${s.name}: '}${_value(v)}',
           ));
           if (spec.type == ChartType.line) {
-            _ring(canvas, Offset(x, chart.sy(v)), c.chart[k]);
+            _ring(canvas, Offset(x, chart.sy(v)), c.chart.cycle(k));
           }
         }
         anchor = Offset(x, chart.plot.top);

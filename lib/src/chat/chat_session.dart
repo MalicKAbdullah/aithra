@@ -16,6 +16,7 @@ import '../memory/recall_index.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
 import '../share/shared_item.dart';
+import 'chart_repair.dart';
 import 'chat_export.dart';
 import 'chat_models.dart';
 import 'chat_titler.dart';
@@ -808,7 +809,14 @@ class ChatSession extends ChangeNotifier {
       final asked = history.lastWhere((m) => m.role == Role.user);
       _reportFailures(
         replySeq,
-        _afterReply(conv.id, replySeq, history, asked.content, text),
+        _afterReply(
+          conv.id,
+          replySeq,
+          history,
+          asked.content,
+          text,
+          replyId: saved['id']! as int,
+        ),
       );
       return true;
     } catch (e) {
@@ -900,9 +908,11 @@ class ChatSession extends ChangeNotifier {
     int replySeq,
     List<ChatMessage> history,
     String asked,
-    String reply,
-  ) async {
+    String reply, {
+    required int replyId,
+  }) async {
     final run = _assistant.engine.backgroundRun();
+    await _repairCharts(run, replyId);
     final firstUser = history.where((m) => m.role == Role.user).toList();
     if (firstUser.length == 1 && history.first.seq == 0) {
       final provisional = titleFrom(firstUser.single.content);
@@ -927,6 +937,46 @@ class ChatSession extends ChangeNotifier {
     }
     await _keeper.catchUp(run);
     if (!run.preempted) _recallIndex.indexInBackground();
+  }
+
+  /// Has the model fix each chart in the reply [replyId] that cannot be
+  /// drawn, replacing the fence in the stored reply with the corrected spec
+  /// once it parses. A chart whose repair fails stays as written and shows
+  /// the code with the parser's reason.
+  Future<void> _repairCharts(BackgroundRun run, int replyId) async {
+    final index = _messages.indexWhere((m) => m.id == replyId);
+    if (index < 0) return;
+    var content = _messages[index].content;
+    var changed = false;
+    for (final chart in ChartRepair.broken(content)) {
+      final raw = await run.generate(ChartRepair.prompt(chart));
+      if (raw == null) break;
+      final fixed = ChartRepair.corrected(chart.language, raw);
+      if (fixed == null || !content.contains(chart.source)) continue;
+      content = content.replaceFirst(chart.source, fixed);
+      changed = true;
+    }
+    if (!changed || _disposed) return;
+    final current = _messages.indexWhere((m) => m.id == replyId);
+    if (current < 0) return;
+    final m = _messages[current];
+    await _native.dbUpdateMessage(
+      replyId,
+      content,
+      jsonEncode(m.stats!.toJson()),
+    );
+    _messages[current] = ChatMessage(
+      id: m.id,
+      seq: m.seq,
+      role: m.role,
+      content: content,
+      imageIds: m.imageIds,
+      created: m.created,
+      stats: m.stats,
+      version: m.version,
+      versionCount: m.versionCount,
+    );
+    notifyListeners();
   }
 
   /// Token counts for [history] and [system] under [spec], and a [cost]

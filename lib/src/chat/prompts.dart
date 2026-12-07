@@ -8,14 +8,23 @@ enum PromptTier {
   compact,
 }
 
+/// The format of a chart fence, for the model: in the system prompt and in
+/// the request to fix a spec that could not be drawn.
+const String chartFormat =
+    'The fence language is plot or chart, never json or python. A ```plot '
+    'block graphs formulas of x, for example '
+    '{"fn":["sin(x)","x^2/4"],"x":[-6.28,6.28]}: "fn" is a formula or a '
+    'list of formulas written with * for multiplication, ^ for powers and '
+    'the functions sin cos tan exp ln log sqrt abs and the constant pi; '
+    '"x" is [min, max]. A ```chart block charts data, for example '
+    '{"type":"bar","title":"Sales","labels":["Q1","Q2"],'
+    '"series":[{"name":"2025","data":[3,5]}]}: "type" is bar, line, pie or '
+    'scatter; every series has one plain number per label (scatter data is '
+    '[x,y] pairs; a pie has one series).';
+
 const String _charts =
-    'To graph functions of x, write a ```plot block holding JSON like '
-    '{"fn":["sin(x)","x^2/4"],"x":[-6.28,6.28]}. To chart data, write a '
-    '```chart block like {"type":"bar","title":"Sales","labels":["Q1","Q2"],'
-    '"series":[{"name":"2025","data":[3,5]}]}; type is bar, line, pie or '
-    'scatter (scatter data is [x,y] pairs). Chart only when asked or when '
-    'numbers read far better as a picture, and only numbers you were given '
-    'or computed.';
+    '$chartFormat Chart only when asked or when numbers read far better as '
+    'a picture, and only numbers you were given or computed.';
 
 /// The rule for what Aithra knows about the user, in every variant.
 const String useQuietly =
@@ -137,7 +146,8 @@ const String _compactTail =
     '- Short follow-ups refer to the conversation so far.\n'
     '- To graph functions write a ```plot block: {"fn":["x^2"],"x":[-5,5]}. '
     'To chart data write a ```chart block: {"type":"bar","labels":["A","B"],'
-    '"series":[{"name":"S","data":[1,2]}]}.\n'
+    '"series":[{"name":"S","data":[1,2]}]} (type bar, line, pie or scatter; '
+    'one plain number per label). Fence language: plot or chart only.\n'
     '- $useQuietly';
 
 /// The sentence that replaces "Treat the user as an adult and answer
