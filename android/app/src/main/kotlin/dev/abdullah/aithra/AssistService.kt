@@ -72,7 +72,15 @@ class AithraSession(private val service: Context) : VoiceInteractionSession(serv
 
     override fun onHandleAssist(state: AssistState) {
         // The system calls this once per visible activity (split screen,
-        // picture-in-picture); the sheet opens when the last has arrived.
+        // picture-in-picture); the sheet opens when the last has arrived. A
+        // count of 0 means no activity shares its content (assist data off
+        // in system settings, or a secure window): there is no screen text.
+        if (state.count == 0) {
+            AssistHandoff.screenText = ""
+            awaitingAssist = false
+            openSheetIfReady()
+            return
+        }
         if (assistPieces.size != state.count) assistPieces = arrayOfNulls(state.count)
         assistPieces[state.index] = state.assistStructure?.let(::screenText).orEmpty()
         if (assistPieces.any { it == null }) return
