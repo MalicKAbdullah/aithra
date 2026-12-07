@@ -1,52 +1,102 @@
-# Aithra
+<div align="center">
 
-A private AI assistant for Android that runs entirely on the phone. Part of
-the Offlyne family.
+<img src="docs/icon.png" width="112" alt="Aithra icon"/>
 
-- **Chat** with streaming Markdown replies, conversation list (search by
-  title, or by meaning with Memory across chats; pin, rename, delete),
-  stop, regenerate, edit last message, copy/share. The model names each
-  new chat.
-- **Images** from the system photo picker or camera, answered by Gemma 4.
-- **Voice**: dictation with Android's on-device `SpeechRecognizer`, and a
-  hands-free voice mode that answers with Android `TextToSpeech`.
-- **Memory**: per-chat summaries when a conversation outgrows the model's
-  context (measured in real tokens), memory suggestions the model finds in
-  what you write, a Memories screen of saved facts, and optional
-  **Memory across chats**: semantic recall from other chats with
-  EmbeddingGemma 300M through llama.cpp.
-- **Auto-calibration**: after a model downloads, Aithra tests each backend
-  (GPU, GPU FP32, CPU, NPU, llama.cpp threads) for correctness and speed and
-  uses the fastest correct one. Results: Settings → Performance.
+# Aithra: a private AI assistant that runs offline on your phone
 
-## Engines
+**Chat, talk, ask about photos and documents, and draw charts, all on your Android phone.
+No cloud, no account, and nothing you type ever leaves the device.**
 
-| Runtime | Version | Used for |
-|---|---|---|
-| LiteRT-LM (`com.google.ai.edge.litertlm:litertlm-android`) | 0.19.1 | `.litertlm` models: Gemma 4 E2B/E4B on CPU/GPU, Tensor NPU builds |
-| LiteRT NPU runtime (`litert-npu-runtime-google-tensor`) | 2.3.2 | Google Tensor NPU dispatch library |
-| llama.cpp (CMake FetchContent, tag) | b11935 | `.gguf` chat models on the CPU (arm64, dotprod + i8mm) and EmbeddingGemma embeddings |
+[![Download APK](https://img.shields.io/github/v/release/MalicKAbdullah/aithra?label=Download%20APK&style=for-the-badge&color=C2410C)](https://github.com/MalicKAbdullah/aithra/releases/latest)
+[![Offlyne store](https://img.shields.io/badge/Offlyne-store-FF9A5C?style=for-the-badge)](https://offlyne-store.vercel.app/aithra)
+[![License: MIT](https://img.shields.io/badge/license-MIT-34d399?style=for-the-badge)](LICENSE)
+
+</div>
+
+Aithra runs a large language model **directly on your phone**: Google's Gemma 4, or any GGUF model you bring.
+You download the model once, and from then on it works in flight mode. Your chats, photos, documents and
+memories stay encrypted on the device. It's part of [Offlyne](https://offlyne-store.vercel.app), a family of
+privacy-first apps that work without the internet.
+
+## Why Aithra
+
+- **Fully offline.** Your questions are answered on the phone's CPU, GPU or NPU. The only network access
+  is a model download, and only when you tap it. You can also import the model from a file and never go online.
+- **Fast.** On first launch, Aithra tests every way to run the model on your phone, checks each one gives
+  correct answers, and keeps the fastest.
+- **Bring your own model.** Import any `.gguf` (llama.cpp) or `.litertlm` (LiteRT-LM) file. Aithra checks the
+  file, reads the model's details, warns you if it won't fit in your phone's memory, and sizes the context to
+  the RAM you have free.
+- **Private by design.** Every message, image, document and memory is encrypted with AES-256-GCM, under a key
+  held in the Android Keystore. There's no account, no analytics and no cloud backup, and you can add an app lock.
+
+## Speed on a real phone
+
+Measured by Aithra's built-in benchmark on a **Google Pixel 8** (Tensor G3, 8 GB) running Gemma 4 E2B,
+with a ~500-token prompt and 128 generated tokens:
+
+| Backend | First word | Reading speed (prefill) | Writing speed (decode) | Peak RAM |
+|---|---|---|---|---|
+| **GPU** ★ | **1.45 s** | **367 tok/s** | **15.0 tok/s** | 2.4 GB |
+| GPU (FP32) | 3.00 s | 181 tok/s | 11.2 tok/s | 3.1 GB |
+| CPU | 4.22 s | 119 tok/s | 9.7 tok/s | 1.8 GB |
+
+★ The backend Aithra picked automatically: it was the fastest one that answered every check correctly.
+Run the same benchmark on your own phone under **Settings → Performance**.
+
+## What it can do
+
+| | |
+|---|---|
+| 💬 **Chat** | Replies stream as they're written, with formatted text, tables, code highlighting and LaTeX math. You can stop, regenerate, edit and branch a conversation, and copy a reply as Markdown or plain text. |
+| 📊 **Charts and graphs** | Ask it to plot `sin(x)` or chart your numbers, and it draws bar, line, pie and scatter charts right in the reply. You can copy the data straight into a spreadsheet. |
+| 📄 **Documents** | Attach a PDF, Word or text file, or share one to Aithra. Answers cite the page they came from, like `[report.pdf · p.3]`, and scanned pages are read by the vision model. |
+| 🖼️ **Photos** | Ask about a picture from your gallery or camera. Gemma 4 sees it on the device. |
+| 🎙️ **Voice** | Dictate with live text, or have a hands-free voice conversation that you can interrupt mid-reply. There's also a Quick Settings tile. |
+| 🧠 **Memory** | Aithra keeps a short profile of what matters to you, uses it only when a question depends on it, and recalls past chats by meaning. You can view, edit and delete every memory. |
+| ✨ **Ask from anywhere** | Select text in any app and choose **Ask Aithra**, or share text, images and files to it. |
+| 🎯 **Direct mode** | Frank, complete answers without the hedging, for adults who want them. |
+
+## Models
+
+| Model | Size | Runs on | Notes |
+|---|---|---|---|
+| Gemma 4 E2B | 2.6 GB | GPU / CPU | Recommended for most phones; understands images |
+| Gemma 4 E4B | 3.7 GB | GPU / CPU | Smarter, for phones with more RAM; understands images |
+| Gemma 3 1B (Tensor NPU) | 0.9 GB | Pixel 8 NPU | Experimental |
+| Qwen 3.5 2B, Gemma 3 1B (GGUF) | 0.7–1.2 GB | CPU (llama.cpp) | Experimental |
+| Your own `.gguf` / `.litertlm` | any | CPU / GPU | Import from a file |
+| EmbeddingGemma 300M | 0.3 GB | CPU | Optional: powers memory across chats and document search |
+
+Downloads come from pinned Hugging Face revisions and are checked against their SHA-256 hashes.
+
+## Install
+
+Download `aithra-<version>-arm64-v8a.apk` from the [latest release](https://github.com/MalicKAbdullah/aithra/releases/latest),
+or get it from the [Offlyne store](https://offlyne-store.vercel.app/aithra). You need Android 12 or newer on an
+arm64 phone, plus about 3 GB of free storage for the recommended model.
 
 ## Privacy
 
-The only network access is downloading model files from Hugging Face through
-Android's DownloadManager. Chats, images and message embeddings live in
-SQLite, with every text, image and vector AES-256-GCM encrypted; title
-search uses keyed HMACs of word prefixes. Settings and
-memories are core_crypto vault files. The data key is held by core_storage
-(Android Keystore). App lock is core_lock. Cloud backup is disabled.
+The only network request Aithra ever makes is downloading a model file you chose. Chats, images, documents
+and their search index live in an encrypted SQLite database, and settings and memories are encrypted vault
+files. Android cloud backup is turned off for the app.
+See the [privacy page](https://offlyne-store.vercel.app/aithra/privacy) for each permission and why it's needed.
 
-## Build
+## Under the hood
+
+Aithra is built with Flutter and Kotlin. It uses [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) 0.19.1
+for Gemma on the GPU, CPU and Tensor NPU, and [llama.cpp](https://github.com/ggml-org/llama.cpp) b11935 for GGUF
+models (arm64 with dotprod and i8mm). The shared encryption and storage code comes from
+[secure-suite-core](https://github.com/MalicKAbdullah/secure-suite-core).
 
 ```sh
 flutter pub get
 flutter build apk --release --target-platform android-arm64
 ```
 
-Releases: push a `v*` tag; `.github/workflows/release.yml` builds
-`aithra-<version>-arm64-v8a.apk`, signed when the `KEYSTORE_BASE64`,
-`KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets exist.
+Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
