@@ -133,7 +133,10 @@ class ModelSpec {
     this.sampling = Sampling.gemma,
     this.thinks = false,
     this.kvBytesPerToken,
-  });
+  }) : assert(
+         sha256 == null || kvBytesPerToken != null,
+         'A catalog model states what its cache costs.',
+       );
 
   final String id;
   final String name;
@@ -174,8 +177,13 @@ class ModelSpec {
   /// read from the file), offered as "Think longer".
   final bool thinks;
 
-  /// Bytes the key and value caches take per token, where known: used to
-  /// judge whether the model fits the phone's free memory.
+  /// Bytes the key and value caches take per token: used to judge whether
+  /// the model fits the phone's free memory. Every catalog model states it,
+  /// as layers × key-value heads × head size × 2 (key and value) × 2 bytes
+  /// (the 16-bit cache llama.cpp allocates by default), from the model's
+  /// published config; only layers with attention count (Qwen 3.5 keeps a
+  /// fixed-size state for its linear-attention layers). Null only for an
+  /// imported file that does not say (a LiteRT-LM bundle).
   final int? kvBytesPerToken;
 
   /// This model as the file on the phone describes it: its real context
@@ -308,6 +316,7 @@ const List<ModelSpec> catalog = [
     contextTokens: 4096,
     fixedContext: true,
     experimental: true,
+    kvBytesPerToken: 26 * 1 * 256 * 2 * 2,
   ),
   ModelSpec(
     id: 'qwen35-2b-q4',
@@ -324,6 +333,7 @@ const List<ModelSpec> catalog = [
     contextTokens: 4096,
     experimental: true,
     sampling: Sampling.qwen,
+    kvBytesPerToken: 6 * 2 * 256 * 2 * 2,
   ),
   ModelSpec(
     id: 'gemma3-1b-q4',
@@ -339,6 +349,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    kvBytesPerToken: 26 * 1 * 256 * 2 * 2,
   ),
   ModelSpec(
     id: 'llama32-1b-q4',
@@ -354,6 +365,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    kvBytesPerToken: 16 * 8 * 64 * 2 * 2,
   ),
   ModelSpec(
     id: 'llama32-3b-q4',
@@ -369,6 +381,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    kvBytesPerToken: 28 * 8 * 128 * 2 * 2,
   ),
   ModelSpec(
     id: 'qwen3-1p7b-q4',
@@ -385,6 +398,7 @@ const List<ModelSpec> catalog = [
     contextTokens: 4096,
     experimental: true,
     sampling: Sampling.qwen,
+    kvBytesPerToken: 28 * 8 * 128 * 2 * 2,
   ),
   ModelSpec(
     id: 'qwen3-4b-q4',
@@ -401,6 +415,7 @@ const List<ModelSpec> catalog = [
     contextTokens: 4096,
     experimental: true,
     sampling: Sampling.qwen,
+    kvBytesPerToken: 36 * 8 * 128 * 2 * 2,
   ),
   ModelSpec(
     id: 'phi4-mini-q4km',
@@ -416,6 +431,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    kvBytesPerToken: 32 * 8 * 128 * 2 * 2,
   ),
   ModelSpec(
     id: 'smollm3-3b-q4',
@@ -431,6 +447,7 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    kvBytesPerToken: 36 * 4 * 128 * 2 * 2,
   ),
 ];
 
@@ -452,4 +469,5 @@ const ModelSpec embeddingModel = ModelSpec(
   vision: false,
   contextTokens: 2048,
   kind: ModelKind.embedding,
+  kvBytesPerToken: 24 * 1 * 256 * 2 * 2,
 );

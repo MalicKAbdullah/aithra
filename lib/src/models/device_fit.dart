@@ -10,11 +10,11 @@ bool exceedsRam(int fileBytes, int ramMb) =>
     fileBytes > ramMb * 1024 * 1024 * ramWarnShare;
 
 /// Bytes [m] needs resident to run: its weights and the key and value
-/// caches of its context; null when the catalog does not know the cache
-/// cost, so its footprint cannot be judged.
-int? residentBytes(ModelSpec m) => switch (m.kvBytesPerToken) {
+/// caches of its context. An imported LiteRT-LM bundle does not say what
+/// its cache costs: its weights are all that can be counted.
+int residentBytes(ModelSpec m) => switch (m.kvBytesPerToken) {
   final kv? => m.sizeBytes + kv * m.contextTokens,
-  null => null,
+  null => m.sizeBytes,
 };
 
 /// The catalog chat model to offer first on a phone with [totalRamMb] of
@@ -69,11 +69,10 @@ enum Fit {
   tooBig,
 }
 
-/// [m]'s fit on a phone with [totalRamMb] of RAM, [availRamMb] of it free:
-/// by its [residentBytes] when the catalog knows its cache cost, by its file
-/// size otherwise.
+/// [m]'s fit on a phone with [totalRamMb] of RAM, [availRamMb] of it free,
+/// by its [residentBytes].
 Fit fitFor(ModelSpec m, {required int totalRamMb, required int availRamMb}) {
-  final bytes = residentBytes(m) ?? m.sizeBytes;
+  final bytes = residentBytes(m);
   if (exceedsRam(bytes, totalRamMb)) return Fit.tooBig;
   return bytes <= availRamMb * 1024 * 1024 ? Fit.comfortable : Fit.tight;
 }

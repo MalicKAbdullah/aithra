@@ -387,7 +387,12 @@ class NativeChannels(
                 }
             }
             "tool.providers" -> onIo(result) { toolProviders.discover() }
+            "tool.providerPackages" -> onIo(result) { toolProviders.packages() }
             "tool.providerTools" -> onIo(result) { toolProviders.listTools(call.argument<String>("package")!!) }
+            "tool.providerCancel" -> {
+                toolProviders.cancelAll()
+                result.success(null)
+            }
             "tool.providerCall" -> onIo(result) {
                 toolProviders.call(
                     call.argument<String>("package")!!,

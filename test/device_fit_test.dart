@@ -16,7 +16,7 @@ void main() {
 
     test('the weights and the cache both count', () {
       final e4b = catalog.firstWhere((m) => m.id == 'gemma4-e4b');
-      final fits = (residentBytes(e4b)! / (1024 * 1024)).ceil();
+      final fits = (residentBytes(e4b) / (1024 * 1024)).ceil();
       expect(pick(fits)!.id, 'gemma4-e4b');
       expect(pick(fits - 1)!.id, 'gemma4-e2b');
     });
@@ -45,6 +45,13 @@ void main() {
         }
       }
     });
+  });
+
+  test('every catalog model states what its cache costs', () {
+    for (final m in catalog) {
+      expect(m.kvBytesPerToken, isNotNull, reason: m.id);
+    }
+    expect(embeddingModel.kvBytesPerToken, isNotNull);
   });
 
   group('imported context is sized to the file and the free memory', () {
@@ -202,11 +209,22 @@ void main() {
       );
     });
 
-    test('a model whose cache cost is unknown is judged by its file', () {
-      final llama = byId('llama32-1b-q4');
-      expect(llama.kvBytesPerToken, isNull);
+    test('an imported bundle that does not state its cache is judged by '
+        'its file', () {
+      final bundle = ModelSpec.imported(
+        'x.litertlm',
+        700 * 1024 * 1024,
+        facts: const ModelFacts(
+          maxContextTokens: 4096,
+          dynamicContext: true,
+          thinks: false,
+          sampling: null,
+        ),
+      );
+      expect(bundle.kvBytesPerToken, isNull);
+      expect(residentBytes(bundle), bundle.sizeBytes);
       expect(
-        fitFor(llama, totalRamMb: 8 * 1024, availRamMb: 2 * 1024),
+        fitFor(bundle, totalRamMb: 8 * 1024, availRamMb: 2 * 1024),
         Fit.comfortable,
       );
     });

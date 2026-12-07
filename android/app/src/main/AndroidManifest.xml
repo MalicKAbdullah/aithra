@@ -13,11 +13,14 @@
     <!-- Asked for at the first use of the tool that needs it. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- Apps that offer tools to Aithra protect their service with this
-         (see docs/tools.md); Aithra holds it to bind to them. -->
+    <!-- Lists Aithra under Do Not Disturb access, which the DND tool needs. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Defined here only. Apps that offer tools to Aithra name it on their
+         service (docs/tools.md) without declaring it, so Aithra's signature
+         is what lets a caller through. -->
     <permission
         android:name="dev.abdullah.aithra.permission.PROVIDE_TOOLS"
-        android:protectionLevel="normal" />
+        android:protectionLevel="signature" />
     <uses-permission android:name="dev.abdullah.aithra.permission.PROVIDE_TOOLS" />
     <!-- Tapping the Ask sheet's "Reply ready" brings back the app it sits over. -->
     <uses-permission android:name="android.permission.REORDER_TASKS" />
