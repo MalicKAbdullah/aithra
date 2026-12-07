@@ -138,6 +138,7 @@ class FakeNative extends NativeBridge {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) {
     lastRequest = requestId;
     // Never completes: the reply stays mid-stream for the screenshot.

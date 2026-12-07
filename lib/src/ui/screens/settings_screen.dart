@@ -9,6 +9,7 @@ import '../../voice/speech_service.dart';
 import '../aithra_type.dart';
 import '../widgets/direct_intro.dart';
 import '../widgets/section_label.dart';
+import 'actions_screen.dart';
 import 'custom_instructions_screen.dart';
 import 'memories_screen.dart';
 import 'models_screen.dart';
@@ -118,6 +119,29 @@ class SettingsScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SectionLabel('Actions'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [
+              ListenableBuilder(
+                listenable: s.settings,
+                builder: (context, _) => SettingsTile(
+                  icon: Icons.touch_app_outlined,
+                  title: 'Actions',
+                  subtitle: s.settings.actionsEnabled
+                      ? 'Alarms, calendar, apps and more, with your tap'
+                      : 'Off · Aithra only answers',
+                  onTap: () => _push(context, const ActionsScreen()),
+                  trailing: Switch(
+                    value: s.settings.actionsEnabled,
+                    onChanged: (v) =>
+                        s.settings.update((x) => x.actionsEnabled = v),
+                  ),
+                ),
+              ),
+              const _AssistantSetting(),
+            ],
+          ),
           const SectionLabel('Shortcuts'),
           RowGroup(
             separatorIndent: _indent,
@@ -206,6 +230,56 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Whether Aithra is the phone's digital assistant, and the way to the
+/// system picker (long-press power or a corner swipe opens it).
+class _AssistantSetting extends StatefulWidget {
+  const _AssistantSetting();
+
+  @override
+  State<_AssistantSetting> createState() => _AssistantSettingState();
+}
+
+class _AssistantSettingState extends State<_AssistantSetting>
+    with WidgetsBindingObserver {
+  late Future<bool> _isDefault = context.services.native.assistIsDefault();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Back from the system picker.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      setState(() => _isDefault = context.services.native.assistIsDefault());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _isDefault,
+    builder: (context, snap) => SettingsTile(
+      icon: Icons.assistant_outlined,
+      title: 'Default assistant',
+      subtitle: snap.data == true
+          ? 'Aithra is your assistant: long-press power or swipe from a '
+                'corner to ask about the screen'
+          : 'Make Aithra the assistant that opens on long-press power or a '
+                'corner swipe, and can read the screen you ask from. '
+                'Everything stays on this phone.',
+      onTap: context.services.native.assistOpenSettings,
+    ),
+  );
 }
 
 /// [text] on one line, for a settings subtitle.

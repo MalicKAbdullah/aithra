@@ -41,7 +41,7 @@ import javax.crypto.spec.SecretKeySpec
  * (`arch = 0`). Every read of the conversation sees only `arch = 0`; the
  * user message's `version` is its ord among its branches, like a reply's.
  */
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8) {
     private companion object {
         /** SQLite's limit on bound variables in one statement on older Android versions. */
         const val SQLITE_VARIABLES = 500
@@ -81,6 +81,42 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
         addFindPrivateAndVersions(db)
         DocumentStore.createTables(db)
         addDirectBranchesAndPassageTerms(db)
+        createActions(db)
+    }
+
+    /**
+     * Version 8: the tool calls a reply made, with their cards' state
+     * (sealed JSON), by message and position.
+     */
+    private fun createActions(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE actions(msg_id INTEGER NOT NULL, ord INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(msg_id, ord))")
+    }
+
+    /** Replaces the tool calls stored for [msgId] with [calls] (JSON). */
+    fun putActions(msgId: Long, calls: List<String>) {
+        writableDatabase.transaction {
+            delete("actions", "msg_id = ?", arrayOf(msgId.toString()))
+            calls.forEachIndexed { ord, json ->
+                insertOrThrow("actions", null, ContentValues().apply {
+                    put("msg_id", msgId)
+                    put("ord", ord)
+                    put("data", sealText(json))
+                })
+            }
+        }
+    }
+
+    fun updateAction(msgId: Long, ord: Int, json: String) {
+        writableDatabase.update("actions", ContentValues().apply { put("data", sealText(json)) }, "msg_id = ? AND ord = ?", arrayOf(msgId.toString(), ord.toString()))
+    }
+
+    /** Every tool call of [convId]'s live messages: `msgId`, `ord`, `data`. */
+    fun actions(convId: String): List<Map<String, Any?>> = readableDatabase.rawQuery(
+        "SELECT a.msg_id, a.ord, a.data FROM actions a JOIN messages m ON m.id = a.msg_id " +
+            "WHERE m.conv_id = ? AND m.arch = 0 ORDER BY a.msg_id, a.ord",
+        arrayOf(convId),
+    ).use { c ->
+        buildList { while (c.moveToNext()) add(mapOf("msgId" to c.getLong(0), "ord" to c.getInt(1), "data" to openText(c.getBlob(2)))) }
     }
 
     /**
@@ -161,6 +197,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
             addBranchOwners(db)
             createRecallNull(db)
         }
+        if (oldVersion < 8) createActions(db)
     }
 
     /** What unrelated messages score for each embedding model (see [Relatedness]). */
@@ -338,6 +375,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
             delete("title_terms", "conv_id = ?", arrayOf(id))
             delete("vectors", "conv_id = ?", arrayOf(id))
             execSQL("DELETE FROM message_terms WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ?)", arrayOf(id))
+            execSQL("DELETE FROM actions WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ?)", arrayOf(id))
             delete("message_versions", "conv_id = ?", arrayOf(id))
             delete("branches", "conv_id = ?", arrayOf(id))
             delete("messages", "conv_id = ?", arrayOf(id))
@@ -483,6 +521,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
             for ((id, images) in ids) {
                 delete("vectors", "msg_id = ?", arrayOf(id.toString()))
                 delete("citations", "msg_id = ?", arrayOf(id.toString()))
+                delete("actions", "msg_id = ?", arrayOf(id.toString()))
                 delete("message_terms", "msg_id = ?", arrayOf(id.toString()))
                 images.split(',').filter { it.isNotEmpty() && it !in keepImages }
                     .forEach { delete("media", "id = ?", arrayOf(it)) }
