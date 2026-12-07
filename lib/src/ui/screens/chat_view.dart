@@ -15,6 +15,7 @@ import '../aithra_type.dart';
 import '../widgets/composer.dart';
 import '../widgets/file_chip.dart';
 import '../widgets/composer_attach.dart';
+import '../widgets/library_toggle.dart';
 import '../widgets/find_bar.dart';
 import '../widgets/greeting.dart';
 import '../widgets/action_card.dart';
@@ -263,6 +264,7 @@ class _ChatViewState extends State<ChatView> {
                   speech: s.speech,
                   busy: _session.busy,
                   direct: _session.direct,
+                  header: LibraryToggle(session: _session),
                   onSend: () {
                     final editing = _editing;
                     if (_composer.editing && editing != null) {

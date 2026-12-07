@@ -81,6 +81,9 @@ class DocPreparer extends ChangeNotifier {
         );
   }
 
+  /// Completes once every document prepared so far is done.
+  Future<void> get idle => _work;
+
   /// Stops preparing [id], a document the user removed.
   void drop(String id) {
     if (progress.remove(id) == null) return;
@@ -108,6 +111,9 @@ class DocPreparer extends ChangeNotifier {
     } on StateError catch (e) {
       failures[doc.id] = e.message;
     } finally {
+      // Out of _seen too: what it could not finish (no embedding model yet)
+      // is prepared again when asked, once the model is on the phone.
+      _seen.remove(doc.id);
       _dropped.remove(doc.id);
       progress.remove(doc.id);
       notifyListeners();

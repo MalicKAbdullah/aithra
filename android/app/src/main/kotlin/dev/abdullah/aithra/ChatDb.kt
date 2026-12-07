@@ -55,6 +55,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
     }
 
     val documents = DocumentStore(this)
+    val library = LibraryStore(this)
 
     private var key: SecretKeySpec? = null
     private var termKey: SecretKeySpec? = null
@@ -82,6 +83,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         DocumentStore.createTables(db)
         addDirectBranchesAndPassageTerms(db)
         createActions(db)
+        addLibrary(db)
     }
 
     /**
@@ -117,6 +119,15 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         arrayOf(convId),
     ).use { c ->
         buildList { while (c.moveToNext()) add(mapOf("msgId" to c.getLong(0), "ord" to c.getInt(1), "data" to openText(c.getBlob(2)))) }
+    }
+
+    /**
+     * Version 8: library folders, and per chat whether its replies also
+     * search the library (off for existing chats).
+     */
+    private fun addLibrary(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE conversations ADD COLUMN search_library INTEGER NOT NULL DEFAULT 0")
+        LibraryStore.createTables(db)
     }
 
     /**
@@ -197,7 +208,10 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
             addBranchOwners(db)
             createRecallNull(db)
         }
-        if (oldVersion < 8) createActions(db)
+        if (oldVersion < 8) {
+            createActions(db)
+            addLibrary(db)
+        }
     }
 
     /** What unrelated messages score for each embedding model (see [Relatedness]). */
@@ -299,6 +313,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         "previewRole" to c.getString(11),
         "private" to (c.getInt(12) == 1),
         "direct" to (c.getInt(13) == 1),
+        "searchLibrary" to (c.getInt(14) == 1),
     )
 
     // The latest message rides along for the list preview; the
@@ -307,7 +322,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         "id, title, created, updated, pinned, summary, summarized_upto, draft, scroll, message_count, " +
             "(SELECT content FROM messages m WHERE m.conv_id = conversations.id AND m.arch = 0 ORDER BY m.seq DESC LIMIT 1), " +
             "(SELECT role FROM messages m WHERE m.conv_id = conversations.id AND m.arch = 0 ORDER BY m.seq DESC LIMIT 1), " +
-            "private, direct"
+            "private, direct, search_library"
 
     /** Pinned first, then most recently updated. */
     fun listConversations(offset: Int, limit: Int): List<Map<String, Any?>> =
@@ -320,7 +335,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         readableDatabase.rawQuery("SELECT $conversationColumns FROM conversations WHERE id = ?", arrayOf(id))
             .use { c -> if (c.moveToFirst()) conversationRow(c) else null }
 
-    fun createConversation(id: String, title: String, now: Long, private: Boolean, direct: Boolean) {
+    fun createConversation(id: String, title: String, now: Long, private: Boolean, direct: Boolean, searchLibrary: Boolean = false) {
         writableDatabase.transaction {
             insertOrThrow("conversations", null, ContentValues().apply {
                 put("id", id)
@@ -329,6 +344,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
                 put("updated", now)
                 put("private", if (private) 1 else 0)
                 put("direct", if (direct) 1 else 0)
+                put("search_library", if (searchLibrary) 1 else 0)
             })
             indexTitle(this, id, title)
         }
@@ -354,6 +370,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
             }
             fields["scroll"]?.let { values.put("scroll", (it as Number).toDouble()) }
             fields["direct"]?.let { values.put("direct", if (it as Boolean) 1 else 0) }
+            fields["searchLibrary"]?.let { values.put("search_library", if (it as Boolean) 1 else 0) }
             fields["private"]?.let {
                 values.put("private", if (it as Boolean) 1 else 0)
                 // Recall reads only stored vectors, so a chat made private

@@ -261,12 +261,14 @@ class NativeBridge {
     int now, {
     bool private = false,
     bool direct = false,
+    bool searchLibrary = false,
   }) => _channel.invokeMethod('db.createConversation', {
     'id': id,
     'title': title,
     'now': now,
     'private': private,
     'direct': direct,
+    'searchLibrary': searchLibrary,
   });
 
   /// Stores [calls] (JSON of each `ToolRun`) as the tool calls of message
@@ -601,9 +603,96 @@ class NativeBridge {
         'cites': cites,
       });
 
-  /// Every citation in [convId]: `msgId`, `docId`, `ord`, `page`, `name`.
+  /// Every citation in [convId]: `msgId`, `docId`, `ord`, `page`, `name`,
+  /// `inLibrary`.
   Future<List<Map<String, Object?>>> citations(String convId) =>
       _rows('doc.citations', {'convId': convId});
+
+  // -- Library (LibraryStore.kt) -------------------------------------------
+
+  /// Asks the user for a folder (Android's folder picker) and adds it to
+  /// the library; its id, or null when the picker was dismissed.
+  Future<String?> pickLibraryFolder() =>
+      _channel.invokeMethod<String>('library.pickFolder');
+
+  /// The folders with their file counts: `id`, `name`, `scanned`, `error`,
+  /// `files`, `indexed`, `pending`, `failed`, `skipped`, `unembedded`.
+  Future<List<Map<String, Object?>>> libraryFolders() =>
+      _rows('library.folders', const {});
+
+  /// One page of a folder's files (`name`, `state`, `error`, `size`,
+  /// `modified`), those in [state] when given.
+  Future<List<Map<String, Object?>>> libraryFiles(
+    String folderId, {
+    String? state,
+    required int offset,
+    required int limit,
+  }) => _rows('library.files', {
+    'folderId': folderId,
+    'state': state,
+    'offset': offset,
+    'limit': limit,
+  });
+
+  /// Lists the folder and marks new and changed files pending (and, with
+  /// [retryFailed], failed ones too); removes files that are gone.
+  Future<({int added, int changed, int removed})> scanLibraryFolder(
+    String folderId, {
+    required bool retryFailed,
+  }) async {
+    final m = await _map('library.scan', {
+      'folderId': folderId,
+      'retryFailed': retryFailed,
+    });
+    return (
+      added: m['added']! as int,
+      changed: m['changed']! as int,
+      removed: m['removed']! as int,
+    );
+  }
+
+  /// Removes the folder and everything indexed from it.
+  Future<void> removeLibraryFolder(String folderId) =>
+      _channel.invokeMethod('library.remove', {'folderId': folderId});
+
+  /// Reads and stores the next pending file: its `name` and its `document`
+  /// (null when the file failed, was skipped or changed meanwhile); null
+  /// when no file is pending.
+  Future<Map<String, Object?>?> indexNextLibraryFile() async =>
+      _optMap(await _channel.invokeMethod<Object?>('library.indexNext'));
+
+  /// The next library document after [cursor] that still needs its scans
+  /// read or, with [withPassages], its passages embedded: `cursor` and
+  /// `document`; null at the end.
+  Future<Map<String, Object?>?> nextUnpreparedLibraryDocument(
+    int cursor, {
+    required bool withPassages,
+  }) async => _optMap(
+    await _channel.invokeMethod<Object?>('library.unprepared', {
+      'cursor': cursor,
+      'withPassages': withPassages,
+    }),
+  );
+
+  /// Library passages from position [offset] of the ranking for [query]
+  /// (by meaning with the embedding model at [modelPath], and by exact
+  /// words), each with its document's `name` and `paged`.
+  Future<List<Map<String, Object?>>> searchLibrary(
+    String? modelPath,
+    String query, {
+    required int offset,
+    required int limit,
+  }) => _rows('library.search', {
+    'modelPath': modelPath,
+    'query': query,
+    'offset': offset,
+    'limit': limit,
+  });
+
+  /// Opens a library document's file in the app that handles its type, at
+  /// [page] when that app honours one.
+  Future<void> openLibraryFile(String docId, {int page = 0}) =>
+      _channel.invokeMethod('library.open', {'docId': docId, 'page': page});
 
   // -- Inbox, notifications, languages --------------------------------------
 

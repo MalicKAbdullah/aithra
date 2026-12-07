@@ -141,8 +141,41 @@ class FakeNative extends NativeBridge with FakeReplies {
 
   @override
   Future<List<Map<String, Object?>>> documentsOf(String convId) async => [];
+
+  /// Library passages, best first, as native search would return them.
+  List<Map<String, Object?>> libraryRows = [];
+  final List<({int offset, int limit})> librarySearches = [];
+
   @override
-  Future<List<Map<String, Object?>>> citations(String convId) async => [];
+  Future<List<Map<String, Object?>>> searchLibrary(
+    String? modelPath,
+    String query, {
+    required int offset,
+    required int limit,
+  }) async {
+    librarySearches.add((offset: offset, limit: limit));
+    return libraryRows.skip(offset).take(limit).toList();
+  }
+
+  final List<Map<String, Object?>> stored = [];
+
+  @override
+  Future<void> putCitations(int msgId, List<Map<String, Object?>> cites) async {
+    for (final c in cites) {
+      final row = libraryRows.firstWhere((r) => r['docId'] == c['docId']);
+      stored.add({
+        'msgId': msgId,
+        'docId': c['docId'],
+        'ord': c['ord'] ?? 0,
+        'page': c['page'] ?? row['page'],
+        'name': row['name'],
+        'inLibrary': true,
+      });
+    }
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> citations(String convId) async => stored;
   @override
   Future<List<Map<String, Object?>>> dbActions(String convId) async => [];
 
@@ -262,6 +295,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     int now, {
     bool private = false,
     bool direct = false,
+    bool searchLibrary = false,
   }) async {
     conversations[id] = {
       'id': id,
@@ -275,6 +309,7 @@ class FakeNative extends NativeBridge with FakeReplies {
       'scroll': 0.0,
       'private': private,
       'direct': direct,
+      'searchLibrary': searchLibrary,
     };
     messages[id] = [];
   }
@@ -371,9 +406,16 @@ class FakeNative extends NativeBridge with FakeReplies {
 ModelSpec get _e2b => catalog.firstWhere((m) => m.id == 'gemma4-e2b');
 
 class Harness {
-  Harness._(this.native, this.sessions, this.store, this.memories);
+  Harness._(
+    this.native,
+    this.sessions,
+    this.store,
+    this.memories,
+    this.settings,
+  );
 
   final FakeNative native;
+  final SettingsStore settings;
   final ChatSessions sessions;
   final ChatStore store;
   final MemoryStore memories;
@@ -426,7 +468,7 @@ class Harness {
         conversation: c,
       ),
     );
-    return Harness._(native, sessions, store, memories);
+    return Harness._(native, sessions, store, memories, settings);
   }
 
   /// Lets every pending future and microtask run.
@@ -781,6 +823,77 @@ void main() {
     });
   });
 
+  group('library search', () {
+    Map<String, Object?> row(String doc, String name, int page, String text) =>
+        {
+          'docId': doc,
+          'ord': page,
+          'page': page,
+          'text': text,
+          'name': name,
+          'paged': true,
+        };
+
+    test(
+      'the toggle is saved with the chat and starts from the setting',
+      () async {
+        final h = await Harness.start();
+        final a = h.sessions.current;
+        expect(a.searchLibrary, isFalse);
+        await a.setSearchLibrary(true);
+        unawaited(a.send('Hello', const []));
+        await h.settle();
+        h.native.finish('Hi.');
+        await h.settle();
+        final id = a.conversation!.id;
+        expect((await h.info(id)).searchLibrary, isTrue);
+        await a.setSearchLibrary(false);
+        expect((await h.info(id)).searchLibrary, isFalse);
+        expect(a.searchLibrary, isFalse);
+      },
+    );
+
+    test('a new chat follows the Settings default', () async {
+      final h = await Harness.start();
+      h.settings.libraryDefault = true;
+      expect(h.sessions.current.searchLibrary, isTrue);
+    });
+
+    test('library passages join the prompt with citations and Sources, and '
+        'only while the toggle is on', () async {
+      final h = await Harness.start();
+      h.native.libraryRows = [
+        row('d1', 'handbook.pdf', 3, 'Visitors sign in at the front desk.'),
+        row('d2', 'policy.pdf', 1, 'Badges expire after thirty days.'),
+      ];
+      final a = h.sessions.current;
+      unawaited(a.send('Where do visitors sign in?', const []));
+      await h.settle();
+      expect(h.native.librarySearches, isEmpty);
+      expect(
+        h.native.replies.single.$2.last.context,
+        isNot(contains('handbook')),
+      );
+      h.native.finish('At the desk.');
+      await h.settle();
+
+      await a.setSearchLibrary(true);
+      unawaited(a.send('Where do visitors sign in?', const []));
+      await h.settle();
+      final prompt = h.native.replies.single.$2.last.context;
+      expect(prompt, contains('[handbook.pdf · p.3]'));
+      expect(prompt, contains('Visitors sign in at the front desk.'));
+      expect(prompt, contains('[policy.pdf · p.1]'));
+      h.native.finish('At the front desk [handbook.pdf · p.3].');
+      await h.settle();
+      final reply = a.messages.first;
+      final sources = a.sources[reply.id]!;
+      expect([for (final s in sources) s.name], ['handbook.pdf']);
+      expect(sources.single.inLibrary, isTrue);
+      expect(sources.single.page, 3);
+    });
+  });
+
   group('direct mode', () {
     test('a chat started in Direct mode says so in its system prompt and '
         'its replies are marked', () async {
@@ -1073,6 +1186,7 @@ void main() {
             'messageCount': 0,
             'private': false,
             'direct': false,
+            'searchLibrary': false,
           });
       expect(ChatGroup.of(at(DateTime(2026, 11, 14, 9)), now), ChatGroup.today);
       expect(

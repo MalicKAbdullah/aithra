@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../docs/doc_preparer.dart';
 import '../../docs/documents.dart';
@@ -255,9 +256,23 @@ Future<void> showDocumentSheet(BuildContext context, DocInfo doc) =>
       },
     );
 
-/// Opens the passage or page [s] cites in a sheet.
+/// Opens what [s] cites: the file itself (at its page, where the viewer
+/// honours one) for a library file, otherwise the passage or page in a
+/// sheet.
 Future<void> showSource(BuildContext context, Source s) async {
   final native = context.services.native;
+  if (s.inLibrary) {
+    try {
+      await native.openLibraryFile(s.docId, page: s.page);
+    } on PlatformException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message ?? e.code)));
+      }
+    }
+    return;
+  }
   final String text;
   if (s.page > 0) {
     final pages = await native.documentPages(s.docId);

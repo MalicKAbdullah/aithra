@@ -70,6 +70,7 @@ class Composer extends StatefulWidget {
     required this.speech,
     required this.busy,
     this.direct = false,
+    this.header,
     required this.onSend,
     required this.onStop,
     required this.onFocus,
@@ -82,6 +83,9 @@ class Composer extends StatefulWidget {
 
   /// The chat answers in Direct mode.
   final bool direct;
+
+  /// Shown above the message box.
+  final Widget? header;
   final VoidCallback onSend;
   final VoidCallback onStop;
   final VoidCallback onFocus;
@@ -172,6 +176,7 @@ class _ComposerState extends State<Composer>
             children: [
               _PendingImages(_c),
               AttachmentTray(controller: _c, onSend: widget.onSend),
+              ?widget.header,
               if (_c.editing)
                 Padding(
                   padding: const EdgeInsets.only(

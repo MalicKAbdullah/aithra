@@ -26,6 +26,9 @@ class SettingsStore extends ChangeNotifier {
   /// mode and the Ask sheet.
   bool directDefault = false;
 
+  /// New chats search the user's library folders.
+  bool libraryDefault = false;
+
   /// The one-time explanation of Direct mode has been shown.
   bool directIntroSeen = false;
 
@@ -79,6 +82,7 @@ class SettingsStore extends ChangeNotifier {
     aboutUser = j['aboutUser'] as String? ?? '';
     replyStyle = j['replyStyle'] as String? ?? '';
     directDefault = j['directDefault'] as bool? ?? false;
+    libraryDefault = j['libraryDefault'] as bool? ?? false;
     directIntroSeen = j['directIntroSeen'] as bool? ?? false;
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
@@ -117,6 +121,7 @@ class SettingsStore extends ChangeNotifier {
       'aboutUser': aboutUser,
       'replyStyle': replyStyle,
       'directDefault': directDefault,
+      'libraryDefault': libraryDefault,
       'directIntroSeen': directIntroSeen,
       'memoryEnabled': memoryEnabled,
       'voiceTranscript': voiceTranscript,

@@ -6,6 +6,7 @@ import '../../chat/chat_session.dart';
 import '../../docs/documents.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
+import '../screens/library_screen.dart';
 import 'composer.dart';
 import 'recording_bar.dart';
 
@@ -51,6 +52,10 @@ Future<void> showAttachMenu(
   if (source == null || !context.mounted) return;
   if (source == 'files') {
     await _pickFile(context, controller);
+  } else if (source == 'library') {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const LibraryScreen()));
   } else {
     await _pickImage(context, controller, camera: source == 'camera');
   }
@@ -147,6 +152,12 @@ class _AttachSheet extends StatelessWidget {
               'Files',
               'PDF, Word, text and code',
               'files',
+            ),
+            item(
+              Icons.folder_copy_outlined,
+              'Library',
+              'Folders Aithra searches in every chat',
+              'library',
             ),
           ],
         ),

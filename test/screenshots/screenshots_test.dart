@@ -190,6 +190,7 @@ class FakeNative extends NativeBridge {
     int now, {
     bool private = false,
     bool direct = false,
+    bool searchLibrary = false,
   }) async {
     conversations.add(conv(id, title, now));
     messages[id] = [];
@@ -402,6 +403,7 @@ Map<String, Object?> conv(
   'previewRole': previewRole,
   'private': false,
   'direct': false,
+  'searchLibrary': false,
 };
 
 Map<String, Object?> msg(

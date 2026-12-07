@@ -26,6 +26,10 @@ class AithraApplication : Application() {
     // wait behind it; SQLite (WAL) handles the two threads.
     val embedExec = Executors.newSingleThreadExecutor { r -> Thread(r, "aithra-embed") }
 
+    // Library scanning and extraction can take minutes on a large folder;
+    // they get their own thread so picking a file or a photo never waits.
+    val libraryExec = Executors.newSingleThreadExecutor { r -> Thread(r, "aithra-library") }
+
     lateinit var engineHost: EngineHost
         private set
     lateinit var db: ChatDb
