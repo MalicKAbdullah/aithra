@@ -10,6 +10,9 @@ class DialNumber extends Tool {
       'Open the phone dialer with a number; the user presses call.';
   @override
   String get title => 'Call';
+
+  @override
+  String get blurb => 'Open the dialer with a number ready; you press call.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -43,6 +46,9 @@ class DraftSms extends Tool {
       'Open the messaging app with a text message written; the user sends it.';
   @override
   String get title => 'Text message';
+
+  @override
+  String get blurb => 'Write a text message for you to send.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -76,6 +82,9 @@ class DraftEmail extends Tool {
       'Open the email app with a message written; the user sends it.';
   @override
   String get title => 'Email';
+
+  @override
+  String get blurb => 'Write an email for you to send.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -117,6 +126,9 @@ class LookupContact extends Tool {
       "Find phone numbers in the user's contacts by name.";
   @override
   String get title => 'Look up a contact';
+
+  @override
+  String get blurb => "Find a contact's number or email.";
   @override
   ToolRisk get risk => ToolRisk.readOnly;
   @override

@@ -150,6 +150,11 @@ class ExternalTool extends Tool {
 
   @override
   String get title => '$providerLabel: $remoteName';
+
+  /// The provider app writes its tools' descriptions for people and
+  /// models alike.
+  @override
+  String get blurb => description;
   @override
   ToolRisk get risk => ToolRisk.confirm;
 

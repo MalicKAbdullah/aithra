@@ -22,6 +22,9 @@ class SetAlarm extends Tool {
   String get description => 'Set an alarm in the clock app for a time of day.';
   @override
   String get title => 'Set an alarm';
+
+  @override
+  String get blurb => 'Set an alarm in your clock app.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -70,6 +73,9 @@ class SetTimer extends Tool {
   String get description => 'Start a countdown timer in the clock app.';
   @override
   String get title => 'Start a timer';
+
+  @override
+  String get blurb => 'Start a countdown timer in your clock app.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override

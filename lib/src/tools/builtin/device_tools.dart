@@ -21,6 +21,9 @@ class Flashlight extends _DeviceOp {
   String get description => "Turn the phone's flashlight on or off.";
   @override
   String get title => 'Flashlight';
+
+  @override
+  String get blurb => 'Turn the flashlight on or off.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -49,6 +52,10 @@ class OpenSettings extends Tool {
       'connectivity.';
   @override
   String get title => 'Open settings';
+
+  @override
+  String get blurb =>
+      'Open a settings panel, such as Wi-Fi, Bluetooth or volume.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -89,6 +96,9 @@ class OpenApp extends Tool {
   String get description => 'Open an app installed on the phone.';
   @override
   String get title => 'Open an app';
+
+  @override
+  String get blurb => 'Open an app on your phone by name.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -115,6 +125,9 @@ class Navigate extends Tool {
       'Show a place or start directions to it in the maps app.';
   @override
   String get title => 'Maps';
+
+  @override
+  String get blurb => 'Get directions or find a place in your maps app.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -144,6 +157,9 @@ class MediaControl extends _DeviceOp {
       'Play, pause or skip the media playing on the phone.';
   @override
   String get title => 'Media';
+
+  @override
+  String get blurb => "Play, pause or skip what's playing.";
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -176,6 +192,9 @@ class SetVolume extends _DeviceOp {
   String get description => 'Set the media volume as a percentage of maximum.';
   @override
   String get title => 'Volume';
+
+  @override
+  String get blurb => 'Set the media, ring or alarm volume.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -201,6 +220,9 @@ class DoNotDisturb extends _DeviceOp {
       'allow it in settings.';
   @override
   String get title => 'Do Not Disturb';
+
+  @override
+  String get blurb => 'Turn Do Not Disturb on or off.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -226,6 +248,9 @@ class DeviceStatus extends _DeviceOp {
       'Battery level and charging, power saver, and free storage.';
   @override
   String get title => 'Device status';
+
+  @override
+  String get blurb => 'Check the battery, charging and storage.';
   @override
   ToolRisk get risk => ToolRisk.readOnly;
   @override
@@ -246,6 +271,9 @@ class CopyToClipboard extends _DeviceOp {
   String get description => "Copy text to the phone's clipboard.";
   @override
   String get title => 'Copy';
+
+  @override
+  String get blurb => 'Copy text to the clipboard.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -270,6 +298,9 @@ class ShareText extends Tool {
       'Open the share sheet with some text, to send to another app.';
   @override
   String get title => 'Share';
+
+  @override
+  String get blurb => 'Send text to another app through the share sheet.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -300,6 +331,9 @@ class SaveNote extends _DeviceOp {
   String get description => 'Save text as a file in a place the user picks.';
   @override
   String get title => 'Save a note';
+
+  @override
+  String get blurb => 'Save text as a file in a folder you choose.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override

@@ -16,6 +16,9 @@ class CreateCalendarEvent extends Tool {
       'event filled in; the user saves it there.';
   @override
   String get title => 'Add to calendar';
+
+  @override
+  String get blurb => 'Add an event to your calendar.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -61,6 +64,9 @@ class SetReminder extends Tool {
       'notification. Opens the calendar app; the user saves it there.';
   @override
   String get title => 'Set a reminder';
+
+  @override
+  String get blurb => 'Add a reminder to your calendar.';
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
@@ -100,6 +106,9 @@ class ReadCalendar extends Tool {
       '(1 is the rest of today).';
   @override
   String get title => 'Read your calendar';
+
+  @override
+  String get blurb => "See what's on your calendar.";
   @override
   ToolRisk get risk => ToolRisk.readOnly;
   @override

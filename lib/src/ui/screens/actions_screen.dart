@@ -133,12 +133,6 @@ class _Provider extends StatelessWidget {
                     : x.enabledProviders.remove(provider.id),
               ),
             ),
-          )
-        else
-          SettingsTile(
-            icon: Icons.info_outline_rounded,
-            title: provider.description,
-            subtitle: null,
           ),
         for (final t in provider.tools)
           SettingsTile(
@@ -147,7 +141,7 @@ class _Provider extends StatelessWidget {
                 : Icons.touch_app_outlined,
             title: t.title,
             subtitle: [
-              t.description,
+              t.blurb,
               if (t.risk == ToolRisk.confirm) 'Asks for your tap.',
               if (t.permission != null) 'Asks for permission on first use.',
             ].join(' '),

@@ -13,6 +13,9 @@ class Calculate extends Tool {
       'ln, log, abs. Also for unit conversions: write the factors out.';
   @override
   String get title => 'Calculate';
+
+  @override
+  String get blurb => 'Work out sums and conversions exactly.';
   @override
   ToolRisk get risk => ToolRisk.readOnly;
   @override
@@ -56,6 +59,9 @@ class GetDateTime extends Tool {
       "The current local date, time and weekday and the phone's time zone.";
   @override
   String get title => 'Date and time';
+
+  @override
+  String get blurb => 'Tell the date, time and time zone.';
   @override
   ToolRisk get risk => ToolRisk.readOnly;
   @override

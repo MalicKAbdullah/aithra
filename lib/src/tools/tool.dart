@@ -55,6 +55,10 @@ abstract class Tool {
   /// The card's heading, such as "Set an alarm".
   String get title;
 
+  /// What the tool does, in one short sentence to the user (Settings →
+  /// Actions); [description] is written for the model.
+  String get blurb;
+
   /// The Android runtime permission asked for at the tool's first use, or
   /// null.
   String? get permission => null;
