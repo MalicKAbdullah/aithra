@@ -41,7 +41,7 @@ import javax.crypto.spec.SecretKeySpec
  * (`arch = 0`). Every read of the conversation sees only `arch = 0`; the
  * user message's `version` is its ord among its branches, like a reply's.
  */
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8) {
     private companion object {
         /** SQLite's limit on bound variables in one statement on older Android versions. */
         const val SQLITE_VARIABLES = 500
@@ -55,6 +55,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
     }
 
     val documents = DocumentStore(this)
+    val library = LibraryStore(this)
 
     private var key: SecretKeySpec? = null
     private var termKey: SecretKeySpec? = null
@@ -81,6 +82,71 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
         addFindPrivateAndVersions(db)
         DocumentStore.createTables(db)
         addDirectBranchesAndPassageTerms(db)
+        createActions(db)
+        addLibrary(db)
+    }
+
+    /**
+     * Version 8: the tool calls a reply made, with their cards' state
+     * (sealed JSON), by message and position. A reply's archived versions
+     * keep their own calls in `version_actions`, keyed like the version in
+     * `message_versions` (conversation, seq, ord, arch), so showing a version
+     * shows its cards; the triggers keep that key in step with the version.
+     */
+    private fun createActions(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE actions(msg_id INTEGER NOT NULL, ord INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(msg_id, ord))")
+        db.execSQL(
+            """CREATE TABLE version_actions(
+                conv_id TEXT NOT NULL, seq INTEGER NOT NULL, ord INTEGER NOT NULL, arch INTEGER NOT NULL,
+                idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(conv_id, seq, ord, arch, idx))""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER version_actions_deleted AFTER DELETE ON message_versions BEGIN
+                DELETE FROM version_actions WHERE conv_id = OLD.conv_id AND seq = OLD.seq AND ord = OLD.ord AND arch = OLD.arch;
+            END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER version_actions_moved AFTER UPDATE OF arch ON message_versions BEGIN
+                UPDATE version_actions SET arch = NEW.arch
+                WHERE conv_id = OLD.conv_id AND seq = OLD.seq AND ord = OLD.ord AND arch = OLD.arch;
+            END""",
+        )
+    }
+
+    /** Replaces the tool calls stored for [msgId] with [calls] (JSON). */
+    fun putActions(msgId: Long, calls: List<String>) {
+        writableDatabase.transaction {
+            delete("actions", "msg_id = ?", arrayOf(msgId.toString()))
+            calls.forEachIndexed { ord, json ->
+                insertOrThrow("actions", null, ContentValues().apply {
+                    put("msg_id", msgId)
+                    put("ord", ord)
+                    put("data", sealText(json))
+                })
+            }
+        }
+    }
+
+    fun updateAction(msgId: Long, ord: Int, json: String) {
+        writableDatabase.update("actions", ContentValues().apply { put("data", sealText(json)) }, "msg_id = ? AND ord = ?", arrayOf(msgId.toString(), ord.toString()))
+    }
+
+    /** Every tool call of [convId]'s live messages: `msgId`, `ord`, `data`. */
+    fun actions(convId: String): List<Map<String, Any?>> = readableDatabase.rawQuery(
+        "SELECT a.msg_id, a.ord, a.data FROM actions a JOIN messages m ON m.id = a.msg_id " +
+            "WHERE m.conv_id = ? AND m.arch = 0 ORDER BY a.msg_id, a.ord",
+        arrayOf(convId),
+    ).use { c ->
+        buildList { while (c.moveToNext()) add(mapOf("msgId" to c.getLong(0), "ord" to c.getInt(1), "data" to openText(c.getBlob(2)))) }
+    }
+
+    /**
+     * Version 8: library folders, and per chat whether its replies also
+     * search the library (off for existing chats).
+     */
+    private fun addLibrary(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE conversations ADD COLUMN search_library INTEGER NOT NULL DEFAULT 0")
+        LibraryStore.createTables(db)
     }
 
     /**
@@ -160,6 +226,10 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
         if (oldVersion == 6) {
             addBranchOwners(db)
             createRecallNull(db)
+        }
+        if (oldVersion < 8) {
+            createActions(db)
+            addLibrary(db)
         }
     }
 
@@ -262,6 +332,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
         "previewRole" to c.getString(11),
         "private" to (c.getInt(12) == 1),
         "direct" to (c.getInt(13) == 1),
+        "searchLibrary" to (c.getInt(14) == 1),
     )
 
     // The latest message rides along for the list preview; the
@@ -270,7 +341,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
         "id, title, created, updated, pinned, summary, summarized_upto, draft, scroll, message_count, " +
             "(SELECT content FROM messages m WHERE m.conv_id = conversations.id AND m.arch = 0 ORDER BY m.seq DESC LIMIT 1), " +
             "(SELECT role FROM messages m WHERE m.conv_id = conversations.id AND m.arch = 0 ORDER BY m.seq DESC LIMIT 1), " +
-            "private, direct"
+            "private, direct, search_library"
 
     /** Pinned first, then most recently updated. */
     fun listConversations(offset: Int, limit: Int): List<Map<String, Any?>> =
@@ -283,7 +354,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
         readableDatabase.rawQuery("SELECT $conversationColumns FROM conversations WHERE id = ?", arrayOf(id))
             .use { c -> if (c.moveToFirst()) conversationRow(c) else null }
 
-    fun createConversation(id: String, title: String, now: Long, private: Boolean, direct: Boolean) {
+    fun createConversation(id: String, title: String, now: Long, private: Boolean, direct: Boolean, searchLibrary: Boolean = false) {
         writableDatabase.transaction {
             insertOrThrow("conversations", null, ContentValues().apply {
                 put("id", id)
@@ -292,6 +363,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
                 put("updated", now)
                 put("private", if (private) 1 else 0)
                 put("direct", if (direct) 1 else 0)
+                put("search_library", if (searchLibrary) 1 else 0)
             })
             indexTitle(this, id, title)
         }
@@ -317,6 +389,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
             }
             fields["scroll"]?.let { values.put("scroll", (it as Number).toDouble()) }
             fields["direct"]?.let { values.put("direct", if (it as Boolean) 1 else 0) }
+            fields["searchLibrary"]?.let { values.put("search_library", if (it as Boolean) 1 else 0) }
             fields["private"]?.let {
                 values.put("private", if (it as Boolean) 1 else 0)
                 // Recall reads only stored vectors, so a chat made private
@@ -338,6 +411,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
             delete("title_terms", "conv_id = ?", arrayOf(id))
             delete("vectors", "conv_id = ?", arrayOf(id))
             execSQL("DELETE FROM message_terms WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ?)", arrayOf(id))
+            execSQL("DELETE FROM actions WHERE msg_id IN (SELECT id FROM messages WHERE conv_id = ?)", arrayOf(id))
             delete("message_versions", "conv_id = ?", arrayOf(id))
             delete("branches", "conv_id = ?", arrayOf(id))
             delete("messages", "conv_id = ?", arrayOf(id))
@@ -472,6 +546,12 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
                         "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE conv_id = ? AND seq = ? AND arch = 0",
                     arrayOf<Any>(convId, fromSeq),
                 )
+                execSQL(
+                    "INSERT INTO version_actions(conv_id, seq, ord, arch, idx, data) " +
+                        "SELECT m.conv_id, m.seq, m.version, 0, a.ord, a.data FROM actions a JOIN messages m ON m.id = a.msg_id " +
+                        "WHERE m.conv_id = ? AND m.seq = ? AND m.arch = 0",
+                    arrayOf<Any>(convId, fromSeq),
+                )
             }
             delete(
                 "message_versions",
@@ -483,6 +563,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
             for ((id, images) in ids) {
                 delete("vectors", "msg_id = ?", arrayOf(id.toString()))
                 delete("citations", "msg_id = ?", arrayOf(id.toString()))
+                delete("actions", "msg_id = ?", arrayOf(id.toString()))
                 delete("message_terms", "msg_id = ?", arrayOf(id.toString()))
                 images.split(',').filter { it.isNotEmpty() && it !in keepImages }
                     .forEach { delete("media", "id = ?", arrayOf(it)) }
@@ -558,6 +639,17 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 7)
                 "INSERT INTO message_versions(conv_id, seq, ord, content, stats, created) " +
                     "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE id = ?",
                 arrayOf<Any>(msgId),
+            )
+            execSQL(
+                "INSERT INTO version_actions(conv_id, seq, ord, arch, idx, data) " +
+                    "SELECT ?, ?, ?, 0, ord, data FROM actions WHERE msg_id = ?",
+                arrayOf<Any>(convId, seq, shown, msgId),
+            )
+            delete("actions", "msg_id = ?", arrayOf(msgId.toString()))
+            execSQL(
+                "INSERT INTO actions(msg_id, ord, data) SELECT ?, idx, data FROM version_actions " +
+                    "WHERE conv_id = ? AND seq = ? AND ord = ? AND arch = 0",
+                arrayOf<Any>(msgId, convId, seq, ord),
             )
             delete("message_versions", "conv_id = ? AND seq = ? AND ord = ? AND arch = 0", arrayOf(convId, seq.toString(), ord.toString()))
             update("messages", ContentValues().apply {

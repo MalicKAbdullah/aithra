@@ -19,6 +19,8 @@ import dev.abdullah.aithra.engine.Embedder
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
 import dev.abdullah.aithra.engine.Sampling
+import dev.abdullah.aithra.engine.ToolCallData
+import dev.abdullah.aithra.engine.ToolResultData
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -70,6 +72,7 @@ class NativeChannels(
     /** The model file the user picked, inspected and waiting for their go-ahead. */
     private var pickedModel: Uri? = null
     private var pendingDocument: MethodChannel.Result? = null
+    private var pendingFolder: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var captureFile: File? = null
 
@@ -98,6 +101,19 @@ class NativeChannels(
             if (uri == null) result.success(null) else onIo(result) { importDocument(uri) }
         }
 
+    private val pickFolder: ActivityResultLauncher<Uri?> =
+        activity.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val result = pendingFolder ?: return@registerForActivityResult
+            pendingFolder = null
+            if (uri == null) {
+                result.success(null)
+            } else {
+                activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                onLibrary(result) { db.library.addFolder(uri.toString(), treeFiles.folderName(uri.toString()), System.currentTimeMillis()) }
+            }
+        }
+    private val treeFiles by lazy { TreeFiles(activity) }
+
     // Downloads run the same either way; the answer only decides whether
     // their progress notification shows.
     private val askNotifications: ActivityResultLauncher<String> =
@@ -117,6 +133,31 @@ class NativeChannels(
         activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             pendingPermission?.success(microphoneState(granted))
             pendingPermission = null
+        }
+
+    private val deviceOps by lazy { DeviceOps(activity.applicationContext) }
+    private val toolProviders by lazy { ToolProviders(activity.applicationContext) }
+    private var pendingToolPermission: MethodChannel.Result? = null
+    private var pendingNote: Pair<MethodChannel.Result, String>? = null
+
+    private val askToolPermission: ActivityResultLauncher<String> =
+        activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            pendingToolPermission?.success(granted)
+            pendingToolPermission = null
+        }
+
+    private val createNote: ActivityResultLauncher<String> =
+        activity.registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            val (result, text) = pendingNote ?: return@registerForActivityResult
+            pendingNote = null
+            if (uri == null) {
+                result.success(OpResult(false, "The user did not choose a place to save it.").toMap())
+            } else {
+                onIo(result) {
+                    activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                    OpResult(true, "Saved.").toMap()
+                }
+            }
         }
 
     fun attach(flutterEngine: FlutterEngine) {
@@ -142,6 +183,25 @@ class NativeChannels(
             events.send(mapOf("type" to "document", "done" to done, "total" to total))
         }
         return docs.put(doc, System.currentTimeMillis())
+    }
+
+    /**
+     * Opens a library file in the app the phone uses for its type. The
+     * provider's persisted tree grant lets Aithra hand the app read access;
+     * [page] goes along as the `page` extra, which PDF viewers that honour
+     * one use to land on it.
+     */
+    private fun openLibraryFile(docId: String, page: Int) {
+        val (uri, mime) = requireNotNull(db.library.locate(docId)) { "This file is no longer in the library." }
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(Uri.parse(uri), mime ?: "*/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (page > 0) intent.putExtra("page", page)
+        try {
+            activity.startActivity(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            error("No app on this phone can open this file.")
+        }
     }
 
     /**
@@ -188,6 +248,8 @@ class NativeChannels(
     fun <T> onIo(result: MethodChannel.Result, block: () -> T) = runOn(io, "io", result, block)
 
     private fun <T> onDb(result: MethodChannel.Result, block: () -> T) = runOn(app.dbExec, "db", result, block)
+
+    private fun <T> onLibrary(result: MethodChannel.Result, block: () -> T) = runOn(app.libraryExec, "library", result, block)
 
     private fun <T> onEmbed(result: MethodChannel.Result, block: () -> T) = runOn(app.embedExec, "embed", result, block)
 
@@ -242,6 +304,13 @@ class NativeChannels(
                         text = it["text"] as String,
                         images = (it["images"] as List<ByteArray>?) ?: emptyList(),
                         context = it["context"] as String,
+                        toolCalls = (it["toolCalls"] as List<Map<String, Any?>>).map { c ->
+                            ToolCallData(c["name"] as String, c["arguments"] as Map<String, Any?>)
+                        },
+                        toolResults = (it["toolResults"] as List<Map<String, Any?>>).map { r ->
+                            val error = r["error"] as String?
+                            ToolResultData(r["name"] as String, error ?: r["result"] as String, error != null)
+                        },
                     )
                 }
                 val request = GenerateRequest(
@@ -255,6 +324,7 @@ class NativeChannels(
                     thinking = call.argument<Boolean>("thinking") == true,
                     ignoreEos = call.argument<Boolean>("ignoreEos")!!,
                     keepContext = call.argument<Boolean>("keepContext")!!,
+                    tools = call.argument<String>("tools"),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {
@@ -282,6 +352,54 @@ class NativeChannels(
                 result.success(null)
             }
             "engine.unload" -> onEngine(result) { engineHost.unload() }
+
+            "assist.isDefault" -> result.success(
+                activity.getSystemService(android.app.role.RoleManager::class.java)
+                    .isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT),
+            )
+            "assist.openSettings" -> {
+                activity.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                result.success(null)
+            }
+            "tool.intent" -> result.success(ToolIntents.start(activity, call.argument<Map<String, Any?>>("spec")!!).toMap())
+            "tool.device" -> {
+                val op = call.argument<String>("op")!!
+                val args = call.argument<Map<String, Any?>>("args")!!
+                if (op == "note.save") {
+                    claim(pendingNote?.first, result) {
+                        pendingNote = result to (args["text"] as String)
+                        createNote.launch(args["file_name"] as String)
+                    }
+                } else {
+                    onIo(result) { deviceOps.run(op, args).toMap() }
+                }
+            }
+            "tool.apps" -> onIo(result) { deviceOps.appLabels() }
+            "tool.permission" -> {
+                val permission = call.argument<String>("permission")!!
+                if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                    result.success(true)
+                } else {
+                    claim(pendingToolPermission, result) {
+                        pendingToolPermission = result
+                        askToolPermission.launch(permission)
+                    }
+                }
+            }
+            "tool.providers" -> onIo(result) { toolProviders.discover() }
+            "tool.providerPackages" -> onIo(result) { toolProviders.packages() }
+            "tool.providerTools" -> onIo(result) { toolProviders.listTools(call.argument<String>("package")!!) }
+            "tool.providerCancel" -> {
+                toolProviders.cancelAll()
+                result.success(null)
+            }
+            "tool.providerCall" -> onIo(result) {
+                toolProviders.call(
+                    call.argument<String>("package")!!,
+                    call.argument<String>("tool")!!,
+                    call.argument<String>("arguments")!!,
+                )
+            }
 
             "app.visible" -> result.success(app.replies.visible)
             "app.replying" -> result.success(app.replies.replying)
@@ -311,6 +429,7 @@ class NativeChannels(
                     call.argument<Number>("now")!!.toLong(),
                     call.argument<Boolean>("private")!!,
                     call.argument<Boolean>("direct")!!,
+                    call.argument<Boolean>("searchLibrary")!!,
                 )
             }
             "db.updateConversation" -> onDb(result) {
@@ -362,6 +481,13 @@ class NativeChannels(
                 val jpeg = call.argument<ByteArray>("jpeg")!!
                 db.putImage(call.argument<String>("id")!!, jpeg, Media.thumbnail(jpeg))
             }
+            "db.putActions" -> onDb(result) {
+                db.putActions(call.argument<Number>("msgId")!!.toLong(), call.argument<List<String>>("calls")!!)
+            }
+            "db.updateAction" -> onDb(result) {
+                db.updateAction(call.argument<Number>("msgId")!!.toLong(), call.argument<Int>("ord")!!, call.argument<String>("data")!!)
+            }
+            "db.actions" -> onDb(result) { db.actions(call.argument<String>("convId")!!) }
             "db.image" -> onDb(result) { db.image(call.argument<String>("id")!!, call.argument<Boolean>("thumb")!!) }
             "db.search" -> onDb(result) { db.search(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }
             "db.searchText" -> onDb(result) { db.searchText(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }
@@ -468,6 +594,56 @@ class NativeChannels(
                 docs.putCitations(call.argument<Number>("msgId")!!.toLong(), call.argument<List<Map<String, Any?>>>("cites")!!)
             }
             "doc.citations" -> onDb(result) { docs.citations(call.argument<String>("convId")!!) }
+
+            "library.pickFolder" -> claim(pendingFolder, result) {
+                pendingFolder = result
+                pickFolder.launch(null)
+            }
+            "library.folders" -> onDb(result) { db.library.folders() }
+            "library.files" -> onDb(result) {
+                db.library.filesPage(
+                    call.argument<String>("folderId")!!,
+                    call.argument<String>("state"),
+                    call.argument<Int>("offset")!!,
+                    call.argument<Int>("limit")!!,
+                )
+            }
+            "library.scan" -> onLibrary(result) {
+                val scan = db.library.scan(
+                    call.argument<String>("folderId")!!, treeFiles, System.currentTimeMillis(), call.argument<Boolean>("retryFailed")!!,
+                )
+                mapOf("added" to scan.added, "changed" to scan.changed, "removed" to scan.removed)
+            }
+            "library.remove" -> onLibrary(result) {
+                val id = call.argument<String>("folderId")!!
+                val uri = db.library.folderUri(id)
+                db.library.removeFolder(id)
+                if (uri != null) activity.contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                null
+            }
+            "library.indexNext" -> onLibrary(result) {
+                db.library.nextPending()?.let { file ->
+                    mapOf(
+                        "name" to file.entry.name,
+                        "document" to db.library.index(activity, treeFiles, file, System.currentTimeMillis()),
+                    )
+                }
+            }
+            "library.unprepared" -> onDb(result) {
+                db.library.nextUnprepared(call.argument<Number>("cursor")!!.toLong(), call.argument<Boolean>("withPassages")!!)
+            }
+            "library.search" -> onEmbed(result) {
+                docs.searchLibrary(
+                    embedder,
+                    call.argument<String>("modelPath"),
+                    call.argument<String>("query")!!,
+                    call.argument<Int>("offset")!!,
+                    call.argument<Int>("limit")!!,
+                )
+            }
+            "library.open" -> runCatching {
+                openLibraryFile(call.argument<String>("docId")!!, call.argument<Int>("page")!!)
+            }.fold({ result.success(null) }, { result.error("library", it.message ?: "Could not open the file", null) })
 
             "locale.languages" -> onIo(result) { languages() }
 

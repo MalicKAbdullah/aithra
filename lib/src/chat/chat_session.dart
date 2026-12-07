@@ -16,11 +16,18 @@ import '../memory/recall_index.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
 import '../share/shared_item.dart';
+import 'chart_repair.dart';
+import '../tools/tool_history.dart';
+import '../tools/tool_kit.dart';
+import '../tools/tool_protocol.dart';
+import '../tools/tool_registry.dart';
+import '../tools/tool_run.dart';
 import 'chat_export.dart';
 import 'chat_models.dart';
 import 'chat_titler.dart';
 import 'chat_store.dart';
 import 'context_builder.dart';
+import 'prompts.dart' show PromptTier;
 import 'reply_queue.dart';
 
 /// Reply text that grows while tokens stream in. Chunks are coalesced and
@@ -97,8 +104,10 @@ class ChatSession extends ChangeNotifier {
     required MemoryKeeper keeper,
     required RecallIndex recall,
     required ReplyQueue queue,
+    ToolKit? tools,
     ConversationInfo? conversation,
-  }) : _native = native,
+  }) : _tools = tools,
+       _native = native,
        _assistant = assistant,
        _store = store,
        _keeper = keeper,
@@ -114,6 +123,7 @@ class ChatSession extends ChangeNotifier {
   final MemoryKeeper _keeper;
   final RecallIndex _recallIndex;
   final ReplyQueue _queue;
+  final ToolKit? _tools;
   bool _disposed = false;
 
   ConversationInfo? _conversation;
@@ -162,6 +172,13 @@ class ChatSession extends ChangeNotifier {
   /// document id (see [tagNames]).
   final Map<String, String> tagName = {};
 
+  /// The tool calls each reply made, by message id: its action cards.
+  final Map<int, List<ToolRun>> actions = {};
+
+  /// Set by a reply that made calls that all ran, so the model answers
+  /// again with their results.
+  bool _followUp = false;
+
   /// The passages each reply was given, by message id: its Sources row.
   final Map<int, List<Source>> sources = {};
 
@@ -201,6 +218,31 @@ class ChatSession extends ChangeNotifier {
     } else {
       await _native.dbUpdateConversation(conv.id, {'direct': value});
       _conversation = conv.copyWith(direct: value);
+    }
+    unawaited(HapticFeedback.selectionClick());
+    notifyListeners();
+  }
+
+  /// Library search for a chat not yet saved: the Settings default, until
+  /// the user changes it for this chat.
+  late bool _startLibrary = _assistant.settings.libraryDefault;
+
+  /// Whether replies in this chat also search the library folders (see
+  /// [ConversationInfo.searchLibrary]).
+  bool get searchLibrary => switch (_conversation) {
+    final c? => c.searchLibrary,
+    null => _startLibrary,
+  };
+
+  /// Turns library search on or off from the next message; a chat not yet
+  /// saved takes it with its first message.
+  Future<void> setSearchLibrary(bool value) async {
+    final conv = _conversation;
+    if (conv == null) {
+      _startLibrary = value;
+    } else {
+      await _native.dbUpdateConversation(conv.id, {'searchLibrary': value});
+      _conversation = conv.copyWith(searchLibrary: value);
     }
     unawaited(HapticFeedback.selectionClick());
     notifyListeners();
@@ -302,6 +344,14 @@ class ChatSession extends ChangeNotifier {
       ..clear()
       ..addAll(tagNames([for (final d in docs) DocInfo.fromMap(d)]));
     final cites = await _native.citations(convId);
+    actions.clear();
+    for (final a in await _native.dbActions(convId)) {
+      (actions[a['msgId']! as int] ??= []).add(
+        ToolRun.fromJson(
+          Map<String, Object?>.from(jsonDecode(a['data']! as String) as Map),
+        ),
+      );
+    }
     attachments.clear();
     sources.clear();
     for (final d in docs.map(DocInfo.fromMap)) {
@@ -354,6 +404,7 @@ class ChatSession extends ChangeNotifier {
     _assistant.engine.preemptBackground();
     unawaited(HapticFeedback.lightImpact());
     unawaited(_native.askNotificationsOnce());
+    await _skipPendingActions();
     error = null;
     errorAction = null;
     final now = DateTime.now();
@@ -438,6 +489,7 @@ class ChatSession extends ChangeNotifier {
       now,
       private: _startPrivate,
       direct: _startDirect,
+      searchLibrary: _startLibrary,
     );
     _conversation = ConversationInfo.fromMap(
       (await _native.dbConversation(id))!,
@@ -455,12 +507,17 @@ class ChatSession extends ChangeNotifier {
     final hold = _assistant.engine.holdReply(onStop: () => unawaited(stop()));
     var delivered = false;
     try {
-      delivered = await _replyIn(
-        _conversation!,
-        recallQuery,
-        continuing,
-        thinking,
-      );
+      // A reply whose tool calls all ran is answered again with their
+      // results; Stop ends the chain.
+      do {
+        _followUp = false;
+        delivered =
+            await _replyIn(_conversation!, recallQuery, continuing, thinking) ||
+            delivered;
+        recallQuery = null;
+        continuing = null;
+        thinking = false;
+      } while (_followUp && !_stopRequested);
     } finally {
       final conv = _conversation!;
       hold.end(
@@ -555,14 +612,43 @@ class ChatSession extends ChangeNotifier {
         budget: systemBudget(contextSize),
         cost: counted.cost,
       );
-      final context = draft.withTier(tier);
+      // Tools are offered on the full tier only, and only when their
+      // declarations fit in the system budget beside the bare instructions.
+      var toolMode = ToolMode.off;
+      var toolText = '';
+      var toolTokens = 0;
+      final registry = tier == PromptTier.full
+          ? await _tools?.registry()
+          : null;
+      if (registry != null) {
+        final native = spec.runtime == Runtime.litertlm;
+        final text = native ? '' : toolInstructions(registry);
+        final tokens = await counted.cost(
+          native ? registry.declarationsJson() : text,
+        );
+        final bare = await counted.cost(
+          buildSystemPrompt(
+            SystemContext(
+              now: draft.now,
+              spoken: draft.spoken,
+              direct: draft.direct,
+            ),
+          ),
+        );
+        if (bare + tokens <= systemBudget(contextSize)) {
+          toolMode = native ? ToolMode.native : ToolMode.text;
+          toolText = text;
+          toolTokens = native ? tokens : 0;
+        }
+      }
+      final context = draft.withTier(tier).withTools(toolText);
       final full = buildSystemPrompt(context);
-      final fullTokens = tier == draft.tier
+      final fullTokens = tier == draft.tier && toolText.isEmpty
           ? counted.system
           : await counted.cost(full);
       final system = await fitSystemPrompt(
         context,
-        budget: systemBudget(contextSize),
+        budget: systemBudget(contextSize) - toolTokens,
         firstCost: fullTokens,
         cost: counted.cost,
       );
@@ -571,13 +657,7 @@ class ChatSession extends ChangeNotifier {
           : await counted.cost(system);
       final messages = [
         for (final m in history)
-          PromptMessage(
-            seq: m.seq,
-            isUser: m.role == Role.user,
-            text: m.content,
-            imageCount: spec.vision ? _imagesSent(history, m) : 0,
-            tokens: counted.messages[m.id]!,
-          ),
+          ...await _promptTurns(m, history, spec, toolMode, counted),
         if (continuing != null)
           PromptMessage(
             seq: continuing.seq + 1,
@@ -591,11 +671,17 @@ class ChatSession extends ChangeNotifier {
           contextSize -
           replyHeadroom(contextSize) -
           systemTokens -
+          toolTokens -
           counted.overhead;
       final fitted = await fitMessage(latest, room: room, cost: counted.cost);
       // Documents come first in what the newest turn carries, then the
       // profile lines and recalled messages in what they leave.
-      final docs = await _documents(conv.id, spec);
+      // A native tool turn carries no retrieved material (the engine reads
+      // only its results), so the work of finding it is skipped.
+      final toolFollowUp = latest.results.isNotEmpty;
+      final docs = toolFollowUp
+          ? const <DocInfo>[]
+          : await _documents(conv.id, spec);
       if (_stopRequested) return false;
       final retrieval = Stopwatch()..start();
       final reading = await readDocuments(
@@ -615,7 +701,29 @@ class ChatSession extends ChangeNotifier {
               'passages=${reading?.cited.length} tokens=${reading?.tokens}',
         );
       }
-      final docTokens = reading?.tokens ?? 0;
+      // The library gets what the attached documents leave of the budget.
+      final library = fresh.searchLibrary && !toolFollowUp
+          ? await readLibrary(
+              native: _native,
+              attached: docs,
+              question: _documentQuestion(history),
+              budget:
+                  min(documentBudget(contextSize), room - fitted.tokens) -
+                  (reading?.tokens ?? 0),
+              embedderPath: _assistant.models.pathOf(embeddingModel),
+              costs: counted.costs,
+            )
+          : null;
+      if (_stopRequested) return false;
+      final cited = switch ((reading, library)) {
+        (final a?, final b?) => a.withLibrary(
+          b,
+          (await counted.costs(['${a.text}\n\n${b.text}'])).single,
+        ),
+        (final a?, null) => a,
+        (null, final b) => b,
+      };
+      final docTokens = cited?.tokens ?? 0;
       final turnContext = await fitTurnContext(
         related: profile.related,
         recalled: recalled,
@@ -623,7 +731,7 @@ class ChatSession extends ChangeNotifier {
         cost: counted.cost,
       );
       final contextText = [
-        ?reading?.text,
+        ?cited?.text,
         turnContext.text,
       ].where((t) => t.isNotEmpty).join('\n\n');
       final newest = fitted.withText(
@@ -639,7 +747,7 @@ class ChatSession extends ChangeNotifier {
         history: prompt,
         contextTokens: contextSize,
         headroomTokens: replyHeadroom(contextSize),
-        systemTokens: systemTokens,
+        systemTokens: systemTokens + toolTokens,
         overheadTokens: counted.overhead,
       );
       final turns = <EngineTurn>[EngineTurn('system', plan.system)];
@@ -652,12 +760,28 @@ class ChatSession extends ChangeNotifier {
             if (bytes != null) images.add(bytes);
           }
         }
+        final isTool = p.results.isNotEmpty;
         turns.add(
           EngineTurn(
-            p.isUser ? 'user' : 'model',
-            p.text,
+            isTool
+                ? 'tool'
+                : p.isUser
+                ? 'user'
+                : 'model',
+            isTool ? '' : p.text,
             images,
             identical(p, newest) ? contextText : '',
+            [
+              for (final c in p.calls)
+                {'name': c.name, 'arguments': c.arguments},
+            ],
+            [
+              for (final r in p.results)
+                {
+                  'name': r.name,
+                  (r.isError ? 'error' : 'result'): r.modelResult,
+                },
+            ],
           ),
         );
       }
@@ -668,12 +792,26 @@ class ChatSession extends ChangeNotifier {
         turns,
         keepContext: true,
         thinking: thinking,
+        tools: toolMode == ToolMode.native
+            ? registry!.declarationsJson()
+            : null,
       );
       _generation = generation;
       final thought = StringBuffer();
       final thoughtSub = generation.thoughts.listen(thought.write);
       final promptReadyMs = clock.elapsedMilliseconds;
-      final sub = generation.text.listen((chunk) {
+      // A tool block the model writes is not part of the reply to show.
+      final raw = StringBuffer();
+      var shown = 0;
+      final sub = generation.text.listen((original) {
+        var chunk = original;
+        if (toolMode == ToolMode.text) {
+          raw.write(original);
+          final visible = visibleReplyText(raw.toString());
+          chunk = visible.substring(shown);
+          shown = visible.length;
+          if (chunk.isEmpty) return;
+        }
         if (phase != ReplyPhase.streaming) {
           phase = ReplyPhase.streaming;
           notifyListeners();
@@ -685,7 +823,10 @@ class ChatSession extends ChangeNotifier {
         }
         streaming.add(chunk);
       });
-      final metrics = (await generation.done).withDirect(fresh.direct);
+      final metrics = (await generation.done).withRun(
+        direct: fresh.direct,
+        backend: _assistant.engine.lastLoad?.backend.id,
+      );
       await sub.cancel();
       await thoughtSub.cancel();
       logStage(
@@ -709,11 +850,24 @@ class ChatSession extends ChangeNotifier {
         }
       }
       final interrupted = generation.cancelled && !_stopRequested;
+      final List<RawCall> rawCalls;
+      final String shownText;
+      if (toolMode == ToolMode.text) {
+        final parsed = parseToolReply(raw.toString());
+        rawCalls = parsed.calls;
+        shownText = parsed.text;
+      } else {
+        rawCalls = [
+          for (final c in generation.toolCalls)
+            RawCall(c['name']! as String, c['arguments']),
+        ];
+        shownText = streaming.full;
+      }
       // A continuation keeps its leading space: it joins the stored reply.
       final text = continuing == null
-          ? streaming.full.trim()
-          : streaming.full.trimRight();
-      if (text.trim().isEmpty) {
+          ? shownText.trim()
+          : shownText.trimRight();
+      if (text.trim().isEmpty && rawCalls.isEmpty) {
         if (interrupted) {
           error =
               'Android needed memory back before Aithra could answer. '
@@ -728,7 +882,9 @@ class ChatSession extends ChangeNotifier {
           content,
           jsonEncode(metrics.toJson()),
         );
-        _messages[_messages.indexOf(continuing)] = ChatMessage(
+        _messages[_messages.indexWhere(
+          (m) => m.id == continuing.id,
+        )] = ChatMessage(
           id: continuing.id,
           seq: continuing.seq,
           role: Role.model,
@@ -768,6 +924,12 @@ class ChatSession extends ChangeNotifier {
       );
       unawaited(HapticFeedback.selectionClick());
       unawaited(_store.upsert(conv.id));
+      if (rawCalls.isNotEmpty) {
+        await _beginRuns(saved['id']! as int, registry!, rawCalls);
+        _followUp =
+            !interrupted &&
+            actions[saved['id']! as int]!.every((r) => r.resolved);
+      }
       final replySeq = saved['seq']! as int;
       if (thought.isNotEmpty) {
         thoughts[saved['id']! as int] = thought.toString();
@@ -789,11 +951,12 @@ class ChatSession extends ChangeNotifier {
               'beginning and end and left out part of the middle.',
         );
       }
-      if (reading != null) {
+      if (cited != null) {
         tagName
           ..clear()
-          ..addAll(tagNames(docs));
-        await _recordSources(saved['id']! as int, conv.id, reading, text);
+          ..addAll(tagNames(docs))
+          ..addAll(cited.names);
+        await _recordSources(saved['id']! as int, conv.id, cited, text);
       }
       if (_documentNotice(docs, reading, spec) case final notice?) {
         notices[replySeq] = notice;
@@ -805,11 +968,22 @@ class ChatSession extends ChangeNotifier {
           _summarize(cost: counted.cost, contextTokens: contextSize),
         );
       }
-      final asked = history.lastWhere((m) => m.role == Role.user);
-      _reportFailures(
-        replySeq,
-        _afterReply(conv.id, replySeq, history, asked.content, text),
-      );
+      // The reply that follows the tool calls names the chat and updates
+      // memory.
+      if (rawCalls.isEmpty) {
+        final asked = history.lastWhere((m) => m.role == Role.user);
+        _reportFailures(
+          replySeq,
+          _afterReply(
+            conv.id,
+            replySeq,
+            history,
+            asked.content,
+            text,
+            replyId: saved['id']! as int,
+          ),
+        );
+      }
       return true;
     } catch (e) {
       error = e is PlatformException ? (e.message ?? e.code) : '$e';
@@ -827,6 +1001,127 @@ class ChatSession extends ChangeNotifier {
   }
 
   static bool _isUser(ChatMessage m) => m.role == Role.user;
+
+  /// The prompt turns of [m]: itself, and for a reply that made tool calls
+  /// what came of them.
+  Future<List<PromptMessage>> _promptTurns(
+    ChatMessage m,
+    List<ChatMessage> history,
+    ModelSpec spec,
+    ToolMode mode,
+    ({
+      Map<int, int> messages,
+      int system,
+      int overhead,
+      bool estimated,
+      Future<int> Function(String text) cost,
+      Future<List<int>> Function(List<String> texts) costs,
+    })
+    counted,
+  ) async {
+    final runs = m.role == Role.model ? actions[m.id] : null;
+    if (runs == null || runs.isEmpty) {
+      return [
+        PromptMessage(
+          seq: m.seq,
+          isUser: m.role == Role.user,
+          text: m.content,
+          imageCount: spec.vision ? _imagesSent(history, m) : 0,
+          tokens: counted.messages[m.id]!,
+        ),
+      ];
+    }
+    return [
+      for (final t in expandRuns(m.content, runs, mode))
+        PromptMessage(
+          seq: m.seq,
+          isUser: t.role != 'model',
+          text: t.role == 'tool' ? renderResults(t.results) : t.text,
+          tokens: await counted.cost(
+            t.role == 'tool'
+                ? renderResults(t.results)
+                : [
+                    if (t.text.isNotEmpty) t.text,
+                    for (final c in t.calls) renderCall(c.name, c.arguments),
+                  ].join('\n'),
+          ),
+          calls: t.calls,
+          results: t.results,
+        ),
+    ];
+  }
+
+  /// Checks the calls of reply [msgId] and runs the read-only ones; the
+  /// rest wait on cards. Stored with the reply.
+  Future<void> _beginRuns(
+    int msgId,
+    ToolRegistry registry,
+    List<RawCall> calls,
+  ) async {
+    final runner = ToolRunner(registry, _tools!.env);
+    final runs = <ToolRun>[
+      for (final c in calls)
+        await runner.begin(c.name, c.arguments, error: c.error),
+    ];
+    actions[msgId] = runs;
+    await _native.dbPutActions(msgId, [
+      for (final r in runs) jsonEncode(r.toJson()),
+    ]);
+    notifyListeners();
+  }
+
+  /// A new message from the user answers none of the open cards.
+  Future<void> _skipPendingActions() async {
+    for (final e in actions.entries) {
+      for (final (i, r) in e.value.indexed) {
+        if (r.state != RunState.pending) continue;
+        e.value[i] = r.withState(RunState.skipped);
+        await _native.dbUpdateAction(e.key, i, jsonEncode(e.value[i].toJson()));
+      }
+    }
+  }
+
+  final Set<String> _resolving = {};
+
+  /// The user's tap on card [ord] of reply [m]: Do it ([run]) or Cancel.
+  /// When every card of the reply is answered, the model finishes its
+  /// answer with the results.
+  Future<void> resolveAction(
+    ChatMessage m,
+    int ord, {
+    required bool run,
+  }) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.pending) return;
+    if (!_resolving.add('${m.id}/$ord')) {
+      // The action is already running: Cancel ends a provider's call that
+      // does not answer.
+      if (!run) await _tools?.cancelCalls();
+      return;
+    }
+    try {
+      var r = runs[ord];
+      if (run) {
+        final registry = await _tools?.registry();
+        r = registry == null
+            ? r.withState(RunState.failed, 'Actions are switched off.')
+            : await ToolRunner(registry, _tools!.env).confirm(r);
+      } else {
+        r = r.withState(RunState.declined);
+      }
+      runs[ord] = r;
+      await _native.dbUpdateAction(m.id, ord, jsonEncode(r.toJson()));
+      notifyListeners();
+    } finally {
+      _resolving.remove('${m.id}/$ord');
+    }
+    if (runs.every((r) => r.resolved) &&
+        !busy &&
+        _messages.isNotEmpty &&
+        identical(_messages.first, m)) {
+      await _reply();
+    }
+  }
 
   /// What to look up in the documents for the newest question: it and the
   /// user message before it, so a follow-up such as "and the fees?" still
@@ -900,9 +1195,11 @@ class ChatSession extends ChangeNotifier {
     int replySeq,
     List<ChatMessage> history,
     String asked,
-    String reply,
-  ) async {
+    String reply, {
+    required int replyId,
+  }) async {
     final run = _assistant.engine.backgroundRun();
+    await _repairCharts(run, replyId);
     final firstUser = history.where((m) => m.role == Role.user).toList();
     if (firstUser.length == 1 && history.first.seq == 0) {
       final provisional = titleFrom(firstUser.single.content);
@@ -927,6 +1224,55 @@ class ChatSession extends ChangeNotifier {
     }
     await _keeper.catchUp(run);
     if (!run.preempted) _recallIndex.indexInBackground();
+  }
+
+  /// Has the model fix each chart in the reply [replyId] that cannot be
+  /// drawn, replacing the fence in the stored reply with the corrected spec
+  /// once it parses. A chart whose repair fails stays as written and shows
+  /// the code with the parser's reason.
+  Future<void> _repairCharts(BackgroundRun run, int replyId) async {
+    final start = _messages.indexWhere((m) => m.id == replyId);
+    if (start < 0) return;
+    final fixes = <({String source, String fixed})>[];
+    for (final chart in ChartRepair.broken(_messages[start].content)) {
+      final raw = await run.generate(ChartRepair.prompt(chart));
+      if (raw == null) break;
+      final fixed = ChartRepair.corrected(chart.language, raw);
+      if (fixed != null) fixes.add((source: chart.source, fixed: fixed));
+    }
+    // The generations above ran while the user could act: the message may
+    // have been edited, versioned or continued since the charts were read,
+    // and a reply in progress holds the message it is writing to. Each
+    // correction applies only where its fence is still in the message as
+    // it stands now.
+    if (fixes.isEmpty || _disposed || busy) return;
+    final at = _messages.indexWhere((m) => m.id == replyId);
+    if (at < 0) return;
+    final m = _messages[at];
+    var content = m.content;
+    for (final fix in fixes) {
+      if (content.contains(fix.source)) {
+        content = content.replaceFirst(fix.source, fix.fixed);
+      }
+    }
+    if (content == m.content) return;
+    _messages[at] = ChatMessage(
+      id: m.id,
+      seq: m.seq,
+      role: m.role,
+      content: content,
+      imageIds: m.imageIds,
+      created: m.created,
+      stats: m.stats,
+      version: m.version,
+      versionCount: m.versionCount,
+    );
+    notifyListeners();
+    await _native.dbUpdateMessage(
+      replyId,
+      content,
+      jsonEncode(m.stats!.toJson()),
+    );
   }
 
   /// Token counts for [history] and [system] under [spec], and a [cost]
@@ -1137,6 +1483,7 @@ class ChatSession extends ChangeNotifier {
     unawaited(HapticFeedback.mediumImpact());
     _stopRequested = true;
     _queue.withdraw(this);
+    await _tools?.cancelCalls();
     await _generation?.cancel();
   }
 

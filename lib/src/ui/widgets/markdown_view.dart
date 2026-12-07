@@ -216,7 +216,11 @@ class _BlockColumn extends StatelessWidget {
       MdRule() => Divider(color: c.hairline),
       MdCode(:final language, :final code, :final closed)
           when ChartSpec.languages.contains(language) =>
-        ChartBlock(language: language, source: code, closed: closed),
+        ChartBlock(
+          language: language,
+          source: code,
+          closed: closed || caret == null,
+        ),
       MdCode(:final language, :final code) => CodeBlock(
         language: language,
         code: code,

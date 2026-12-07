@@ -26,11 +26,28 @@ class SettingsStore extends ChangeNotifier {
   /// mode and the Ask sheet.
   bool directDefault = false;
 
+  /// New chats search the user's library folders.
+  bool libraryDefault = false;
+
   /// The one-time explanation of Direct mode has been shown.
   bool directIntroSeen = false;
 
   /// Whether Aithra keeps and uses long-term memories about the user.
   bool memoryEnabled = true;
+
+  /// A quiet line of measured speed under each finished reply.
+  bool showSpeed = true;
+
+  /// Whether the model is offered tools (Settings → Actions).
+  bool actionsEnabled = true;
+
+  /// Names of tools the user switched off. Built-in tools are on until
+  /// listed here.
+  Set<String> disabledTools = {};
+
+  /// Ids of third-party tool providers the user switched on; they are off
+  /// until listed here.
+  Set<String> enabledProviders = {};
 
   /// Voice mode shows what was heard and the reply; off, only the orb.
   bool voiceTranscript = true;
@@ -65,9 +82,18 @@ class SettingsStore extends ChangeNotifier {
     aboutUser = j['aboutUser'] as String? ?? '';
     replyStyle = j['replyStyle'] as String? ?? '';
     directDefault = j['directDefault'] as bool? ?? false;
+    libraryDefault = j['libraryDefault'] as bool? ?? false;
     directIntroSeen = j['directIntroSeen'] as bool? ?? false;
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
+    showSpeed = j['showSpeed'] as bool? ?? true;
+    actionsEnabled = j['actionsEnabled'] as bool? ?? true;
+    disabledTools = {
+      ...(j['disabledTools'] as List? ?? const []).cast<String>(),
+    };
+    enabledProviders = {
+      ...(j['enabledProviders'] as List? ?? const []).cast<String>(),
+    };
     ttsLanguage = j['ttsLanguage'] as String?;
     ttsVoice = j['ttsVoice'] as String?;
     ttsRate = (j['ttsRate'] as num? ?? 1).toDouble();
@@ -97,9 +123,14 @@ class SettingsStore extends ChangeNotifier {
       'aboutUser': aboutUser,
       'replyStyle': replyStyle,
       'directDefault': directDefault,
+      'libraryDefault': libraryDefault,
       'directIntroSeen': directIntroSeen,
       'memoryEnabled': memoryEnabled,
       'voiceTranscript': voiceTranscript,
+      'showSpeed': showSpeed,
+      'actionsEnabled': actionsEnabled,
+      'disabledTools': disabledTools.toList(),
+      'enabledProviders': enabledProviders.toList(),
       'ttsLanguage': ttsLanguage,
       'ttsVoice': ttsVoice,
       'ttsRate': ttsRate,

@@ -4,25 +4,54 @@ import 'package:aithra/src/models/import_candidate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('model recommendation follows the memory free on the phone', () {
+  group('model recommendation follows the fit badge', () {
+    const roomy = 16 * 1024;
+    ModelSpec? pick(int free, {int total = roomy}) =>
+        recommendFor(totalRamMb: total, availRamMb: free);
+
     test('a phone with 6 GB free gets Gemma 4 E4B, one with 3.5 GB E2B', () {
-      expect(recommendFor(6 * 1024).id, 'gemma4-e4b');
-      expect(recommendFor((3.5 * 1024).round()).id, 'gemma4-e2b');
+      expect(pick(6 * 1024)!.id, 'gemma4-e4b');
+      expect(pick((3.5 * 1024).round())!.id, 'gemma4-e2b');
     });
 
     test('the weights and the cache both count', () {
       final e4b = catalog.firstWhere((m) => m.id == 'gemma4-e4b');
-      final fits = (residentBytes(e4b)! / (1024 * 1024)).ceil();
-      expect(recommendFor(fits).id, 'gemma4-e4b');
-      expect(recommendFor(fits - 1).id, 'gemma4-e2b');
+      final fits = (residentBytes(e4b) / (1024 * 1024)).ceil();
+      expect(pick(fits)!.id, 'gemma4-e4b');
+      expect(pick(fits - 1)!.id, 'gemma4-e2b');
     });
 
-    test(
-      'a phone with nothing to spare still gets the smallest chat model',
-      () {
-        expect(recommendFor(1024).id, 'gemma4-e2b');
-      },
-    );
+    test('with too little free, the model closest to fitting', () {
+      expect(pick(1024)!.id, 'gemma4-e2b');
+      // A Pixel 8 (7.4 GB) with 1 GB free: E4B is too big, E2B is tight.
+      final pixel8 = pick(1024, total: 7578)!;
+      expect(pixel8.id, 'gemma4-e2b');
+      expect(fitFor(pixel8, totalRamMb: 7578, availRamMb: 1024), Fit.tight);
+    });
+
+    test('nothing is recommended when every model is too big', () {
+      expect(pick(1024, total: 2048), isNull);
+    });
+
+    test('the recommendation is never badged too big', () {
+      for (final total in [2048, 4096, 6144, 7578, 8192, 12288]) {
+        for (final free in [512, 1024, 2048, 4096]) {
+          final m = recommendFor(totalRamMb: total, availRamMb: free);
+          if (m == null) continue;
+          expect(
+            fitFor(m, totalRamMb: total, availRamMb: free),
+            isNot(Fit.tooBig),
+          );
+        }
+      }
+    });
+  });
+
+  test('every catalog model states what its cache costs', () {
+    for (final m in catalog) {
+      expect(m.kvBytesPerToken, isNotNull, reason: m.id);
+    }
+    expect(embeddingModel.kvBytesPerToken, isNotNull);
   });
 
   group('imported context is sized to the file and the free memory', () {
@@ -157,6 +186,59 @@ void main() {
       final spec = ModelSpec.imported('imported/x.litertlm', 1, facts: facts);
       expect(spec.contextTokens, 32768);
       expect(spec.thinks, isTrue);
+    });
+  });
+
+  group('fit badge', () {
+    ModelSpec byId(String id) => catalog.firstWhere((m) => m.id == id);
+
+    test('comfortable when it fits the free memory, tight when only the '
+        'total holds it, too big past the warning share of RAM', () {
+      final e2b = byId('gemma4-e2b');
+      expect(
+        fitFor(e2b, totalRamMb: 12 * 1024, availRamMb: 8 * 1024),
+        Fit.comfortable,
+      );
+      expect(
+        fitFor(e2b, totalRamMb: 12 * 1024, availRamMb: 2 * 1024),
+        Fit.tight,
+      );
+      expect(
+        fitFor(e2b, totalRamMb: 4 * 1024, availRamMb: 3 * 1024),
+        Fit.tooBig,
+      );
+    });
+
+    test('an imported bundle that does not state its cache is judged by '
+        'its file', () {
+      final bundle = ModelSpec.imported(
+        'x.litertlm',
+        700 * 1024 * 1024,
+        facts: const ModelFacts(
+          maxContextTokens: 4096,
+          dynamicContext: true,
+          thinks: false,
+          sampling: null,
+        ),
+      );
+      expect(bundle.kvBytesPerToken, isNull);
+      expect(residentBytes(bundle), bundle.sizeBytes);
+      expect(
+        fitFor(bundle, totalRamMb: 8 * 1024, availRamMb: 2 * 1024),
+        Fit.comfortable,
+      );
+    });
+  });
+
+  group('catalog entries are pinned', () {
+    test('unique ids, a commit in the URL, a SHA-256, a size', () {
+      expect({for (final m in catalog) m.id}, hasLength(catalog.length));
+      for (final m in [...catalog, embeddingModel]) {
+        expect(m.url, matches(RegExp(r'/resolve/[0-9a-f]{40}/')), reason: m.id);
+        expect(m.sha256, matches(RegExp(r'^[0-9a-f]{64}$')), reason: m.id);
+        expect(m.url.endsWith(m.fileName), isTrue, reason: m.id);
+        expect(m.sizeBytes, greaterThan(0), reason: m.id);
+      }
     });
   });
 }

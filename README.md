@@ -4,7 +4,7 @@
 
 # Aithra: a private AI assistant that runs offline on your phone
 
-**Chat, talk, ask about photos and documents, and draw charts, all on your Android phone.
+**Chat, talk, ask about photos, documents and your own folders, and let it set alarms, add events or open apps, all on your Android phone.
 No cloud, no account, and nothing you type ever leaves the device.**
 
 [![Download APK](https://img.shields.io/github/v/release/MalicKAbdullah/aithra?label=Download%20APK&style=for-the-badge&color=C2410C)](https://github.com/MalicKAbdullah/aithra/releases/latest)
@@ -42,14 +42,18 @@ with a ~500-token prompt and 128 generated tokens:
 | CPU | 4.22 s | 119 tok/s | 9.7 tok/s | 1.8 GB |
 
 ★ The backend Aithra picked automatically: it was the fastest one that answered every check correctly.
-Run the same benchmark on your own phone under **Settings → Performance**.
+Every reply shows its own speed. To run the same benchmark on your phone and share the result as a card, open **Settings → Performance**.
 
 ## What it can do
 
 | | |
 |---|---|
+| ⚡ **Actions** | "Wake me at 6:30", "add lunch with Sara on Friday", "text Mum I'm running late": Aithra sets alarms and timers, adds calendar events and reminders, drafts messages and emails, calls, opens apps and maps, and toggles the flashlight, volume and Do Not Disturb. Anything that changes something waits for your tap. You can switch each tool on or off. |
+| 🧩 **Tools from other apps** | Apps can offer Aithra their own tools through an on-device protocol shaped like MCP. A provider is off until you enable it, and every call it handles waits for your tap. See [docs/tools.md](docs/tools.md) to build one. |
+| 🟠 **Your phone's assistant** | Set Aithra as the default digital assistant, then long-press power in any app. It reads the screen, and the screenshot if you allow it, and answers about what you're looking at. |
+| 📚 **Library** | Pick folders of PDFs, Word and text files. Aithra indexes them in the background, keeps the index encrypted, and answers with the exact file and page. |
 | 💬 **Chat** | Replies stream as they're written, with formatted text, tables, code highlighting and LaTeX math. You can stop, regenerate, edit and branch a conversation, and copy a reply as Markdown or plain text. |
-| 📊 **Charts and graphs** | Ask it to plot `sin(x)` or chart your numbers, and it draws bar, line, pie and scatter charts right in the reply. You can copy the data straight into a spreadsheet. |
+| 📊 **Charts and graphs** | Ask it to plot `sin(x)` or chart your numbers, and it draws bar, line, pie and scatter charts right in the reply. If the model gets the chart format wrong, Aithra asks it to fix the chart. You can copy the data straight into a spreadsheet. |
 | 📄 **Documents** | Attach a PDF, Word or text file, or share one to Aithra. Answers cite the page they came from, like `[report.pdf · p.3]`, and scanned pages are read by the vision model. |
 | 🖼️ **Photos** | Ask about a picture from your gallery or camera. Gemma 4 sees it on the device. |
 | 🎙️ **Voice** | Dictate with live text, or have a hands-free voice conversation that you can interrupt mid-reply. There's also a Quick Settings tile. |
@@ -64,11 +68,11 @@ Run the same benchmark on your own phone under **Settings → Performance**.
 | Gemma 4 E2B | 2.6 GB | GPU / CPU | Recommended for most phones; understands images |
 | Gemma 4 E4B | 3.7 GB | GPU / CPU | Smarter, for phones with more RAM; understands images |
 | Gemma 3 1B (Tensor NPU) | 0.9 GB | Pixel 8 NPU | Experimental |
-| Qwen 3.5 2B, Gemma 3 1B (GGUF) | 0.7–1.2 GB | CPU (llama.cpp) | Experimental |
+| Llama 3.2 1B / 3B, Qwen 3 1.7B / 4B, Qwen 3.5 2B, Phi-4 mini, SmolLM3 3B, Gemma 3 1B (GGUF) | 0.7–2.5 GB | CPU (llama.cpp) | Experimental |
 | Your own `.gguf` / `.litertlm` | any | CPU / GPU | Import from a file |
 | EmbeddingGemma 300M | 0.3 GB | CPU | Optional: powers memory across chats and document search |
 
-Downloads come from pinned Hugging Face revisions and are checked against their SHA-256 hashes.
+The Models screen badges each model by how it fits your phone's memory and recommends one. Downloads come from pinned Hugging Face revisions and are checked against their SHA-256 hashes.
 
 ## Install
 
@@ -81,7 +85,7 @@ arm64 phone, plus about 3 GB of free storage for the recommended model.
 The only network request Aithra ever makes is downloading a model file you chose. Chats, images, documents
 and their search index live in an encrypted SQLite database, and settings and memories are encrypted vault
 files. Android cloud backup is turned off for the app.
-See the [privacy page](https://offlyne-store.vercel.app/aithra/privacy) for each permission and why it's needed.
+Actions use Android's own apps through intents. Contacts, calendar and Do Not Disturb access are requested the first time a tool needs them. See the [privacy page](https://offlyne-store.vercel.app/aithra/privacy) for each permission and why it's needed.
 
 ## Under the hood
 

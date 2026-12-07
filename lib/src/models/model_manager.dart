@@ -187,11 +187,14 @@ class ModelManager extends ChangeNotifier {
   int? availRamMb;
 
   /// The model to offer first on this phone; null until [loadDevice] knows
-  /// its free memory.
-  ModelSpec? get recommended {
-    final free = availRamMb;
-    return free == null ? null : recommendFor(free);
-  }
+  /// its memory, and when no catalog model fits it.
+  ModelSpec? get recommended => switch ((totalRamMb, availRamMb)) {
+    (final total?, final free?) => recommendFor(
+      totalRamMb: total,
+      availRamMb: free,
+    ),
+    _ => null,
+  };
 
   /// Reads the phone's RAM and what is free now; with [again], also when it
   /// has been read before (free memory moves).

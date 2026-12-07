@@ -1,0 +1,406 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../chat/chat_models.dart';
+import '../chat/chat_session.dart';
+import '../chat/context_builder.dart';
+import '../chat/prompts.dart' show PromptTier;
+import '../engine/engine_service.dart';
+import '../models/catalog.dart';
+import '../platform/native.dart';
+import '../tools/tool_history.dart';
+import '../tools/tool_protocol.dart';
+import '../tools/tool_registry.dart';
+import '../tools/tool_run.dart';
+import 'ask_controller.dart';
+
+/// One line of the assist sheet's conversation.
+sealed class AssistEntry {
+  const AssistEntry();
+}
+
+class AssistQuestion extends AssistEntry {
+  const AssistQuestion(this.text);
+  final String text;
+}
+
+class AssistReply extends AssistEntry {
+  AssistReply(this.text, this.runs);
+  final String text;
+  final List<ToolRun> runs;
+}
+
+/// "Ask about this screen": a short conversation over what the system
+/// handed the assist session, the text of the screen below and, if the
+/// user allows it and the model can see, a screenshot. Nothing leaves the
+/// phone, and nothing is stored unless the user continues in the app.
+/// Tools work as in a chat; their cards sit in the conversation.
+class AssistController extends ChangeNotifier {
+  AssistController(this.base, this.native, {this.screenText, this.screenshot});
+
+  final AskController base;
+  final NativeBridge native;
+
+  /// The visible text of the app below, or null when the system gave none.
+  final String? screenText;
+  final Uint8List? screenshot;
+
+  final List<AssistEntry> entries = [];
+  final StreamingText answer = StreamingText();
+  String? error;
+  bool busy = false;
+
+  final List<EngineTurn> _history = [];
+
+  /// Whether the first turn, which carries the screen's text, has been cut
+  /// to the model's context.
+  bool _firstFitted = false;
+  AssistReply? _awaiting;
+  ToolMode _mode = ToolMode.off;
+  ToolRegistry? _registry;
+  Generation? _generation;
+  bool _stopRequested = false;
+  int? _usedTokens;
+
+  /// Whether the screenshot goes to the model; null when there is none.
+  bool? get screenshotUsed {
+    if (screenshot == null) return null;
+    return base.assistant.activeModel?.vision ?? false;
+  }
+
+  Future<void> ask(String question) async {
+    if (busy || !base.canAsk || question.trim().isEmpty) return;
+    await _skipPending();
+    error = null;
+    entries.add(AssistQuestion(question.trim()));
+    final first = _history.isEmpty;
+    final images = first && screenshotUsed == true
+        ? [screenshot!]
+        : const <Uint8List>[];
+    _history.add(
+      EngineTurn(
+        'user',
+        first ? _firstTurn(question.trim()) : question.trim(),
+        images,
+      ),
+    );
+    notifyListeners();
+    await _run();
+  }
+
+  String _firstTurn(String question) {
+    final b = StringBuffer();
+    if (screenText != null && screenText!.trim().isNotEmpty) {
+      b
+        ..writeln(
+          'The user is looking at an app on their phone and asks about it. '
+          'This is the text on their screen:',
+        )
+        ..writeln('---')
+        ..writeln(screenText!.trim())
+        ..writeln('---');
+    }
+    if (screenshotUsed == true) {
+      b.writeln('A screenshot of the screen is attached.');
+    }
+    b.write(question);
+    return b.toString();
+  }
+
+  Future<void> _skipPending() async {
+    final waiting = _awaiting;
+    if (waiting == null) return;
+    for (final (i, r) in waiting.runs.indexed) {
+      if (r.state == RunState.pending) {
+        waiting.runs[i] = r.withState(RunState.skipped);
+      }
+    }
+    _finishExchange(waiting);
+  }
+
+  void _finishExchange(AssistReply reply) {
+    _awaiting = null;
+    for (final t in expandRuns(reply.text, reply.runs, _mode)) {
+      _history.add(_engineTurn(t));
+    }
+  }
+
+  EngineTurn _engineTurn(ToolTurn t) => EngineTurn(
+    t.role,
+    t.role == 'tool' ? '' : t.text,
+    const [],
+    '',
+    [
+      for (final c in t.calls) {'name': c.name, 'arguments': c.arguments},
+    ],
+    [
+      for (final r in t.results)
+        {'name': r.name, (r.isError ? 'error' : 'result'): r.modelResult},
+    ],
+  );
+
+  /// Generates the model's reply to the conversation; when it calls tools
+  /// that all ran, answers again with their results.
+  Future<void> _run() async {
+    busy = true;
+    _stopRequested = false;
+    notifyListeners();
+    final engine = base.engine;
+    final hold = engine.holdReply(onStop: () => unawaited(stop()));
+    try {
+      while (!_stopRequested) {
+        answer.reset();
+        final prepared = await base.assistant.prepare();
+        final (spec, _) = prepared!;
+        final contextSize = engine.contextSize!;
+        if (_usedTokens case final used?
+            when used + replyHeadroom(contextSize) > contextSize) {
+          throw const ReplyFailure(
+            'This conversation has filled the sheet. Continue it in Aithra.',
+            ErrorAction.newChat,
+          );
+        }
+        final setup = await _setup(spec, contextSize);
+        if (_stopRequested) return;
+        if (!_firstFitted) {
+          _history[0] = await _fitFirstTurn(spec, setup.system, contextSize);
+          _firstFitted = true;
+        }
+        if (_stopRequested) return;
+        final g = _generation = engine.generate(
+          [EngineTurn('system', setup.system), ..._history],
+          keepContext: true,
+          tools: _mode == ToolMode.native
+              ? _registry!.declarationsJson()
+              : null,
+        );
+        final raw = StringBuffer();
+        var shown = 0;
+        final sub = g.text.listen((original) {
+          if (_mode != ToolMode.text) return answer.add(original);
+          raw.write(original);
+          final visible = visibleReplyText(raw.toString());
+          final chunk = visible.substring(shown);
+          shown = visible.length;
+          if (chunk.isNotEmpty) answer.add(chunk);
+        });
+        final metrics = await g.done;
+        await sub.cancel();
+        _usedTokens = metrics.contextTokens;
+        if (g.cancelled) {
+          if (!_stopRequested) error = 'Android needed memory back. Try again.';
+          return;
+        }
+        final List<RawCall> calls;
+        final String text;
+        if (_mode == ToolMode.text) {
+          final parsed = parseToolReply(raw.toString());
+          calls = parsed.calls;
+          text = parsed.text;
+        } else {
+          calls = [
+            for (final c in g.toolCalls)
+              RawCall(c['name']! as String, c['arguments']),
+          ];
+          text = answer.full.trim();
+        }
+        final runner = _registry == null
+            ? null
+            : ToolRunner(_registry!, base.tools.env);
+        final runs = [
+          for (final c in calls)
+            await runner!.begin(c.name, c.arguments, error: c.error),
+        ];
+        final reply = AssistReply(text, runs);
+        if (text.isNotEmpty || runs.isNotEmpty) entries.add(reply);
+        answer.reset();
+        if (runs.isEmpty) {
+          _history.add(EngineTurn('model', text));
+          return;
+        }
+        if (runs.any((r) => !r.resolved)) {
+          _awaiting = reply;
+          return;
+        }
+        _finishExchange(reply);
+        notifyListeners();
+      }
+    } on PlatformException catch (e) {
+      error = e.message ?? e.code;
+    } on ReplyFailure catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+      hold.end();
+      _generation = null;
+      notifyListeners();
+    }
+  }
+
+  /// The first turn, its screen text shortened to what the context leaves
+  /// beside the system message and the reply (as the Ask sheet does for a
+  /// long selection).
+  Future<EngineTurn> _fitFirstTurn(
+    ModelSpec spec,
+    String system,
+    int contextSize,
+  ) async {
+    final engine = base.engine;
+    final first = _history.first;
+    final ratio = base.assistant.tokensPerByte(spec);
+    final counted = await engine.countTokens([
+      EngineTurn('system', system),
+      EngineTurn('user', first.text),
+    ]);
+    Future<int> cost(String text) async => counted.counts == null
+        ? estimateTokens(text, ratio)
+        : (await engine.countTokens([EngineTurn('user', text)])).counts!.single;
+    final declarations = _mode == ToolMode.native
+        ? await cost(_registry!.declarationsJson())
+        : 0;
+    final fitted = await fitMessage(
+      PromptMessage(
+        seq: 0,
+        isUser: true,
+        text: first.text,
+        tokens: counted.counts?[1] ?? estimateTokens(first.text, ratio),
+      ),
+      room:
+          contextSize -
+          replyHeadroom(contextSize) -
+          (counted.counts?.first ?? estimateTokens(system, ratio)) -
+          (counted.overhead ?? 0) -
+          declarations,
+      cost: cost,
+    );
+    return EngineTurn(first.role, fitted.text, first.images);
+  }
+
+  /// The system message, and whether tools are offered (full tier, and
+  /// their declarations fit beside the bare instructions).
+  Future<({String system})> _setup(ModelSpec spec, int contextSize) async {
+    final settings = base.settings;
+    final engine = base.engine;
+    final ratio = base.assistant.tokensPerByte(spec);
+    Future<int> cost(String text) async =>
+        (await engine.countTokens([EngineTurn('user', text)])).counts?.single ??
+        estimateTokens(text, ratio);
+    final draft = SystemContext(
+      now: DateTime.now(),
+      aboutUser: settings.aboutUser,
+      replyStyle: settings.replyStyle,
+      direct: settings.directDefault,
+    );
+    final tier = await chooseTier(
+      draft,
+      budget: systemBudget(contextSize),
+      cost: cost,
+    );
+    _mode = ToolMode.off;
+    _registry = null;
+    var toolText = '';
+    final registry = tier == PromptTier.full
+        ? await base.tools.registry()
+        : null;
+    if (registry != null) {
+      final native = spec.runtime == Runtime.litertlm;
+      final text = native ? '' : toolInstructions(registry);
+      final tokens = await cost(native ? registry.declarationsJson() : text);
+      final bare = await cost(
+        buildSystemPrompt(SystemContext(now: draft.now, direct: draft.direct)),
+      );
+      if (bare + tokens <= systemBudget(contextSize)) {
+        _registry = registry;
+        _mode = native ? ToolMode.native : ToolMode.text;
+        toolText = text;
+      }
+    }
+    return (
+      system: buildSystemPrompt(draft.withTier(tier).withTools(toolText)),
+    );
+  }
+
+  /// The user's tap on card [ord] of [reply]. When every card is answered,
+  /// the model finishes with the results.
+  Future<void> resolve(AssistReply reply, int ord, {required bool run}) async {
+    if (!identical(reply, _awaiting) ||
+        reply.runs[ord].state != RunState.pending) {
+      return;
+    }
+    var r = reply.runs[ord];
+    if (run) {
+      final registry = await base.tools.registry();
+      r = registry == null
+          ? r.withState(RunState.failed, 'Actions are switched off.')
+          : await ToolRunner(registry, base.tools.env).confirm(r);
+    } else {
+      r = r.withState(RunState.declined);
+    }
+    reply.runs[ord] = r;
+    notifyListeners();
+    if (reply.runs.every((x) => x.resolved)) {
+      _finishExchange(reply);
+      await _run();
+    }
+  }
+
+  Future<void> stop() async {
+    _stopRequested = true;
+    await base.tools.cancelCalls();
+    await _generation?.cancel();
+  }
+
+  Future<void> close() => native.askClose();
+
+  /// Saves the conversation as a chat and opens it in the app.
+  Future<void> continueInChat() async {
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final firstQuestion = entries.whereType<AssistQuestion>().first.text;
+    await native.dbCreateConversation(id, titleFrom(firstQuestion), now);
+    var at = now;
+    for (final e in entries) {
+      switch (e) {
+        case AssistQuestion(:final text):
+          await native.dbAddMessage(
+            convId: id,
+            role: 'user',
+            content: text,
+            images: const [],
+            stats: null,
+            now: at++,
+          );
+        case AssistReply(:final text, :final runs):
+          final saved = await native.dbAddMessage(
+            convId: id,
+            role: 'model',
+            content: text,
+            images: const [],
+            stats: null,
+            now: at++,
+          );
+          if (runs.isNotEmpty) {
+            await native.dbPutActions(saved['id']! as int, [
+              for (final r in runs)
+                jsonEncode(
+                  (r.state == RunState.pending
+                          ? r.withState(RunState.skipped)
+                          : r)
+                      .toJson(),
+                ),
+            ]);
+          }
+      }
+    }
+    await native.askOpenChat(id);
+  }
+
+  @override
+  void dispose() {
+    unawaited(stop());
+    super.dispose();
+  }
+}

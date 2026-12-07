@@ -14,12 +14,17 @@ typedef Fx = double Function(double x);
 ///   power   := atom (('^' | '**') unary)?           (right-associative)
 ///   atom    := number | 'x' | constant | name '(' sum (',' sum)* ')'
 ///            | '(' sum ')'
-Fx compileExpr(String source) => _ExprParser(source).parse();
+///
+/// With [variable] false there is no `x`: the result is a constant and
+/// `x` is an unknown name.
+Fx compileExpr(String source, {bool variable = true}) =>
+    _ExprParser(source, variable: variable).parse();
 
 class _ExprParser {
-  _ExprParser(this.src);
+  _ExprParser(this.src, {required this.variable});
 
   final String src;
+  final bool variable;
   int i = 0;
 
   Fx parse() {
@@ -52,7 +57,7 @@ class _ExprParser {
       if (_eat('+')) {
         final a = f, b = _product();
         f = (x) => a(x) + b(x);
-      } else if (_eat('-')) {
+      } else if (_eat('-') || _eat('−')) {
         final a = f, b = _product();
         f = (x) => a(x) - b(x);
       } else {
@@ -95,11 +100,35 @@ class _ExprParser {
 
   Fx _power() {
     final base = _atom();
+    final sup = _superscript();
+    if (sup != null) return (x) => math.pow(base(x), sup).toDouble();
     if (_eat('^') || _eat('**')) {
       final exp = _unary();
       return (x) => math.pow(base(x), exp(x)).toDouble();
     }
     return base;
+  }
+
+  static const _superDigits = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+
+  /// A run of superscript digits such as `²` or `¹⁰`, with an optional
+  /// leading `⁻`.
+  double? _superscript() {
+    final start = i;
+    final negative = i < src.length && src[i] == '⁻';
+    if (negative) i++;
+    var value = 0;
+    var digits = 0;
+    while (i < src.length && _superDigits.contains(src[i])) {
+      value = value * 10 + _superDigits.indexOf(src[i]);
+      digits++;
+      i++;
+    }
+    if (digits == 0) {
+      i = start;
+      return null;
+    }
+    return negative ? -value.toDouble() : value.toDouble();
   }
 
   Fx _atom() {
@@ -129,7 +158,7 @@ class _ExprParser {
     final word = name[0]!;
     final at = i;
     i = name.end;
-    if (word == 'x') return (x) => x;
+    if (variable && word == 'x') return (x) => x;
     final constant = _constants[word];
     if (constant != null) return (_) => constant;
     final fn = _functions[word];

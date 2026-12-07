@@ -73,7 +73,13 @@ class CancellingEngine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
-  }) async => {'cancelled': cancelled, 'stopped': false, 'promptTokens': 10};
+    String? tools,
+  }) async => {
+    'toolCalls': const <Object?>[],
+    'cancelled': cancelled,
+    'stopped': false,
+    'promptTokens': 10,
+  };
 
   @override
   Future<void> unload() async {}
@@ -124,19 +130,26 @@ class LeavingEngine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) async {
     if (_first == null) {
       _first = Completer();
       setVisible(false);
       return _first!.future;
     }
-    return {'cancelled': false, 'promptTokens': 10};
+    return {
+      'toolCalls': const <Object?>[],
+      'cancelled': false,
+      'promptTokens': 10,
+    };
   }
 
   @override
   Future<void> cancel(int requestId) async {
     final first = _first!;
-    if (!first.isCompleted) first.complete({'cancelled': true});
+    if (!first.isCompleted) {
+      first.complete({'toolCalls': const <Object?>[], 'cancelled': true});
+    }
   }
 
   @override

@@ -12,9 +12,12 @@ class EngineTurn {
     this.text, [
     this.images = const [],
     this.context = '',
+    this.toolCalls = const [],
+    this.toolResults = const [],
   ]);
 
-  /// `system`, `user` or `model`.
+  /// `system`, `user`, `model`, or `tool` (the results of a native model
+  /// turn's [toolCalls]).
   final String role;
   final String text;
   final List<Uint8List> images;
@@ -25,11 +28,20 @@ class EngineTurn {
   /// turn and the engine can keep it (see `keepContext`).
   final String context;
 
+  /// Calls this model turn made, as `{name, arguments}` (native tool
+  /// calling only).
+  final List<Map<String, Object?>> toolCalls;
+
+  /// Results of the previous turn's calls, as `{name, result, error}`.
+  final List<Map<String, Object?>> toolResults;
+
   Map<String, Object?> toMap() => {
     'role': role,
     'text': text,
     'images': images,
     'context': context,
+    'toolCalls': toolCalls,
+    'toolResults': toolResults,
   };
 }
 
@@ -93,6 +105,7 @@ class NativeBridge {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) => _map('engine.generate', {
     'requestId': requestId,
     'turns': [for (final t in turns) t.toMap()],
@@ -101,6 +114,7 @@ class NativeBridge {
     'topK': topK,
     'topP': topP,
     'thinking': thinking,
+    'tools': tools,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
     'background': background,
@@ -155,6 +169,77 @@ class NativeBridge {
 
   Future<void> unload() => _channel.invokeMethod('engine.unload');
 
+  // -- Digital assistant (see AssistService.kt) ------------------------------
+
+  /// Whether Aithra holds Android's assistant role.
+  Future<bool> assistIsDefault() => _call<bool>('assist.isDefault');
+
+  /// Opens the system's default digital assistant picker.
+  Future<void> assistOpenSettings() =>
+      _channel.invokeMethod('assist.openSettings');
+
+  /// What the assist sheet was opened with: the `screenText` of the app
+  /// below it, if the system gave it, and its `screenshot` (JPEG bytes), if
+  /// the user allows screenshots for assistants.
+  Future<({String? screenText, Uint8List? screenshot})> assistContext() async {
+    final m = await _map('assist.context', const {});
+    return (
+      screenText: m['screenText'] as String?,
+      screenshot: m['screenshot'] as Uint8List?,
+    );
+  }
+
+  // -- Tools (see lib/src/tools and ToolIntents.kt, DeviceOps.kt) ----------
+
+  /// Starts the activity [spec] describes; `{ok, text}`.
+  Future<Map<String, Object?>> toolIntent(Map<String, Object?> spec) =>
+      _map('tool.intent', {'spec': spec});
+
+  /// Runs device operation [op]; `{ok, text}`.
+  Future<Map<String, Object?>> toolDevice(
+    String op,
+    Map<String, Object?> args,
+  ) => _map('tool.device', {'op': op, 'args': args});
+
+  /// Labels of the apps with a launcher icon.
+  Future<List<String>> toolApps() async => [
+    for (final l in await _call<List<Object?>>('tool.apps')) l! as String,
+  ];
+
+  /// Asks for [permission] unless already decided; whether it is granted.
+  Future<bool> toolPermission(String permission) =>
+      _call<bool>('tool.permission', {'permission': permission});
+
+  /// Installed apps that offer tools: `package`, `label`, `icon` (PNG).
+  Future<List<Map<String, Object?>>> toolProviders() =>
+      _rows('tool.providers', const {});
+
+  /// The installed provider apps as `package|updated`, sorted: changes when
+  /// one is installed, removed or updated.
+  Future<List<String>> toolProviderPackages() async => [
+    for (final l in await _call<List<Object?>>('tool.providerPackages'))
+      l! as String,
+  ]..sort();
+
+  /// Ends the provider calls still waiting for an answer.
+  Future<void> toolProviderCancel() =>
+      _channel.invokeMethod('tool.providerCancel');
+
+  /// A provider's tool manifest (MCP `tools/list` shape) as JSON.
+  Future<String> toolProviderTools(String package) =>
+      _call<String>('tool.providerTools', {'package': package});
+
+  /// Calls [tool] of a provider with JSON [arguments]; the JSON result.
+  Future<String> toolProviderCall(
+    String package,
+    String tool,
+    String arguments,
+  ) => _call<String>('tool.providerCall', {
+    'package': package,
+    'tool': tool,
+    'arguments': arguments,
+  });
+
   // -- Encrypted chat store (Android SQLite, see ChatDb.kt) ----------------
 
   Future<void> dbOpen(Uint8List key) =>
@@ -187,13 +272,31 @@ class NativeBridge {
     int now, {
     bool private = false,
     bool direct = false,
+    bool searchLibrary = false,
   }) => _channel.invokeMethod('db.createConversation', {
     'id': id,
     'title': title,
     'now': now,
     'private': private,
     'direct': direct,
+    'searchLibrary': searchLibrary,
   });
+
+  /// Stores [calls] (JSON of each `ToolRun`) as the tool calls of message
+  /// [msgId], replacing any.
+  Future<void> dbPutActions(int msgId, List<String> calls) =>
+      _channel.invokeMethod('db.putActions', {'msgId': msgId, 'calls': calls});
+
+  Future<void> dbUpdateAction(int msgId, int ord, String data) =>
+      _channel.invokeMethod('db.updateAction', {
+        'msgId': msgId,
+        'ord': ord,
+        'data': data,
+      });
+
+  /// Every tool call of [convId]: `msgId`, `ord`, `data` (JSON).
+  Future<List<Map<String, Object?>>> dbActions(String convId) =>
+      _rows('db.actions', {'convId': convId});
 
   Future<void> dbUpdateConversation(String id, Map<String, Object?> fields) =>
       _channel.invokeMethod('db.updateConversation', {
@@ -511,9 +614,96 @@ class NativeBridge {
         'cites': cites,
       });
 
-  /// Every citation in [convId]: `msgId`, `docId`, `ord`, `page`, `name`.
+  /// Every citation in [convId]: `msgId`, `docId`, `ord`, `page`, `name`,
+  /// `inLibrary`.
   Future<List<Map<String, Object?>>> citations(String convId) =>
       _rows('doc.citations', {'convId': convId});
+
+  // -- Library (LibraryStore.kt) -------------------------------------------
+
+  /// Asks the user for a folder (Android's folder picker) and adds it to
+  /// the library; its id, or null when the picker was dismissed.
+  Future<String?> pickLibraryFolder() =>
+      _channel.invokeMethod<String>('library.pickFolder');
+
+  /// The folders with their file counts: `id`, `name`, `scanned`, `error`,
+  /// `files`, `indexed`, `pending`, `failed`, `skipped`, `unembedded`.
+  Future<List<Map<String, Object?>>> libraryFolders() =>
+      _rows('library.folders', const {});
+
+  /// One page of a folder's files (`name`, `state`, `error`, `size`,
+  /// `modified`), those in [state] when given.
+  Future<List<Map<String, Object?>>> libraryFiles(
+    String folderId, {
+    String? state,
+    required int offset,
+    required int limit,
+  }) => _rows('library.files', {
+    'folderId': folderId,
+    'state': state,
+    'offset': offset,
+    'limit': limit,
+  });
+
+  /// Lists the folder and marks new and changed files pending (and, with
+  /// [retryFailed], failed ones too); removes files that are gone.
+  Future<({int added, int changed, int removed})> scanLibraryFolder(
+    String folderId, {
+    required bool retryFailed,
+  }) async {
+    final m = await _map('library.scan', {
+      'folderId': folderId,
+      'retryFailed': retryFailed,
+    });
+    return (
+      added: m['added']! as int,
+      changed: m['changed']! as int,
+      removed: m['removed']! as int,
+    );
+  }
+
+  /// Removes the folder and everything indexed from it.
+  Future<void> removeLibraryFolder(String folderId) =>
+      _channel.invokeMethod('library.remove', {'folderId': folderId});
+
+  /// Reads and stores the next pending file: its `name` and its `document`
+  /// (null when the file failed, was skipped or changed meanwhile); null
+  /// when no file is pending.
+  Future<Map<String, Object?>?> indexNextLibraryFile() async =>
+      _optMap(await _channel.invokeMethod<Object?>('library.indexNext'));
+
+  /// The next library document after [cursor] that still needs its scans
+  /// read or, with [withPassages], its passages embedded: `cursor` and
+  /// `document`; null at the end.
+  Future<Map<String, Object?>?> nextUnpreparedLibraryDocument(
+    int cursor, {
+    required bool withPassages,
+  }) async => _optMap(
+    await _channel.invokeMethod<Object?>('library.unprepared', {
+      'cursor': cursor,
+      'withPassages': withPassages,
+    }),
+  );
+
+  /// Library passages from position [offset] of the ranking for [query]
+  /// (by meaning with the embedding model at [modelPath], and by exact
+  /// words), each with its document's `name` and `paged`.
+  Future<List<Map<String, Object?>>> searchLibrary(
+    String? modelPath,
+    String query, {
+    required int offset,
+    required int limit,
+  }) => _rows('library.search', {
+    'modelPath': modelPath,
+    'query': query,
+    'offset': offset,
+    'limit': limit,
+  });
+
+  /// Opens a library document's file in the app that handles its type, at
+  /// [page] when that app honours one.
+  Future<void> openLibraryFile(String docId, {int page = 0}) =>
+      _channel.invokeMethod('library.open', {'docId': docId, 'page': page});
 
   // -- Inbox, notifications, languages --------------------------------------
 

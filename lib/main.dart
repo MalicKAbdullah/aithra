@@ -11,6 +11,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'src/app.dart';
 import 'src/ask/ask_app.dart';
+import 'src/ask/assist_app.dart';
 import 'src/docs/term_backfill.dart';
 import 'src/assistant.dart';
 import 'src/chat/chat_store.dart';
@@ -190,6 +191,8 @@ Future<void> _afterFirstFrame(Services s) async {
   unawaited(backfillPassageTerms(s.native));
   await s.preparer.resumePending();
   await s.summarizer.resumePending();
+  s.models.addListener(s.library.embedderMayHaveArrived);
+  unawaited(s.library.kick(scanAll: true));
 }
 
 /// The Ask sheet's engine (AskActivity), over another app's selected text.
@@ -199,4 +202,13 @@ Future<void> askMain() async {
   final native = NativeBridge();
   reportErrorsTo(native);
   await runAsk(native);
+}
+
+/// The digital assistant sheet (AskActivity opened by the assist session).
+@pragma('vm:entry-point')
+Future<void> assistMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final native = NativeBridge();
+  reportErrorsTo(native);
+  await runAssist(native);
 }

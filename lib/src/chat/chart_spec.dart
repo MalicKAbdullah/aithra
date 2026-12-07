@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'expr.dart';
+import 'json5.dart';
 
 /// What a ```plot or ```chart fence in a reply asks Aithra to draw.
 sealed class ChartSpec {
@@ -17,9 +17,9 @@ sealed class ChartSpec {
   static ChartSpec parse(String language, String source) {
     final Object? json;
     try {
-      json = jsonDecode(source);
-    } on FormatException {
-      throw const FormatException('The spec is not valid JSON');
+      json = parseJson5(source);
+    } on FormatException catch (e) {
+      throw FormatException('The spec is not valid JSON: ${e.message}');
     }
     if (json is! Map<String, Object?>) {
       throw const FormatException('The spec must be a JSON object');
@@ -50,9 +50,6 @@ class PlotSpec extends ChartSpec {
         '"fn" must be a formula or a list of them',
       ),
     };
-    if (sources.length > 6) {
-      throw const FormatException('At most 6 functions fit one plot');
-    }
     final functions = <Fx>[];
     for (final s in sources) {
       final body = s.replaceFirst(RegExp(r'^\s*(y|f\(x\))\s*='), '');
@@ -119,9 +116,6 @@ class DataChart extends ChartSpec {
     final rawSeries = json['series'];
     if (rawSeries is! List<Object?> || rawSeries.isEmpty) {
       throw const FormatException('"series" must be a non-empty list');
-    }
-    if (rawSeries.length > 6) {
-      throw const FormatException('At most 6 series fit one chart');
     }
     final series = <Series>[];
     for (final (i, s) in rawSeries.indexed) {

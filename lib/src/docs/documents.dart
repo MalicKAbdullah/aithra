@@ -123,6 +123,7 @@ class Source {
     required this.ord,
     required this.page,
     required this.name,
+    this.inLibrary = false,
   });
 
   factory Source.fromMap(Map<String, Object?> m) => Source(
@@ -130,12 +131,17 @@ class Source {
     ord: m['ord']! as int,
     page: m['page']! as int,
     name: m['name']! as String,
+    inLibrary: m['inLibrary']! as bool,
   );
 
   final String docId;
   final int ord;
   final int page;
   final String name;
+
+  /// The passage is from a file in a library folder, which opens in the
+  /// phone's own viewer.
+  final bool inLibrary;
 
   /// "p.3", or the passage number for a document without pages.
   String get label => page > 0 ? 'p.$page' : 'part ${ord + 1}';
@@ -144,7 +150,11 @@ class Source {
 /// The name each of [docs] goes by in source tags: its own, or, when two
 /// share a name, the name with its position among them ("scan.pdf (2)"), so
 /// a tag never points at the wrong document.
-Map<String, String> tagNames(List<DocInfo> docs) {
+Map<String, String> tagNames(List<DocInfo> docs) =>
+    namesFor([for (final d in docs) (id: d.id, name: d.name)]);
+
+/// [tagNames] for documents known by id and name alone.
+Map<String, String> namesFor(List<({String id, String name})> docs) {
   final seen = <String, int>{};
   final total = <String, int>{};
   for (final d in docs) {
@@ -180,6 +190,7 @@ class DocumentContext {
     required this.cited,
     required this.whole,
     required this.searched,
+    this.names = const {},
   });
 
   /// The block the newest turn carries as its context.
@@ -201,6 +212,23 @@ class DocumentContext {
   /// passages because the embedding model is not on the phone and the
   /// question has no words to match.
   final bool searched;
+
+  /// The name each library document goes by in [tags], by document id,
+  /// where it differs from the file's own (two files with one name).
+  final Map<String, String> names;
+
+  /// The context of the chat's attached documents, then the library
+  /// passages found beside them, as one block of source-tagged passages.
+  DocumentContext withLibrary(DocumentContext library, int tokens) =>
+      DocumentContext(
+        text: '$text\n\n${library.text}',
+        tokens: tokens,
+        tags: {...tags, ...library.tags},
+        cited: [...cited, ...library.cited],
+        whole: whole,
+        searched: searched || library.searched,
+        names: {...names, ...library.names},
+      );
 
   /// The tags in [reply], in the order they first appear. Tags are matched
   /// as the exact text the block gave the model.
@@ -298,32 +326,13 @@ Future<DocumentContext?> readDocuments({
       : [for (final r in await native.passagesInOrder(ids)) Passage.fromMap(r)];
   ({String header, String text}) part(Passage p) =>
       (header: passageHeader(names[p.docId]!, p.page), text: p.text);
-  final header = (await costs([
-    documentBlock(const [], compare: compare),
-  ])).single;
-  // Passages are taken best first by their real token cost until the budget
-  // is spent: measured a few at a time, and no more once a batch adds none.
-  final chosen = <Passage>[];
-  var used = header;
-  for (var at = 0; at < candidates.length; at += _costBatch) {
-    final slice = candidates.sublist(
-      at,
-      min(at + _costBatch, candidates.length),
-    );
-    final each = await costs([
-      for (final p in slice) documentBlock([part(p)], compare: compare),
-    ]);
-    var added = false;
-    for (var i = 0; i < slice.length; i++) {
-      // Each passage's own cost includes the block's heading once more.
-      final cost = each[i] - header;
-      if (used + cost > budget) continue;
-      chosen.add(slice[i]);
-      used += cost;
-      added = true;
-    }
-    if (!added) break;
-  }
+  final chosen = await _takeWithin(
+    budget: budget,
+    compare: compare,
+    costs: costs,
+    part: part,
+    candidates: (at, count) async => candidates.skip(at).take(count).toList(),
+  );
   if (chosen.isEmpty) return null;
   final order = [for (final d in docs) d.id];
   chosen.sort(
@@ -344,6 +353,117 @@ Future<DocumentContext?> readDocuments({
     cited: chosen,
     whole: false,
     searched: searched,
+  );
+}
+
+/// Passages taken best first by their real token cost until [budget] is
+/// spent: measured a few at a time (see [_costBatch]), and no more once a
+/// batch adds none. [candidates] gives the [count] passages from position
+/// `at` of the ranking, none past its end.
+Future<List<Passage>> _takeWithin({
+  required int budget,
+  required bool compare,
+  required Future<List<int>> Function(List<String> texts) costs,
+  required ({String header, String text}) Function(Passage) part,
+  required Future<List<Passage>> Function(int at, int count) candidates,
+}) async {
+  final header = (await costs([
+    documentBlock(const [], compare: compare),
+  ])).single;
+  final chosen = <Passage>[];
+  var used = header;
+  for (var at = 0; ; at += _costBatch) {
+    final slice = await candidates(at, _costBatch);
+    if (slice.isEmpty) break;
+    final each = await costs([
+      for (final p in slice) documentBlock([part(p)], compare: compare),
+    ]);
+    var added = false;
+    for (var i = 0; i < slice.length; i++) {
+      // Each passage's own cost includes the block's heading once more.
+      final cost = each[i] - header;
+      if (used + cost > budget) continue;
+      chosen.add(slice[i]);
+      used += cost;
+      added = true;
+    }
+    if (!added) break;
+  }
+  return chosen;
+}
+
+/// What of the library goes into the prompt for [question] within [budget]
+/// tokens, beside [attached] (the chat's own documents, whose tag names the
+/// library's must not repeat): the library's passages in the order the
+/// hybrid ranking (meaning with the embedding model at [embedderPath],
+/// exact words) puts them, taken by their real token cost until the budget
+/// is spent. The ranking is paged from native code as far as the budget
+/// reaches, so a large library is never loaded whole. Null when nothing
+/// matches or nothing fits.
+Future<DocumentContext?> readLibrary({
+  required NativeBridge native,
+  required List<DocInfo> attached,
+  required String question,
+  required int budget,
+  required String? embedderPath,
+  required Future<List<int>> Function(List<String> texts) costs,
+}) async {
+  if (budget <= 0 || question.trim().isEmpty) return null;
+  final docs = <String, ({String id, String name})>{};
+  final paged = <String, bool>{};
+  // Names are settled once the passages are chosen, among every document in
+  // the block; until then a passage is headed by its file's own name.
+  ({String header, String text}) part(Passage p) => (
+    header: passageHeader(docs[p.docId]!.name, paged[p.docId]! ? p.page : 0),
+    text: p.text,
+  );
+  final chosen = await _takeWithin(
+    budget: budget,
+    compare: false,
+    costs: costs,
+    part: part,
+    candidates: (at, count) async {
+      final rows = await native.searchLibrary(
+        embedderPath,
+        question,
+        offset: at,
+        limit: count,
+      );
+      for (final r in rows) {
+        final id = r['docId']! as String;
+        docs[id] = (id: id, name: r['name']! as String);
+        paged[id] = r['paged']! as bool;
+      }
+      return [for (final r in rows) Passage.fromMap(r)];
+    },
+  );
+  if (chosen.isEmpty) return null;
+  final used = {for (final p in chosen) p.docId};
+  final names = namesFor([
+    for (final d in attached) (id: d.id, name: d.name),
+    for (final id in used) docs[id]!,
+  ]);
+  chosen.sort(
+    (a, b) => a.docId != b.docId
+        ? a.docId.compareTo(b.docId)
+        : a.ord.compareTo(b.ord),
+  );
+  String headerOf(Passage p) =>
+      passageHeader(names[p.docId]!, paged[p.docId]! ? p.page : 0);
+  final text = documentBlock([
+    for (final p in chosen) (header: headerOf(p), text: p.text),
+  ]);
+  return DocumentContext(
+    text: text,
+    tokens: (await costs([text])).single,
+    tags: {
+      for (final p in chosen)
+        headerOf(p): DocTag(p.docId, paged[p.docId]! ? p.page : 0),
+    },
+    cited: chosen,
+    whole: false,
+    searched: true,
+    names: {for (final id in used) id: names[id]!},
   );
 }
 

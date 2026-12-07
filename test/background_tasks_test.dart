@@ -52,6 +52,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) {
     started.add(requestId);
     temperatures.add(temperature);
@@ -59,8 +60,11 @@ class FakeEngine extends NativeBridge with FakeReplies {
     return (_running = Completer()).future;
   }
 
-  void finish({bool cancelled = false}) =>
-      _running?.complete({'cancelled': cancelled, 'stopped': false});
+  void finish({bool cancelled = false}) => _running?.complete({
+    'toolCalls': const <Object?>[],
+    'cancelled': cancelled,
+    'stopped': false,
+  });
 
   @override
   Future<void> unload() async {}

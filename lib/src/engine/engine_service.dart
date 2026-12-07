@@ -27,6 +27,11 @@ class Generation {
   /// reclaiming the model's memory. Set when [done] completes.
   bool cancelled = false;
 
+  /// The calls the model made through the runtime's native tool calling
+  /// (see `tools` of [EngineService.generate]), as `{name, arguments}`;
+  /// set when [done] completes.
+  List<Map<String, Object?>> toolCalls = const [];
+
   /// Stops this reply whether it is still queued, in prefill or decoding.
   Future<void> cancel() {
     _cancelRequested = true;
@@ -283,7 +288,9 @@ class EngineService extends ChangeNotifier {
   /// Without [maxTokens] the reply runs until the model ends its turn or
   /// the context is full; [temperature] overrides the model's default.
   /// [thinking] has the model reason first, streamed on
-  /// [Generation.thoughts].
+  /// [Generation.thoughts]. [tools] is the JSON list of function
+  /// declarations for a runtime with native tool calling (LiteRT-LM); its
+  /// calls arrive in [Generation.toolCalls].
   Generation generate(
     List<EngineTurn> turns, {
     int? maxTokens,
@@ -291,6 +298,7 @@ class EngineService extends ChangeNotifier {
     bool ignoreEos = false,
     bool keepContext = false,
     bool thinking = false,
+    String? tools,
   }) {
     preemptBackground();
     final id = _nextRequest++;
@@ -328,8 +336,13 @@ class EngineService extends ChangeNotifier {
           ignoreEos: ignoreEos,
           keepContext: keepContext,
           thinking: thinking,
+          tools: tools,
         );
         generation.cancelled = m['cancelled']! as bool;
+        generation.toolCalls = [
+          for (final c in m['toolCalls']! as List)
+            Map<String, Object?>.from(c! as Map),
+        ];
 
         return lastRun.value = RunMetrics.fromMap(m);
       } finally {

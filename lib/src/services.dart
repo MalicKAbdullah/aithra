@@ -13,11 +13,13 @@ import 'data/settings_store.dart';
 import 'docs/doc_preparer.dart';
 import 'docs/doc_summarizer.dart';
 import 'engine/engine_service.dart';
+import 'library/library_indexer.dart';
 import 'memory/memory_keeper.dart';
 import 'memory/memory_store.dart';
 import 'memory/recall_index.dart';
 import 'models/model_manager.dart';
 import 'platform/native.dart';
+import 'tools/tool_kit.dart';
 import 'share/inbox.dart';
 import 'quick_actions.dart';
 import 'voice/read_aloud.dart';
@@ -77,6 +79,13 @@ class Services {
     assistant: assistant,
   );
 
+  /// Keeps the library folders' index current.
+  late final LibraryIndexer library = LibraryIndexer(
+    native: native,
+    assistant: assistant,
+    preparer: preparer,
+  );
+
   late final Inbox inbox = Inbox(
     native: native,
     sessions: sessions,
@@ -84,6 +93,9 @@ class Services {
     navigator: navigatorKey,
     messenger: messengerKey,
   );
+
+  /// The tools the model can call, from the providers the user enabled.
+  late final ToolKit tools = ToolKit(native, settings);
 
   /// Launcher shortcuts and the Quick Settings tile.
   late final QuickActions quickActions = QuickActions(native);
@@ -108,6 +120,7 @@ class Services {
         keeper: keeper,
         recall: recall,
         queue: queue,
+        tools: tools,
         conversation: conversation,
       ),
     );

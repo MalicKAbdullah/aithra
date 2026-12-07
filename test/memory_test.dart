@@ -97,6 +97,7 @@ class FakeModel extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) async {
     final kind = kindOf(turns);
     prompts.add((kind, turns));
@@ -108,7 +109,11 @@ class FakeModel extends NativeBridge with FakeReplies {
       'requestId': requestId,
       'text': answer(turns),
     });
-    return {'cancelled': false, 'stopped': false};
+    return {
+      'toolCalls': const <Object?>[],
+      'cancelled': false,
+      'stopped': false,
+    };
   }
 
   @override

@@ -133,7 +133,10 @@ class ModelSpec {
     this.sampling = Sampling.gemma,
     this.thinks = false,
     this.kvBytesPerToken,
-  });
+  }) : assert(
+         sha256 == null || kvBytesPerToken != null,
+         'A catalog model states what its cache costs.',
+       );
 
   final String id;
   final String name;
@@ -174,8 +177,13 @@ class ModelSpec {
   /// read from the file), offered as "Think longer".
   final bool thinks;
 
-  /// Bytes the key and value caches take per token, where known: used to
-  /// judge whether the model fits the phone's free memory.
+  /// Bytes the key and value caches take per token: used to judge whether
+  /// the model fits the phone's free memory. Every catalog model states it,
+  /// as layers × key-value heads × head size × 2 (key and value) × 2 bytes
+  /// (the 16-bit cache llama.cpp allocates by default), from the model's
+  /// published config; only layers with attention count (Qwen 3.5 keeps a
+  /// fixed-size state for its linear-attention layers). Null only for an
+  /// imported file that does not say (a LiteRT-LM bundle).
   final int? kvBytesPerToken;
 
   /// This model as the file on the phone describes it: its real context
@@ -308,6 +316,7 @@ const List<ModelSpec> catalog = [
     contextTokens: 4096,
     fixedContext: true,
     experimental: true,
+    kvBytesPerToken: 26 * 1 * 256 * 2 * 2,
   ),
   ModelSpec(
     id: 'qwen35-2b-q4',
@@ -324,6 +333,7 @@ const List<ModelSpec> catalog = [
     contextTokens: 4096,
     experimental: true,
     sampling: Sampling.qwen,
+    kvBytesPerToken: 6 * 2 * 256 * 2 * 2,
   ),
   ModelSpec(
     id: 'gemma3-1b-q4',
@@ -339,6 +349,105 @@ const List<ModelSpec> catalog = [
     vision: false,
     contextTokens: 4096,
     experimental: true,
+    kvBytesPerToken: 26 * 1 * 256 * 2 * 2,
+  ),
+  ModelSpec(
+    id: 'llama32-1b-q4',
+    name: 'Llama 3.2 1B',
+    summary: 'The smallest Llama from Meta. Quick on llama.cpp. Text only.',
+    url:
+        '$_hf/unsloth/Llama-3.2-1B-Instruct-GGUF/resolve/b69aef112e9f895e6f98d7ae0949f72ff09aa401/Llama-3.2-1B-Instruct-Q4_0.gguf',
+    fileName: 'Llama-3.2-1B-Instruct-Q4_0.gguf',
+    sha256: '66bfbb2d48bdb77cd56bd03ef820deff3c4a74b1a09de3b917ae13e72c1a70c2',
+    sizeBytes: 773025824,
+    runtime: Runtime.llamacpp,
+    backends: [BackendOption.cpu4, BackendOption.cpu6],
+    vision: false,
+    contextTokens: 4096,
+    experimental: true,
+    kvBytesPerToken: 16 * 8 * 64 * 2 * 2,
+  ),
+  ModelSpec(
+    id: 'llama32-3b-q4',
+    name: 'Llama 3.2 3B',
+    summary: 'Llama from Meta for phones, a step up in quality. Text only.',
+    url:
+        '$_hf/unsloth/Llama-3.2-3B-Instruct-GGUF/resolve/e7d0997e49c9cb00d88b4c1a6a16aa894b0bbc31/Llama-3.2-3B-Instruct-Q4_0.gguf',
+    fileName: 'Llama-3.2-3B-Instruct-Q4_0.gguf',
+    sha256: '18eafaccbd0a63d9f2f5bd9d76e718ff57d8fc6e147d1f753f3975ac4a8938f0',
+    sizeBytes: 1921909184,
+    runtime: Runtime.llamacpp,
+    backends: [BackendOption.cpu4, BackendOption.cpu6],
+    vision: false,
+    contextTokens: 4096,
+    experimental: true,
+    kvBytesPerToken: 28 * 8 * 128 * 2 * 2,
+  ),
+  ModelSpec(
+    id: 'qwen3-1p7b-q4',
+    name: 'Qwen 3 1.7B',
+    summary: 'Small Qwen 3 on llama.cpp. Text only.',
+    url:
+        '$_hf/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_0.gguf',
+    fileName: 'Qwen3-1.7B-Q4_0.gguf',
+    sha256: 'c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5',
+    sizeBytes: 1056782912,
+    runtime: Runtime.llamacpp,
+    backends: [BackendOption.cpu4, BackendOption.cpu6],
+    vision: false,
+    contextTokens: 4096,
+    experimental: true,
+    sampling: Sampling.qwen,
+    kvBytesPerToken: 28 * 8 * 128 * 2 * 2,
+  ),
+  ModelSpec(
+    id: 'qwen3-4b-q4',
+    name: 'Qwen 3 4B',
+    summary: 'Stronger Qwen 3, needs more memory. Text only.',
+    url:
+        '$_hf/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_0.gguf',
+    fileName: 'Qwen3-4B-Q4_0.gguf',
+    sha256: '92f4a83cdfe691b216a949f915e47f35f0ed85b833aa03490c719160ac5cdf7a',
+    sizeBytes: 2375773472,
+    runtime: Runtime.llamacpp,
+    backends: [BackendOption.cpu4, BackendOption.cpu6],
+    vision: false,
+    contextTokens: 4096,
+    experimental: true,
+    sampling: Sampling.qwen,
+    kvBytesPerToken: 36 * 8 * 128 * 2 * 2,
+  ),
+  ModelSpec(
+    id: 'phi4-mini-q4km',
+    name: 'Phi-4 mini',
+    summary: 'Compact reasoning model from Microsoft. Text only.',
+    url:
+        '$_hf/unsloth/Phi-4-mini-instruct-GGUF/resolve/78eb92a46fc37e6b524df991ed9aca9bc6aa7b80/Phi-4-mini-instruct-Q4_K_M.gguf',
+    fileName: 'Phi-4-mini-instruct-Q4_K_M.gguf',
+    sha256: '88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a',
+    sizeBytes: 2491874272,
+    runtime: Runtime.llamacpp,
+    backends: [BackendOption.cpu4, BackendOption.cpu6],
+    vision: false,
+    contextTokens: 4096,
+    experimental: true,
+    kvBytesPerToken: 32 * 8 * 128 * 2 * 2,
+  ),
+  ModelSpec(
+    id: 'smollm3-3b-q4',
+    name: 'SmolLM3 3B',
+    summary: 'Open 3B model from Hugging Face. Text only.',
+    url:
+        '$_hf/unsloth/SmolLM3-3B-GGUF/resolve/a7bc17204c8a326d6bd6e466e076959eddae2025/SmolLM3-3B-Q4_0.gguf',
+    fileName: 'SmolLM3-3B-Q4_0.gguf',
+    sha256: '7077558daebcbb2b598aef526e420f82517d766084aff0e03950c56b86429622',
+    sizeBytes: 1811456544,
+    runtime: Runtime.llamacpp,
+    backends: [BackendOption.cpu4, BackendOption.cpu6],
+    vision: false,
+    contextTokens: 4096,
+    experimental: true,
+    kvBytesPerToken: 36 * 4 * 128 * 2 * 2,
   ),
 ];
 
@@ -360,4 +469,5 @@ const ModelSpec embeddingModel = ModelSpec(
   vision: false,
   contextTokens: 2048,
   kind: ModelKind.embedding,
+  kvBytesPerToken: 24 * 1 * 256 * 2 * 2,
 );

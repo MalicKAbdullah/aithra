@@ -20,6 +20,7 @@ import '../engine/run_metrics.dart';
 import '../models/model_manager.dart';
 import '../platform/native.dart';
 import '../services.dart';
+import '../tools/tool_kit.dart';
 
 /// Why the sheet cannot answer yet, and what to do about it.
 enum AskBlocker {
@@ -135,7 +136,15 @@ class AskController extends ChangeNotifier {
     notifyListeners();
   }
 
+  late final ToolKit tools = ToolKit(native, _settings);
+
   bool get canAsk => _ready && blocker == null;
+
+  /// What the assist sheet (see AssistController) shares with this sheet's
+  /// setup: the settings, engine and assistant loaded in this engine.
+  SettingsStore get settings => _settings;
+  EngineService get engine => _engine;
+  Assistant get assistant => _assistant;
 
   /// The user's prompt shortcuts, offered after the built-in chips.
   List<PromptShortcut> get shortcuts =>

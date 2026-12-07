@@ -19,6 +19,7 @@ class ConversationInfo {
     required this.previewFromUser,
     required this.private,
     required this.direct,
+    required this.searchLibrary,
   });
 
   factory ConversationInfo.fromMap(Map<String, Object?> m) => ConversationInfo(
@@ -39,6 +40,7 @@ class ConversationInfo {
     previewFromUser: m['previewRole'] == 'user',
     private: m['private']! as bool,
     direct: m['direct']! as bool,
+    searchLibrary: m['searchLibrary']! as bool,
   );
 
   final String id;
@@ -69,12 +71,16 @@ class ConversationInfo {
   /// [PromptTier] texts in prompts.dart).
   final bool direct;
 
+  /// Replies also search the user's library folders.
+  final bool searchLibrary;
+
   ConversationInfo copyWith({
     String? title,
     bool? pinned,
     DateTime? updated,
     bool? private,
     bool? direct,
+    bool? searchLibrary,
   }) => ConversationInfo(
     id: id,
     title: title ?? this.title,
@@ -90,6 +96,7 @@ class ConversationInfo {
     previewFromUser: previewFromUser,
     private: private ?? this.private,
     direct: direct ?? this.direct,
+    searchLibrary: searchLibrary ?? this.searchLibrary,
   );
 }
 
