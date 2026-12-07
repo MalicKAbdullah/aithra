@@ -54,3 +54,25 @@ int importContext({
 
 /// Imported contexts are sized in multiples of this many tokens.
 const int contextStep = 256;
+
+/// How a model sits in this phone's memory.
+enum Fit {
+  /// Its resident size fits in the memory free right now.
+  comfortable,
+
+  /// It is within what the phone can hold but not in the memory free right
+  /// now: other apps would have to give some back.
+  tight,
+
+  /// Past [ramWarnShare] of the phone's RAM.
+  tooBig,
+}
+
+/// [m]'s fit on a phone with [totalRamMb] of RAM, [availRamMb] of it free:
+/// by its [residentBytes] when the catalog knows its cache cost, by its file
+/// size otherwise.
+Fit fitFor(ModelSpec m, {required int totalRamMb, required int availRamMb}) {
+  final bytes = residentBytes(m) ?? m.sizeBytes;
+  if (exceedsRam(bytes, totalRamMb)) return Fit.tooBig;
+  return bytes <= availRamMb * 1024 * 1024 ? Fit.comfortable : Fit.tight;
+}

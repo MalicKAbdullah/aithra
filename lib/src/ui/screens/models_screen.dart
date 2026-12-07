@@ -37,11 +37,18 @@ class ModelsScreen extends StatelessWidget {
                 style: AithraType.bodySmall.copyWith(color: c.textSecondary),
               ),
               const SizedBox(height: AppSpacing.smd),
-              for (final m in catalog) ...[
-                ModelTile(spec: m),
+              if (s.models.recommended case final pick?) ...[
+                const SectionLabel('Recommended for this phone'),
+                ModelTile(spec: pick),
                 const SizedBox(height: AppSpacing.sm + 2),
               ],
-              const SectionLabel('Optional'),
+              const SectionLabel('All chat models'),
+              for (final m in catalog)
+                if (m.kind == ModelKind.chat && m != s.models.recommended) ...[
+                  ModelTile(spec: m),
+                  const SizedBox(height: AppSpacing.sm + 2),
+                ],
+              const SectionLabel('Helpers'),
               const ModelTile(spec: embeddingModel),
               const SizedBox(height: AppSpacing.sm + 2),
               if (imported.isNotEmpty || s.models.unreadable.isNotEmpty) ...[

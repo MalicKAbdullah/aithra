@@ -159,4 +159,46 @@ void main() {
       expect(spec.thinks, isTrue);
     });
   });
+
+  group('fit badge', () {
+    ModelSpec byId(String id) => catalog.firstWhere((m) => m.id == id);
+
+    test('comfortable when it fits the free memory, tight when only the '
+        'total holds it, too big past the warning share of RAM', () {
+      final e2b = byId('gemma4-e2b');
+      expect(
+        fitFor(e2b, totalRamMb: 12 * 1024, availRamMb: 8 * 1024),
+        Fit.comfortable,
+      );
+      expect(
+        fitFor(e2b, totalRamMb: 12 * 1024, availRamMb: 2 * 1024),
+        Fit.tight,
+      );
+      expect(
+        fitFor(e2b, totalRamMb: 4 * 1024, availRamMb: 3 * 1024),
+        Fit.tooBig,
+      );
+    });
+
+    test('a model whose cache cost is unknown is judged by its file', () {
+      final llama = byId('llama32-1b-q4');
+      expect(llama.kvBytesPerToken, isNull);
+      expect(
+        fitFor(llama, totalRamMb: 8 * 1024, availRamMb: 2 * 1024),
+        Fit.comfortable,
+      );
+    });
+  });
+
+  group('catalog entries are pinned', () {
+    test('unique ids, a commit in the URL, a SHA-256, a size', () {
+      expect({for (final m in catalog) m.id}, hasLength(catalog.length));
+      for (final m in [...catalog, embeddingModel]) {
+        expect(m.url, matches(RegExp(r'/resolve/[0-9a-f]{40}/')), reason: m.id);
+        expect(m.sha256, matches(RegExp(r'^[0-9a-f]{64}$')), reason: m.id);
+        expect(m.url.endsWith(m.fileName), isTrue, reason: m.id);
+        expect(m.sizeBytes, greaterThan(0), reason: m.id);
+      }
+    });
+  });
 }

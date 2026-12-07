@@ -3,6 +3,7 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../calibration/calibration.dart';
 import '../../models/catalog.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
@@ -54,16 +55,32 @@ class ModelTile extends StatelessWidget {
     );
 
     final caption = AithraType.caption.copyWith(color: c.textSecondary);
+    final ram = s.models.totalRamMb;
+    final free = s.models.availRamMb;
+    final fit = ram == null || free == null || spec.kind == ModelKind.embedding
+        ? null
+        : fitFor(spec, totalRamMb: ram, availRamMb: free);
+    final speed = _measuredSpeed(s.settings.calibrations[spec.id]);
     final badges = [
-      if (context.services.models.recommended == spec)
-        badge('Recommended', c.accent),
+      if (s.models.recommended == spec) badge('Recommended', c.accent),
+      switch (fit) {
+        Fit.comfortable => badge('Fits comfortably', c.positive),
+        Fit.tight => badge('Tight on memory', c.warning),
+        Fit.tooBig => badge('Too big for this phone', c.negative),
+        null => null,
+      },
+      badge(
+        spec.runtime == Runtime.litertlm ? 'LiteRT-LM' : 'llama.cpp',
+        c.textSecondary,
+      ),
       if (spec.vision) badge('Images', c.info),
-      if (context.services.models.totalRamMb case final ram?
-          when exceedsRam(spec.sizeBytes, ram))
-        badge('Heavy for this phone', c.warning),
+      if (spec.thinks) badge('Thinking', c.info),
+      if (spec.kind == ModelKind.embedding) badge('Embeddings', c.info),
+      if (speed != null)
+        badge('${speed.toStringAsFixed(1)} tok/s here', c.info),
       if (spec.experimental) badge('Experimental', c.warning),
       if (active) badge('In use', c.positive),
-    ];
+    ].nonNulls.toList();
 
     return VaultCard(
       padding: const EdgeInsets.fromLTRB(
@@ -264,6 +281,17 @@ class ModelTile extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// Decode speed measured on this phone by the speed test, on the backend
+  /// it chose; null before the test has run.
+  static double? _measuredSpeed(Calibration? cal) {
+    final chosen = cal?.chosenBackend;
+    if (cal == null || chosen == null) return null;
+    return cal.results
+        .firstWhere((r) => r.backendId == chosen)
+        .speed
+        ?.decodeTps;
   }
 
   static final _compact = FilledButton.styleFrom(
