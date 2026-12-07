@@ -107,8 +107,18 @@ class LibraryStore(private val chat: ChatDb) {
         /** Bytes read from an unrecognised file to tell text from binary. */
         private const val SNIFF_BYTES = 8192
 
-        /** Memory a text file takes while it is decoded and split, per byte of file. */
-        private const val TEXT_MEMORY_FACTOR = 8
+        /**
+         * Bytes held at once per byte of a text file while it is read: the
+         * file's bytes, the decoded text and the copies of it that make up
+         * the passages, the latter two in UTF-16 (at most one char per byte).
+         */
+        private const val TEXT_PEAK_PER_BYTE = 1 + 2 * Char.SIZE_BYTES
+
+        /** Heap not in use: what the runtime may still grow into. */
+        private fun heapAvailable(): Long {
+            val runtime = Runtime.getRuntime()
+            return runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+        }
 
         fun createTables(db: SQLiteDatabase) {
             db.execSQL(
@@ -285,10 +295,13 @@ class LibraryStore(private val chat: ChatDb) {
      */
     fun index(context: Context, files: LibraryFiles, file: Pending, now: Long): Map<String, Any?>? {
         val e = file.entry
+        // Whatever goes wrong with this one file, including running out of
+        // memory on it, is the file's failure: it must leave the pending
+        // state or the indexer would meet it again forever.
         val doc = try {
             extract(context, files, e)
-        } catch (ex: Exception) {
-            mark(file, FAILED, ex.message ?: ex.javaClass.simpleName)
+        } catch (ex: Throwable) {
+            mark(file, FAILED, reason(ex))
             return null
         } ?: run {
             mark(file, SKIPPED, "Not a PDF, Word or text file.")
@@ -310,8 +323,14 @@ class LibraryStore(private val chat: ChatDb) {
             }
         } catch (_: Superseded) {
             null
+        } catch (ex: Throwable) {
+            mark(file, FAILED, reason(ex))
+            null
         }
     }
+
+    private fun reason(ex: Throwable) =
+        if (ex is OutOfMemoryError) "Not enough memory to read this file." else ex.message ?: ex.javaClass.simpleName
 
     private fun mark(file: Pending, state: String, reason: String) {
         writable.update("library_files", ContentValues().apply {
@@ -341,8 +360,9 @@ class LibraryStore(private val chat: ChatDb) {
                 buffer.copyOf(n)
             }
             if (TextDecoding.decode(head) == null) return null
-            val room = Runtime.getRuntime().maxMemory() / TEXT_MEMORY_FACTOR
-            require(e.size <= room) { "Too large to read on this phone (${e.size / (1 shl 20)} MB)." }
+            require(e.size * TEXT_PEAK_PER_BYTE <= heapAvailable()) {
+                "Too large to read on this phone (${e.size / (1 shl 20)} MB)."
+            }
         }
         return Documents.extract(context, e.name, e.mime, { _, _ -> }) { files.open(e.uri) }
     }

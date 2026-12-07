@@ -50,6 +50,7 @@ class LibraryIndexer extends ChangeNotifier {
 
   final Set<String> _toScan = {};
   final Set<String> _retryFailed = {};
+  bool _lastCallFailed = false;
   bool _hadEmbedder = false;
   bool _again = false;
 
@@ -146,7 +147,19 @@ class LibraryIndexer extends ChangeNotifier {
         }
         continue;
       }
-      final next = await _native.indexNextLibraryFile();
+      final Map<String, Object?>? next;
+      try {
+        next = await _native.indexNextLibraryFile();
+      } on PlatformException {
+        // Native marks a file it cannot read as failed before it answers
+        // (see LibraryStore.index), so the run goes on with the next one.
+        // Failing again straight away means no file was marked: the store
+        // itself is failing, and going on would meet the same file forever.
+        if (_lastCallFailed) rethrow;
+        _lastCallFailed = true;
+        continue;
+      }
+      _lastCallFailed = false;
       if (next == null) break;
       _current = next['name']! as String;
       notifyListeners();

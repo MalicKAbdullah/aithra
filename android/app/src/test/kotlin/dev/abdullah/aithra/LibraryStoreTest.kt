@@ -22,6 +22,9 @@ private class FakeFolder : LibraryFiles {
     val opened = HashMap<String, Int>()
     var unreadable = false
 
+    /** Documents whose opening fails with this, as a file that exhausts memory does. */
+    val failing = HashMap<String, Throwable>()
+
     fun put(id: String, text: String, modified: Long, name: String = "$id.txt") {
         files[id] = File(text.toByteArray(), modified, name)
     }
@@ -34,6 +37,7 @@ private class FakeFolder : LibraryFiles {
     override fun open(uri: String): InputStream {
         val id = uri.removePrefix("content://lib/")
         opened[id] = (opened[id] ?: 0) + 1
+        failing[id]?.let { throw it }
         return ByteArrayInputStream(files.getValue(id).bytes)
     }
 }
@@ -207,6 +211,21 @@ class LibraryStoreTest {
         val id = indexAll().single()!!["id"] as String
         db.documents.sweepAbandoned(Long.MAX_VALUE)
         assertTrue(db.documents.document(id) != null)
+    }
+
+    @Test
+    fun aFileThatFailsInAnyWayIsMarkedFailedAndTheRestAreIndexed() {
+        folder.put("a", "alpha", 1)
+        folder.put("b", "bravo", 1)
+        folder.put("c", "charlie", 1)
+        folder.failing["a"] = OutOfMemoryError("no room")
+        folder.failing["b"] = IllegalStateException("provider went away")
+        scan()
+        val results = indexAll()
+        assertEquals(listOf(null, null), results.take(2))
+        assertEquals(listOf(3, 1, 0, 2, 0), counts())
+        val reasons = library.filesPage(folderId, LibraryStore.FAILED, 0, 10).map { it["error"] as String }
+        assertEquals(listOf("Not enough memory to read this file.", "provider went away"), reasons)
     }
 }
 
