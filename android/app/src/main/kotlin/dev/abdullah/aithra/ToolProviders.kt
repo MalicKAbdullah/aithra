@@ -1,0 +1,125 @@
+package dev.abdullah.aithra
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * The protocol other apps use to offer tools to Aithra (docs/tools.md): an
+ * exported bound service with the intent action [ACTION], protected by
+ * [PERMISSION], that speaks over a Messenger. Its payloads mirror MCP's
+ * `tools/list` and `tools/call`.
+ */
+object ProviderProtocol {
+    const val ACTION = "dev.abdullah.aithra.action.TOOL_PROVIDER"
+    const val PERMISSION = "dev.abdullah.aithra.permission.PROVIDE_TOOLS"
+
+    /** Request with no data; the reply's [KEY_JSON] is `{"tools":[{name, description, inputSchema}]}`. */
+    const val MSG_LIST_TOOLS = 1
+
+    /** Request with [KEY_NAME] and [KEY_ARGUMENTS] (a JSON object); the reply's [KEY_JSON] is `{"content":[{"type":"text","text":...}],"isError":false}`. */
+    const val MSG_CALL_TOOL = 2
+
+    const val KEY_JSON = "json"
+    const val KEY_NAME = "name"
+    const val KEY_ARGUMENTS = "arguments"
+
+    /**
+     * How long Aithra waits to bind and for a reply. A bound service must
+     * answer within Android's service-startup window of about 10 s before
+     * the system treats its process as unresponsive, so a provider that
+     * needs longer answers at once and does the work in the background.
+     */
+    const val TIMEOUT_MS = 10_000L
+}
+
+/** Finds provider apps and talks to them one request at a time. */
+class ToolProviders(private val context: Context) {
+    /** The installed apps that offer tools: `package`, `label`, `icon` (PNG). */
+    fun discover(): List<Map<String, Any?>> {
+        val pm = context.packageManager
+        return pm.queryIntentServices(Intent(ProviderProtocol.ACTION), 0)
+            // A service not protected by our permission could be answered by
+            // any app; ignore it.
+            .filter { it.serviceInfo.exported && it.serviceInfo.permission == ProviderProtocol.PERMISSION }
+            .map {
+                mapOf(
+                    "package" to it.serviceInfo.packageName,
+                    "label" to it.loadLabel(pm).toString(),
+                    "icon" to png(it.loadIcon(pm)),
+                )
+            }
+    }
+
+    fun listTools(pkg: String): String = request(pkg, ProviderProtocol.MSG_LIST_TOOLS, Bundle())
+
+    fun call(pkg: String, tool: String, argumentsJson: String): String = request(
+        pkg,
+        ProviderProtocol.MSG_CALL_TOOL,
+        Bundle().apply {
+            putString(ProviderProtocol.KEY_NAME, tool)
+            putString(ProviderProtocol.KEY_ARGUMENTS, argumentsJson)
+        },
+    )
+
+    private fun request(pkg: String, what: Int, data: Bundle): String {
+        val service = context.packageManager.queryIntentServices(Intent(ProviderProtocol.ACTION).setPackage(pkg), 0)
+            .firstOrNull { it.serviceInfo.permission == ProviderProtocol.PERMISSION }
+            ?: throw IllegalStateException("$pkg offers no tool service")
+        val thread = HandlerThread("aithra-provider").also { it.start() }
+        val reply = arrayOfNulls<String>(1)
+        val answered = CountDownLatch(1)
+        val handler = Handler(thread.looper) { message ->
+            reply[0] = message.data.getString(ProviderProtocol.KEY_JSON)
+            answered.countDown()
+            true
+        }
+        val connected = CountDownLatch(1)
+        var remote: Messenger? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                remote = Messenger(binder)
+                connected.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) = Unit
+        }
+        val intent = Intent(ProviderProtocol.ACTION).setComponent(ComponentName(pkg, service.serviceInfo.name))
+        try {
+            check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE)) { "Could not bind to $pkg" }
+            check(connected.await(ProviderProtocol.TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "$pkg did not connect in time" }
+            remote!!.send(Message.obtain(null, what).apply {
+                this.data = data
+                replyTo = Messenger(handler)
+            })
+            check(answered.await(ProviderProtocol.TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "$pkg did not answer in time" }
+            return checkNotNull(reply[0]) { "$pkg answered without ${ProviderProtocol.KEY_JSON}" }
+        } finally {
+            context.unbindService(connection)
+            thread.quitSafely()
+        }
+    }
+
+    private fun png(icon: android.graphics.drawable.Drawable): ByteArray {
+        val size = 96
+        val bitmap = (icon as? BitmapDrawable)?.bitmap?.let { Bitmap.createScaledBitmap(it, size, size, true) }
+            ?: Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also {
+                val canvas = android.graphics.Canvas(it)
+                icon.setBounds(0, 0, size, size)
+                icon.draw(canvas)
+            }
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+}
