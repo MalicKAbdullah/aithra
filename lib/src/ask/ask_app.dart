@@ -37,9 +37,17 @@ Future<void> runAsk(NativeBridge native) async {
 }
 
 class AskApp extends StatelessWidget {
-  const AskApp({required this.controller, required this.appearance, super.key});
+  const AskApp({
+    required this.controller,
+    required this.appearance,
+    this.sheet,
+    super.key,
+  });
 
   final AskController controller;
+
+  /// The sheet to show; the selection sheet when null.
+  final Widget Function(AskController controller)? sheet;
   final AppearanceController appearance;
 
   @override
@@ -65,7 +73,7 @@ class AskApp extends StatelessWidget {
                 );
         },
       ),
-      home: AskSheet(controller: controller),
+      home: sheet?.call(controller) ?? AskSheet(controller: controller),
     ),
   );
 }
@@ -244,7 +252,7 @@ class _AskSheetState extends State<AskSheet>
                 _Selection(text: _c.selection),
                 const SizedBox(height: AppSpacing.md),
                 if (_c.blocker case final b?)
-                  _Blocked(blocker: b, onOpen: () => _c.native.askOpenChat())
+                  AskBlocked(blocker: b, onOpen: () => _c.native.askOpenChat())
                 else ...[
                   _chips(),
                   if (_open == 'rewrite') ...[
@@ -496,8 +504,8 @@ class _Selection extends StatelessWidget {
 }
 
 /// Why the sheet cannot answer, with the way into the app.
-class _Blocked extends StatelessWidget {
-  const _Blocked({required this.blocker, required this.onOpen});
+class AskBlocked extends StatelessWidget {
+  const AskBlocked({required this.blocker, required this.onOpen, super.key});
 
   final AskBlocker blocker;
   final VoidCallback onOpen;

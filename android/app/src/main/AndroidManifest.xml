@@ -8,6 +8,17 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Alarms and timers set from a chat. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Asked for at the first use of the tool that needs it. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Apps that offer tools to Aithra protect their service with this
+         (see docs/tools.md); Aithra holds it to bind to them. -->
+    <permission
+        android:name="dev.abdullah.aithra.permission.PROVIDE_TOOLS"
+        android:protectionLevel="normal" />
+    <uses-permission android:name="dev.abdullah.aithra.permission.PROVIDE_TOOLS" />
     <!-- Tapping the Ask sheet's "Reply ready" brings back the app it sits over. -->
     <uses-permission android:name="android.permission.REORDER_TASKS" />
 
@@ -104,6 +115,32 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <!-- Selectable as the phone's digital assistant (long-press power,
+             corner swipe); the sheet it opens is AskActivity. -->
+        <service
+            android:name=".AithraVoiceInteractionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".AithraSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".AithraRecognitionService"
+            android:exported="true"
+            android:label="Aithra">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
         <service
             android:name=".DownloadService"
             android:exported="false"
@@ -136,6 +173,15 @@
             android:value="2" />
     </application>
     <queries>
+        <!-- Open an app by name: the apps with a launcher icon. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <!-- Apps that offer tools (docs/tools.md). -->
+        <intent>
+            <action android:name="dev.abdullah.aithra.action.TOOL_PROVIDER" />
+        </intent>
         <!-- Flutter's text selection menu lists the apps that process text. -->
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
