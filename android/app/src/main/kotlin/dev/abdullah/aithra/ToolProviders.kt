@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
@@ -12,9 +13,12 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
+import android.os.RemoteException
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 
 /**
  * The protocol other apps use to offer tools to Aithra (docs/tools.md): an
@@ -35,33 +39,33 @@ object ProviderProtocol {
     const val KEY_JSON = "json"
     const val KEY_NAME = "name"
     const val KEY_ARGUMENTS = "arguments"
-
-    /**
-     * How long Aithra waits to bind and for a reply. A bound service must
-     * answer within Android's service-startup window of about 10 s before
-     * the system treats its process as unresponsive, so a provider that
-     * needs longer answers at once and does the work in the background.
-     */
-    const val TIMEOUT_MS = 10_000L
 }
 
 /** Finds provider apps and talks to them one request at a time. */
 class ToolProviders(private val context: Context) {
-    /** The installed apps that offer tools: `package`, `label`, `icon` (PNG). */
-    fun discover(): List<Map<String, Any?>> {
-        val pm = context.packageManager
-        return pm.queryIntentServices(Intent(ProviderProtocol.ACTION), 0)
+    private fun services(): List<ResolveInfo> =
+        context.packageManager.queryIntentServices(Intent(ProviderProtocol.ACTION), 0)
             // A service not protected by our permission could be answered by
             // any app; ignore it.
             .filter { it.serviceInfo.exported && it.serviceInfo.permission == ProviderProtocol.PERMISSION }
-            .map {
-                mapOf(
-                    "package" to it.serviceInfo.packageName,
-                    "label" to it.loadLabel(pm).toString(),
-                    "icon" to png(it.loadIcon(pm)),
-                )
-            }
+
+    private fun updated(pkg: String) = context.packageManager.getPackageInfo(pkg, 0).lastUpdateTime
+
+    /** The installed apps that offer tools: `package`, `label`, `updated` (install or update time), `icon` (PNG). */
+    fun discover(): List<Map<String, Any?>> {
+        val pm = context.packageManager
+        return services().map {
+            mapOf(
+                "package" to it.serviceInfo.packageName,
+                "label" to it.loadLabel(pm).toString(),
+                "updated" to updated(it.serviceInfo.packageName),
+                "icon" to png(it.loadIcon(pm)),
+            )
+        }
     }
+
+    /** The installed provider apps as `package|updated`; what [discover] lists, without the icons. */
+    fun packages(): List<String> = services().map { "${it.serviceInfo.packageName}|${updated(it.serviceInfo.packageName)}" }
 
     fun listTools(pkg: String): String = request(pkg, ProviderProtocol.MSG_LIST_TOOLS, Bundle())
 
@@ -74,39 +78,77 @@ class ToolProviders(private val context: Context) {
         },
     )
 
+    private val inFlight = ConcurrentHashMap.newKeySet<CompletableFuture<String>>()
+
+    /** Ends every call still waiting for a provider; the user pressed Stop. */
+    fun cancelAll() {
+        inFlight.forEach { it.cancel(true) }
+    }
+
+    /**
+     * One request over a fresh binding. It ends with the reply, or when the
+     * provider's process dies or refuses the binding, or on [cancelAll]; a
+     * provider that stays alive and silent is the user's to stop.
+     */
     private fun request(pkg: String, what: Int, data: Bundle): String {
         val service = context.packageManager.queryIntentServices(Intent(ProviderProtocol.ACTION).setPackage(pkg), 0)
-            .firstOrNull { it.serviceInfo.permission == ProviderProtocol.PERMISSION }
+            .firstOrNull { it.serviceInfo.exported && it.serviceInfo.permission == ProviderProtocol.PERMISSION }
             ?: throw IllegalStateException("$pkg offers no tool service")
         val thread = HandlerThread("aithra-provider").also { it.start() }
-        val reply = arrayOfNulls<String>(1)
-        val answered = CountDownLatch(1)
+        val result = CompletableFuture<String>()
         val handler = Handler(thread.looper) { message ->
-            reply[0] = message.data.getString(ProviderProtocol.KEY_JSON)
-            answered.countDown()
+            val json = message.data?.getString(ProviderProtocol.KEY_JSON)
+            if (json != null) {
+                result.complete(json)
+            } else {
+                result.completeExceptionally(IllegalStateException("$pkg answered without ${ProviderProtocol.KEY_JSON}"))
+            }
             true
         }
-        val connected = CountDownLatch(1)
-        var remote: Messenger? = null
+        val died = IBinder.DeathRecipient {
+            result.completeExceptionally(IllegalStateException("$pkg stopped before it answered"))
+        }
+        var binder: IBinder? = null
         val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                remote = Messenger(binder)
-                connected.countDown()
+            override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                binder = service
+                try {
+                    service.linkToDeath(died, 0)
+                    Messenger(service).send(Message.obtain(null, what).apply {
+                        this.data = data
+                        replyTo = Messenger(handler)
+                    })
+                } catch (e: RemoteException) {
+                    result.completeExceptionally(e)
+                }
             }
 
-            override fun onServiceDisconnected(name: ComponentName) = Unit
+            override fun onServiceDisconnected(name: ComponentName) {
+                result.completeExceptionally(IllegalStateException("$pkg disconnected before it answered"))
+            }
+
+            override fun onBindingDied(name: ComponentName) {
+                result.completeExceptionally(IllegalStateException("$pkg's service was replaced before it answered"))
+            }
+
+            override fun onNullBinding(name: ComponentName) {
+                result.completeExceptionally(IllegalStateException("$pkg's service accepts no connections"))
+            }
         }
+        inFlight.add(result)
         val intent = Intent(ProviderProtocol.ACTION).setComponent(ComponentName(pkg, service.serviceInfo.name))
         try {
             check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE)) { "Could not bind to $pkg" }
-            check(connected.await(ProviderProtocol.TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "$pkg did not connect in time" }
-            remote!!.send(Message.obtain(null, what).apply {
-                this.data = data
-                replyTo = Messenger(handler)
-            })
-            check(answered.await(ProviderProtocol.TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "$pkg did not answer in time" }
-            return checkNotNull(reply[0]) { "$pkg answered without ${ProviderProtocol.KEY_JSON}" }
+            return try {
+                result.get()
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            } catch (e: CancellationException) {
+                throw IllegalStateException("The call to $pkg was stopped")
+            }
         } finally {
+            inFlight.remove(result)
+            binder?.unlinkToDeath(died, 0)
             context.unbindService(connection)
             thread.quitSafely()
         }

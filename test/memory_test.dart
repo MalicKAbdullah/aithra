@@ -109,7 +109,11 @@ class FakeModel extends NativeBridge with FakeReplies {
       'requestId': requestId,
       'text': answer(turns),
     });
-    return {'cancelled': false, 'stopped': false};
+    return {
+      'toolCalls': const <Object?>[],
+      'cancelled': false,
+      'stopped': false,
+    };
   }
 
   @override

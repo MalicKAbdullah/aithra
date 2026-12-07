@@ -102,7 +102,7 @@ class FakeDocNative extends NativeBridge with FakeReplies {
       'requestId': requestId,
       'text': 'Text of a page',
     });
-    return {'cancelled': false};
+    return {'toolCalls': const <Object?>[], 'cancelled': false};
   }
 
   @override

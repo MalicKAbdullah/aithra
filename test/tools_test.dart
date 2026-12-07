@@ -7,6 +7,7 @@ import 'package:aithra/src/tools/builtin_providers.dart';
 import 'package:aithra/src/tools/external_provider.dart';
 import 'package:aithra/src/tools/tool.dart';
 import 'package:aithra/src/tools/tool_history.dart';
+import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:aithra/src/tools/tool_run.dart';
@@ -63,16 +64,19 @@ void main() {
       final alarm = decl.firstWhere((d) => d['name'] == 'set_alarm');
       final params = alarm['parameters']! as Map;
       expect(params['required'], ['hour', 'minute']);
-      expect((params['properties']! as Map)['hour'], containsPair('maximum', 23));
+      expect(
+        (params['properties']! as Map)['hour'],
+        containsPair('maximum', 23),
+      );
       expect(jsonDecode(registry().declarationsJson()), isA<List>());
     });
 
     test('open_app offers exactly the phone\'s apps and none without any', () {
       final app = registry().byName('open_app')!;
-      expect(
-        ((app.inputSchema['properties']! as Map)['app']! as Map)['enum'],
-        ['Maps', 'Notes'],
-      );
+      expect(((app.inputSchema['properties']! as Map)['app']! as Map)['enum'], [
+        'Maps',
+        'Notes',
+      ]);
       final none = ToolRegistry.of(
         builtInProviders(appLabels: []),
         enabled: (_, _) => true,
@@ -114,12 +118,27 @@ void main() {
     });
 
     test('missing, extra, mistyped and out-of-range arguments', () {
-      expect(error('set_alarm', {'hour': 7}), contains('needs the argument "minute"'));
-      expect(error('set_timer', {'seconds': 5, 'volume': 1}), contains('no argument "volume"'));
-      expect(error('set_alarm', {'hour': '7', 'minute': 0}), contains('must be an integer'));
-      expect(error('set_alarm', {'hour': 24, 'minute': 0}), contains('at most 23'));
+      expect(
+        error('set_alarm', {'hour': 7}),
+        contains('needs the argument "minute"'),
+      );
+      expect(
+        error('set_timer', {'seconds': 5, 'volume': 1}),
+        contains('no argument "volume"'),
+      );
+      expect(
+        error('set_alarm', {'hour': '7', 'minute': 0}),
+        contains('must be an integer'),
+      );
+      expect(
+        error('set_alarm', {'hour': 24, 'minute': 0}),
+        contains('at most 23'),
+      );
       expect(error('open_settings', {'panel': 'nfc'}), contains('one of wifi'));
-      expect(error('set_reminder', {'title': 'x', 'time': 'tomorrow'}), contains('local time'));
+      expect(
+        error('set_reminder', {'title': 'x', 'time': 'tomorrow'}),
+        contains('local time'),
+      );
       expect(
         error('set_reminder', {'title': 'x', 'time': '2026-03-14T09:30:00Z'}),
         contains('local time'),
@@ -139,11 +158,14 @@ void main() {
       expect((await calc('0.1+0.2')).text, '0.3');
     });
 
-    test('x is not defined; bad input and non-finite results are errors', () async {
-      expect((await calc('x+1')).ok, isFalse);
-      expect((await calc('2+')).ok, isFalse);
-      expect((await calc('1/0')).ok, isFalse);
-    });
+    test(
+      'x is not defined; bad input and non-finite results are errors',
+      () async {
+        expect((await calc('x+1')).ok, isFalse);
+        expect((await calc('2+')).ok, isFalse);
+        expect((await calc('1/0')).ok, isFalse);
+      },
+    );
   });
 
   group('protocol', () {
@@ -162,13 +184,45 @@ void main() {
       );
       expect(p.calls, hasLength(2));
       expect(p.calls[1].error, contains('not valid JSON'));
-      expect(parseToolReply('```tool\n{"name":').calls.single.error, contains('not closed'));
+      expect(
+        parseToolReply('```tool\n{"name":').calls.single.error,
+        contains('not closed'),
+      );
     });
 
     test('hides a block, and the start of one, while streaming', () {
       expect(visibleReplyText('Hi ```tool\n{"na'), 'Hi ');
       expect(visibleReplyText('Hi ``'), 'Hi ');
       expect(visibleReplyText('Hi `code` x'), 'Hi `code` x');
+    });
+
+    test('a tool_result block is not a tool call', () {
+      const echoed = 'Done.\n```tool_result\n{"name":"a","result":"ok"}\n```';
+      final p = parseToolReply(echoed);
+      expect(p.calls, isEmpty);
+      expect(p.text, echoed);
+      expect(visibleReplyText('$echoed\nok'), '$echoed\nok');
+      expect(visibleReplyText('Hi ```tool_re'), 'Hi ```tool_re');
+      final mixed = parseToolReply(
+        '```tool_result\n{}\n```\n```tool\n{"name":"a","arguments":{}}\n```',
+      );
+      expect(mixed.calls.single.name, 'a');
+    });
+
+    test('a call without arguments is the schema\'s to judge', () {
+      final p = parseToolReply('```tool\n{"name":"a"}\n```');
+      expect(p.calls.single.arguments, isNull);
+      const none = {'type': 'object', 'properties': <String, Object?>{}};
+      final out = <String, Object?>{};
+      expect(checkArguments('a', none, null, out), isNull);
+      const needs = {
+        'type': 'object',
+        'properties': {
+          'text': {'type': 'string'},
+        },
+        'required': ['text'],
+      };
+      expect(checkArguments('a', needs, null, out), contains('JSON object'));
     });
 
     test('instructions list tools from the registry', () {
@@ -216,10 +270,15 @@ void main() {
       final runner = ToolRunner(registry(), FakeEnv());
       final pending = await runner.begin('set_timer', {'seconds': 90});
       final restored = ToolRun.fromJson(
-        Map<String, Object?>.from(jsonDecode(jsonEncode(pending.toJson())) as Map),
+        Map<String, Object?>.from(
+          jsonDecode(jsonEncode(pending.toJson())) as Map,
+        ),
       );
       expect(restored.summary, '1 min 30 s');
-      expect(restored.withState(RunState.declined).modelResult, contains('declined'));
+      expect(
+        restored.withState(RunState.declined).modelResult,
+        contains('declined'),
+      );
     });
 
     test('history turns per mode', () async {
@@ -274,7 +333,10 @@ void main() {
         'time': '2026-03-14T18:00',
       });
       final event = env.intents[0]['extras']! as Map;
-      expect(event['beginTime'], DateTime(2026, 3, 14, 12).millisecondsSinceEpoch);
+      expect(
+        event['beginTime'],
+        DateTime(2026, 3, 14, 12).millisecondsSinceEpoch,
+      );
       expect(event.containsKey('endTime'), isFalse);
       expect((env.intents[1]['extras']! as Map)['hasAlarm'], 1);
     });
@@ -301,31 +363,40 @@ void main() {
       expect(p.problems, hasLength(2));
     });
 
-    test('provider tools validate, always confirm and call the provider', () async {
-      final p = ExternalProvider.fromManifest(
-        package: 'com.example.tasks',
-        label: 'Tasks',
-        manifestJson: manifest,
-      );
-      final env = FakeEnv();
-      final runner = ToolRunner(ToolRegistry(p.tools), env);
-      final bad = await runner.begin('com_example_tasks__add_task', {});
-      expect(bad.state, RunState.rejected);
-      final run = await runner.begin('com_example_tasks__add_task', {'title': 'Milk'});
-      expect(run.state, RunState.pending);
-      await runner.confirm(run);
-      final call = env.providerCalls.single;
-      expect([call.$1, call.$2], ['com.example.tasks', 'add_task']);
-      expect(call.$3, {'title': 'Milk'});
-    });
+    test(
+      'provider tools validate, always confirm and call the provider',
+      () async {
+        final p = ExternalProvider.fromManifest(
+          package: 'com.example.tasks',
+          label: 'Tasks',
+          manifestJson: manifest,
+        );
+        final env = FakeEnv();
+        final runner = ToolRunner(ToolRegistry(p.tools), env);
+        final bad = await runner.begin('com_example_tasks__add_task', {});
+        expect(bad.state, RunState.rejected);
+        final run = await runner.begin('com_example_tasks__add_task', {
+          'title': 'Milk',
+        });
+        expect(run.state, RunState.pending);
+        await runner.confirm(run);
+        final call = env.providerCalls.single;
+        expect([call.$1, call.$2], ['com.example.tasks', 'add_task']);
+        expect(call.$3, {'title': 'Milk'});
+      },
+    );
 
     test('call results follow tools/call', () {
       expect(
-        parseCallResult('{"content":[{"type":"text","text":"ok"}],"isError":false}').text,
+        parseCallResult(
+          '{"content":[{"type":"text","text":"ok"}],"isError":false}',
+        ).text,
         'ok',
       );
       expect(
-        parseCallResult('{"content":[{"type":"text","text":"no"}],"isError":true}').ok,
+        parseCallResult(
+          '{"content":[{"type":"text","text":"no"}],"isError":true}',
+        ).ok,
         isFalse,
       );
       expect(parseCallResult('{}').ok, isFalse);

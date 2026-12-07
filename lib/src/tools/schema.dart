@@ -8,10 +8,13 @@ String? checkArguments(
   Object? args,
   Map<String, Object?> out,
 ) {
-  if (args is! Map) return 'The arguments of $tool must be a JSON object.';
-  final given = Map<String, Object?>.from(args);
   final props = (schema['properties']! as Map).cast<String, Object?>();
   final required = [...?(schema['required'] as List?)?.cast<String>()];
+  // A call with no arguments object means none, which only a tool that
+  // needs none can accept.
+  if (args == null && required.isEmpty) args = const <String, Object?>{};
+  if (args is! Map) return 'The arguments of $tool must be a JSON object.';
+  final given = Map<String, Object?>.from(args);
   for (final key in given.keys) {
     if (!props.containsKey(key)) {
       return '$tool has no argument "$key". Arguments: '

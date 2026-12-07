@@ -57,6 +57,24 @@ class ParsedReply {
   final List<RawCall> calls;
 }
 
+/// Where a tool block opens in [raw] at or after [from]: the index of its
+/// fence and of its body, or null. The fence's info string must be exactly
+/// `tool`, so a "```tool_result" block (which the model may echo) is not one.
+/// A fence cut off right after `tool` counts: its next characters decide.
+({int start, int body})? _findOpen(String raw, int from) {
+  var at = raw.indexOf(_open, from);
+  while (at >= 0) {
+    var i = at + _open.length;
+    while (i < raw.length && (raw[i] == ' ' || raw[i] == '\t')) {
+      i++;
+    }
+    if (i == raw.length) return (start: at, body: i);
+    if (raw[i] == '\n' || raw[i] == '\r') return (start: at, body: i);
+    at = raw.indexOf(_open, at + 1);
+  }
+  return null;
+}
+
 /// Splits [raw] into its prose and its tool calls. A block that is cut off
 /// or is not valid JSON becomes a call with an [RawCall.error].
 ParsedReply parseToolReply(String raw) {
@@ -64,13 +82,13 @@ ParsedReply parseToolReply(String raw) {
   final calls = <RawCall>[];
   var at = 0;
   while (true) {
-    final start = raw.indexOf(_open, at);
-    if (start < 0) {
+    final open = _findOpen(raw, at);
+    if (open == null) {
       text.write(raw.substring(at));
       break;
     }
-    text.write(raw.substring(at, start));
-    final bodyStart = start + _open.length;
+    text.write(raw.substring(at, open.start));
+    final bodyStart = open.body;
     final end = raw.indexOf(_close, bodyStart);
     if (end < 0) {
       calls.add(
@@ -89,7 +107,11 @@ RawCall _call(String body) {
   try {
     j = jsonDecode(body.trim());
   } on FormatException catch (e) {
-    return RawCall('', null, error: 'The tool block is not valid JSON: ${e.message}');
+    return RawCall(
+      '',
+      null,
+      error: 'The tool block is not valid JSON: ${e.message}',
+    );
   }
   if (j is! Map || j['name'] is! String) {
     return const RawCall(
@@ -98,14 +120,14 @@ RawCall _call(String body) {
       error: 'A tool block must be {"name": ..., "arguments": {...}}.',
     );
   }
-  return RawCall(j['name'] as String, j['arguments'] ?? const <String, Object?>{});
+  return RawCall(j['name'] as String, j['arguments']);
 }
 
 /// The part of a streaming reply to show: everything before a tool block,
 /// and nothing of a block still being written.
 String visibleReplyText(String raw) {
-  final start = raw.indexOf(_open);
-  if (start >= 0) return raw.substring(0, start);
+  final open = _findOpen(raw, 0);
+  if (open != null) return raw.substring(0, open.start);
   // The tail may be the first characters of a block to come.
   for (var n = _open.length - 1; n > 0; n--) {
     if (raw.endsWith(_open.substring(0, n))) {
@@ -122,8 +144,5 @@ String renderCall(String name, Object? arguments) =>
 /// The user turn that carries [runs]' results back to the model.
 String renderResults(List<ToolRun> runs) => [
   for (final r in runs)
-    '```tool_result\n${jsonEncode({
-      'name': r.name,
-      r.isError ? 'error' : 'result': r.modelResult,
-    })}\n```',
+    '```tool_result\n${jsonEncode({'name': r.name, r.isError ? 'error' : 'result': r.modelResult})}\n```',
 ].join('\n');

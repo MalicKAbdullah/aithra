@@ -41,13 +41,13 @@ class _Card extends StatelessWidget {
     final (label, color) = switch (run.state) {
       RunState.pending => ('', c.textSecondary),
       RunState.done => (
-        run.risk == ToolRisk.readOnly ? (run.result ?? '') : 'Done',
+        run.risk == ToolRisk.readOnly ? run.result! : 'Done',
         c.textSecondary,
       ),
-      RunState.failed => (run.result ?? 'Failed', c.negative),
+      RunState.failed => (run.result!, c.negative),
       RunState.declined => ('Cancelled', c.textSecondary),
       RunState.skipped => ('Not confirmed', c.textSecondary),
-      RunState.rejected => (run.result ?? 'Not understood', c.negative),
+      RunState.rejected => (run.result!, c.negative),
     };
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),

@@ -340,7 +340,7 @@ class EngineService extends ChangeNotifier {
         );
         generation.cancelled = m['cancelled']! as bool;
         generation.toolCalls = [
-          for (final c in m['toolCalls'] as List? ?? const [])
+          for (final c in m['toolCalls']! as List)
             Map<String, Object?>.from(c! as Map),
         ];
 

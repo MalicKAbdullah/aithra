@@ -60,8 +60,11 @@ class FakeEngine extends NativeBridge with FakeReplies {
     return (_running = Completer()).future;
   }
 
-  void finish({bool cancelled = false}) =>
-      _running?.complete({'cancelled': cancelled, 'stopped': false});
+  void finish({bool cancelled = false}) => _running?.complete({
+    'toolCalls': const <Object?>[],
+    'cancelled': cancelled,
+    'stopped': false,
+  });
 
   @override
   Future<void> unload() async {}

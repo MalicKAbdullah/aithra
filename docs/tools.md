@@ -76,9 +76,13 @@ Contract (`ToolProviders.kt`, `ProviderProtocol`):
 
 - Service intent action `dev.abdullah.aithra.action.TOOL_PROVIDER`.
 - The service is protected by `dev.abdullah.aithra.permission.PROVIDE_TOOLS`
-  (`android:permission`); Aithra ignores services that are not. The provider
-  app declares the same `<permission>` (protection level `normal`) so it
-  installs in either order.
+  (`android:permission`); Aithra ignores services that are not. Aithra alone
+  defines the permission (protection level `signature`). The provider names
+  it on its service and must not declare it: two differently signed apps
+  defining one permission cannot be installed together.
+- Naming the permission is not enough: Android treats an undefined
+  permission as unheld, and a third app could define it first. The service
+  therefore checks its caller itself (see the snippet below).
 - A `Messenger` interface. Request `what = 1` (list tools): reply `Bundle`
   with `json` = `{"tools":[{"name","description","inputSchema"}]}`, the shape
   of MCP's `tools/list`. Request `what = 2` (call): `Bundle` with `name` and
@@ -87,9 +91,9 @@ Contract (`ToolProviders.kt`, `ProviderProtocol`):
   MCP's `tools/call`.
 - `inputSchema` uses the subset above. A tool outside it is left out and
   reported in Settings.
-- Aithra waits `ProviderProtocol.TIMEOUT_MS` (10 s) to connect and for each
-  reply, the window in which Android expects a bound service to respond. A
-  provider that needs longer replies at once and works in the background.
+- Aithra waits for each reply until the provider answers, its process
+  stops, or the user presses Stop. A provider that works for long reports
+  progress in its own UI and answers when done.
 - The model sees the tool as `<package with _>__<name>`.
 
 Minimal provider:
@@ -117,9 +121,28 @@ class NotesToolService : Service() {
 }
 ```
 
+Verify the caller in the handler, before anything runs. `Binder.getCallingUid()`
+inside a `Messenger` handler is the sender's uid (use `Message.sendingUid`
+for the same value); the caller must be Aithra, signed with Aithra's
+certificate:
+
+```kotlin
+private fun callerIsAithra(uid: Int): Boolean {
+    val pm = packageManager
+    if (pm.getPackagesForUid(uid)?.contains("dev.abdullah.aithra") != true) return false
+    // The SHA-256 of Aithra's signing certificate, published with each release.
+    return pm.hasSigningCertificate(
+        "dev.abdullah.aithra",
+        AITHRA_CERT_SHA256,          // ByteArray of the digest
+        PackageManager.CERT_INPUT_SHA256,
+    )
+}
+
+// first line of the Handler callback:
+if (!callerIsAithra(m.sendingUid)) return@Handler true
+```
+
 ```xml
-<permission android:name="dev.abdullah.aithra.permission.PROVIDE_TOOLS"
-    android:protectionLevel="normal" />
 <service android:name=".NotesToolService" android:exported="true"
     android:permission="dev.abdullah.aithra.permission.PROVIDE_TOOLS">
     <intent-filter>

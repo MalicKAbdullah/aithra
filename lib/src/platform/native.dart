@@ -214,6 +214,17 @@ class NativeBridge {
   Future<List<Map<String, Object?>>> toolProviders() =>
       _rows('tool.providers', const {});
 
+  /// The installed provider apps as `package|updated`, sorted: changes when
+  /// one is installed, removed or updated.
+  Future<List<String>> toolProviderPackages() async => [
+    for (final l in await _call<List<Object?>>('tool.providerPackages'))
+      l! as String,
+  ]..sort();
+
+  /// Ends the provider calls still waiting for an answer.
+  Future<void> toolProviderCancel() =>
+      _channel.invokeMethod('tool.providerCancel');
+
   /// A provider's tool manifest (MCP `tools/list` shape) as JSON.
   Future<String> toolProviderTools(String package) =>
       _call<String>('tool.providerTools', {'package': package});
