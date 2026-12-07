@@ -147,8 +147,9 @@ class LeavingEngine extends NativeBridge with FakeReplies {
   @override
   Future<void> cancel(int requestId) async {
     final first = _first!;
-    if (!first.isCompleted)
+    if (!first.isCompleted) {
       first.complete({'toolCalls': const <Object?>[], 'cancelled': true});
+    }
   }
 
   @override

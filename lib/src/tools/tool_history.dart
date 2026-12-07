@@ -42,7 +42,12 @@ List<ToolTurn> expandRuns(String content, List<ToolRun> runs, ToolMode mode) {
       final notes = [
         for (final r in runs) '(${r.title}: ${r.summary}. ${r.modelResult})',
       ];
-      return [ToolTurn('model', [if (content.isNotEmpty) content, ...notes].join('\n'))];
+      return [
+        ToolTurn(
+          'model',
+          [if (content.isNotEmpty) content, ...notes].join('\n'),
+        ),
+      ];
     case ToolMode.text:
       return [
         ToolTurn(

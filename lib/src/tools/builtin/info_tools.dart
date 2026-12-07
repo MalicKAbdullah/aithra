@@ -16,9 +16,10 @@ class Calculate extends Tool {
   @override
   ToolRisk get risk => ToolRisk.readOnly;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'expression': stringProp('The expression, for example (3+4)*2.5.'),
-  }, required: ['expression']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'expression': stringProp('The expression, for example (3+4)*2.5.')},
+    required: ['expression'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['expression']}';

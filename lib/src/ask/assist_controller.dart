@@ -103,8 +103,9 @@ class AssistController extends ChangeNotifier {
         ..writeln(screenText!.trim())
         ..writeln('---');
     }
-    if (screenshotUsed == true)
+    if (screenshotUsed == true) {
       b.writeln('A screenshot of the screen is attached.');
+    }
     b.write(question);
     return b.toString();
   }
@@ -113,8 +114,9 @@ class AssistController extends ChangeNotifier {
     final waiting = _awaiting;
     if (waiting == null) return;
     for (final (i, r) in waiting.runs.indexed) {
-      if (r.state == RunState.pending)
+      if (r.state == RunState.pending) {
         waiting.runs[i] = r.withState(RunState.skipped);
+      }
     }
     _finishExchange(waiting);
   }

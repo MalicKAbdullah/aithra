@@ -25,15 +25,18 @@ class SetAlarm extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'hour': intProp('Hour, 0-23.', min: 0, max: 23),
-    'minute': intProp('Minute, 0-59.', min: 0, max: 59),
-    'label': stringProp('Alarm name.'),
-    'days': stringListProp(
-      'Weekdays to repeat on; leave out for a one-time alarm.',
-      options: _weekdays,
-    ),
-  }, required: ['hour', 'minute']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'hour': intProp('Hour, 0-23.', min: 0, max: 23),
+      'minute': intProp('Minute, 0-59.', min: 0, max: 59),
+      'label': stringProp('Alarm name.'),
+      'days': stringListProp(
+        'Weekdays to repeat on; leave out for a one-time alarm.',
+        options: _weekdays,
+      ),
+    },
+    required: ['hour', 'minute'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
@@ -70,10 +73,13 @@ class SetTimer extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'seconds': intProp('Length in seconds.', min: 1),
-    'label': stringProp('Timer name.'),
-  }, required: ['seconds']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'seconds': intProp('Length in seconds.', min: 1),
+      'label': stringProp('Timer name.'),
+    },
+    required: ['seconds'],
+  );
 
   @override
   String summary(Map<String, Object?> a) {

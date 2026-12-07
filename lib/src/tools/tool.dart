@@ -95,14 +95,8 @@ Map<String, Object?> objectSchema(
   List<String> required = const [],
 }) => {'type': 'object', 'properties': properties, 'required': required};
 
-Map<String, Object?> stringProp(
-  String description, {
-  List<String>? options,
-}) => {
-  'type': 'string',
-  'description': description,
-  'enum': ?options,
-};
+Map<String, Object?> stringProp(String description, {List<String>? options}) =>
+    {'type': 'string', 'description': description, 'enum': ?options};
 
 Map<String, Object?> dateTimeProp(String description) => {
   'type': 'string',

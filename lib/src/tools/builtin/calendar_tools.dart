@@ -19,13 +19,16 @@ class CreateCalendarEvent extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'title': stringProp('Event title.'),
-    'start': dateTimeProp('When the event starts.'),
-    'end': dateTimeProp('When the event ends.'),
-    'location': stringProp('Where it takes place.'),
-    'notes': stringProp('Description of the event.'),
-  }, required: ['title', 'start']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'title': stringProp('Event title.'),
+      'start': dateTimeProp('When the event starts.'),
+      'end': dateTimeProp('When the event ends.'),
+      'location': stringProp('Where it takes place.'),
+      'notes': stringProp('Description of the event.'),
+    },
+    required: ['title', 'start'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
@@ -61,10 +64,13 @@ class SetReminder extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'title': stringProp('What to be reminded of.'),
-    'time': dateTimeProp('When to remind.'),
-  }, required: ['title', 'time']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'title': stringProp('What to be reminded of.'),
+      'time': dateTimeProp('When to remind.'),
+    },
+    required: ['title', 'time'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
@@ -99,9 +105,10 @@ class ReadCalendar extends Tool {
   @override
   String? get permission => 'android.permission.READ_CALENDAR';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'days': intProp('Days ahead; 1 is the rest of today.', min: 1),
-  }, required: ['days']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'days': intProp('Days ahead; 1 is the rest of today.', min: 1)},
+    required: ['days'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => 'Next ${a['days']} day(s)';

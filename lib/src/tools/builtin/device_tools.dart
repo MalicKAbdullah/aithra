@@ -26,9 +26,10 @@ class Flashlight extends _DeviceOp {
   @override
   String get op => 'flashlight';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'on': boolProp('true for on, false for off.'),
-  }, required: ['on']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'on': boolProp('true for on, false for off.')},
+    required: ['on'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
@@ -51,9 +52,10 @@ class OpenSettings extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'panel': stringProp('Which panel.', options: panels),
-  }, required: ['panel']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'panel': stringProp('Which panel.', options: panels)},
+    required: ['panel'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => switch (a['panel']) {
@@ -90,9 +92,10 @@ class OpenApp extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'app': stringProp("The app's name.", options: labels),
-  }, required: ['app']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'app': stringProp("The app's name.", options: labels)},
+    required: ['app'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['app']}';
@@ -115,9 +118,10 @@ class Navigate extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'place': stringProp('A place name or an address.'),
-  }, required: ['place']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'place': stringProp('A place name or an address.')},
+    required: ['place'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['place']}';
@@ -136,7 +140,8 @@ class MediaControl extends _DeviceOp {
   @override
   String get name => 'media_control';
   @override
-  String get description => 'Play, pause or skip the media playing on the phone.';
+  String get description =>
+      'Play, pause or skip the media playing on the phone.';
   @override
   String get title => 'Media';
   @override
@@ -144,12 +149,15 @@ class MediaControl extends _DeviceOp {
   @override
   String get op => 'media.key';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'command': stringProp(
-      'What to do.',
-      options: ['play_pause', 'next', 'previous'],
-    ),
-  }, required: ['command']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'command': stringProp(
+        'What to do.',
+        options: ['play_pause', 'next', 'previous'],
+      ),
+    },
+    required: ['command'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => switch (a['command']) {
@@ -173,9 +181,10 @@ class SetVolume extends _DeviceOp {
   @override
   String get op => 'volume.set';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'percent': intProp('0 to 100.', min: 0, max: 100),
-  }, required: ['percent']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'percent': intProp('0 to 100.', min: 0, max: 100)},
+    required: ['percent'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['percent']}%';
@@ -197,9 +206,10 @@ class DoNotDisturb extends _DeviceOp {
   @override
   String get op => 'dnd.set';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'on': boolProp('true for on, false for off.'),
-  }, required: ['on']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'on': boolProp('true for on, false for off.')},
+    required: ['on'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
@@ -241,9 +251,10 @@ class CopyToClipboard extends _DeviceOp {
   @override
   String get op => 'clipboard.copy';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'text': stringProp('The text to copy.'),
-  }, required: ['text']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'text': stringProp('The text to copy.')},
+    required: ['text'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['text']}';
@@ -262,9 +273,10 @@ class ShareText extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'text': stringProp('The text to share.'),
-  }, required: ['text']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'text': stringProp('The text to share.')},
+    required: ['text'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['text']}';
@@ -285,8 +297,7 @@ class SaveNote extends _DeviceOp {
   @override
   String get name => 'save_note';
   @override
-  String get description =>
-      'Save text as a file in a place the user picks.';
+  String get description => 'Save text as a file in a place the user picks.';
   @override
   String get title => 'Save a note';
   @override
@@ -294,10 +305,13 @@ class SaveNote extends _DeviceOp {
   @override
   String get op => 'note.save';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'file_name': stringProp('File name, for example shopping.txt.'),
-    'text': stringProp('The text to save.'),
-  }, required: ['file_name', 'text']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'file_name': stringProp('File name, for example shopping.txt.'),
+      'text': stringProp('The text to save.'),
+    },
+    required: ['file_name', 'text'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['file_name']}';

@@ -13,10 +13,13 @@ class DialNumber extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'number': stringProp('Phone number.'),
-    'name': stringProp('Who it is, for the card.'),
-  }, required: ['number']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'number': stringProp('Phone number.'),
+      'name': stringProp('Who it is, for the card.'),
+    },
+    required: ['number'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
@@ -43,10 +46,13 @@ class DraftSms extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'number': stringProp('Recipient phone number.'),
-    'text': stringProp('Message text.'),
-  }, required: ['number', 'text']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'number': stringProp('Recipient phone number.'),
+      'text': stringProp('Message text.'),
+    },
+    required: ['number', 'text'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => 'To ${a['number']}: ${a['text']}';
@@ -73,26 +79,32 @@ class DraftEmail extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'to': stringProp('Recipient email address.'),
-    'subject': stringProp('Subject line.'),
-    'body': stringProp('Message body.'),
-  }, required: ['subject', 'body']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {
+      'to': stringProp('Recipient email address.'),
+      'subject': stringProp('Subject line.'),
+      'body': stringProp('Message body.'),
+    },
+    required: ['subject', 'body'],
+  );
 
   @override
   String summary(Map<String, Object?> a) =>
       '${a['to'] == null ? '' : 'To ${a['to']}: '}${a['subject']}';
 
   @override
-  Future<ToolResult> run(ToolEnv env, Map<String, Object?> a) =>
-      env.startIntent({
-        'action': 'android.intent.action.SENDTO',
-        'uri': 'mailto:${a['to'] == null ? '' : Uri.encodeComponent(a['to']! as String)}',
-        'extras': {
-          'android.intent.extra.SUBJECT': a['subject'],
-          'android.intent.extra.TEXT': a['body'],
-        },
-      });
+  Future<ToolResult> run(
+    ToolEnv env,
+    Map<String, Object?> a,
+  ) => env.startIntent({
+    'action': 'android.intent.action.SENDTO',
+    'uri':
+        'mailto:${a['to'] == null ? '' : Uri.encodeComponent(a['to']! as String)}',
+    'extras': {
+      'android.intent.extra.SUBJECT': a['subject'],
+      'android.intent.extra.TEXT': a['body'],
+    },
+  });
 }
 
 class LookupContact extends Tool {
@@ -110,9 +122,10 @@ class LookupContact extends Tool {
   @override
   String? get permission => 'android.permission.READ_CONTACTS';
   @override
-  Map<String, Object?> get inputSchema => objectSchema({
-    'name': stringProp('Part of the contact name.'),
-  }, required: ['name']);
+  Map<String, Object?> get inputSchema => objectSchema(
+    {'name': stringProp('Part of the contact name.')},
+    required: ['name'],
+  );
 
   @override
   String summary(Map<String, Object?> a) => '${a['name']}';

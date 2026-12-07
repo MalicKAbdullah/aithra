@@ -83,8 +83,7 @@ class ToolRun {
     RunState.pending => 'Waiting for the user to confirm this action.',
   };
 
-  bool get isError =>
-      state == RunState.failed || state == RunState.rejected;
+  bool get isError => state == RunState.failed || state == RunState.rejected;
 }
 
 /// Checks calls against the registry and runs them: read-only tools at
@@ -103,9 +102,21 @@ class ToolRunner {
     }
     return switch (registry.check(name, arguments)) {
       ToolInvalid(:final error) => _rejected(name, arguments, error),
-      ToolValid(:final tool, :final args) => tool.risk == ToolRisk.readOnly
-          ? await _execute(
-              ToolRun(
+      ToolValid(:final tool, :final args) =>
+        tool.risk == ToolRisk.readOnly
+            ? await _execute(
+                ToolRun(
+                  name: name,
+                  arguments: arguments,
+                  title: tool.title,
+                  summary: tool.summary(args),
+                  risk: tool.risk,
+                  state: RunState.pending,
+                ),
+                tool,
+                args,
+              )
+            : ToolRun(
                 name: name,
                 arguments: arguments,
                 title: tool.title,
@@ -113,17 +124,6 @@ class ToolRunner {
                 risk: tool.risk,
                 state: RunState.pending,
               ),
-              tool,
-              args,
-            )
-          : ToolRun(
-              name: name,
-              arguments: arguments,
-              title: tool.title,
-              summary: tool.summary(args),
-              risk: tool.risk,
-              state: RunState.pending,
-            ),
     };
   }
 

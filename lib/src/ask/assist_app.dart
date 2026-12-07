@@ -88,7 +88,8 @@ class _AssistSheetState extends State<AssistSheet> {
               padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: (media.size.height - media.viewInsets.bottom) * 0.9,
+                  maxHeight:
+                      (media.size.height - media.viewInsets.bottom) * 0.9,
                   maxWidth: 640,
                 ),
                 child: ListenableBuilder(

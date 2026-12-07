@@ -109,7 +109,8 @@ class _Provider extends StatelessWidget {
     final external = provider is ExternalProvider
         ? provider as ExternalProvider
         : null;
-    final on = external == null || settings.enabledProviders.contains(provider.id);
+    final on =
+        external == null || settings.enabledProviders.contains(provider.id);
     return RowGroup(
       children: [
         if (external != null)

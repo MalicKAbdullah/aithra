@@ -88,7 +88,9 @@ class SettingsStore extends ChangeNotifier {
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
     showSpeed = j['showSpeed'] as bool? ?? true;
     actionsEnabled = j['actionsEnabled'] as bool? ?? true;
-    disabledTools = {...(j['disabledTools'] as List? ?? const []).cast<String>()};
+    disabledTools = {
+      ...(j['disabledTools'] as List? ?? const []).cast<String>(),
+    };
     enabledProviders = {
       ...(j['enabledProviders'] as List? ?? const []).cast<String>(),
     };

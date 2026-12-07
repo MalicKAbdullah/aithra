@@ -41,8 +41,10 @@ class ExternalProvider extends ToolProvider {
       if (name is! String ||
           !RegExp(r'^[A-Za-z0-9_]+$').hasMatch(name) ||
           description is! String) {
-        problems.add('A tool needs a "name" (letters, digits, _) and a '
-            '"description".');
+        problems.add(
+          'A tool needs a "name" (letters, digits, _) and a '
+          '"description".',
+        );
         continue;
       }
       final unsupported = schema is Map ? _unsupported(schema) : 'inputSchema';
@@ -63,7 +65,8 @@ class ExternalProvider extends ToolProvider {
               (schema! as Map)['properties'] as Map? ?? const {},
             ),
             'required': [
-              for (final r in ((schema as Map)['required'] as List? ?? const []))
+              for (final r
+                  in ((schema as Map)['required'] as List? ?? const []))
                 r as String,
             ],
           },
@@ -103,13 +106,20 @@ String? _unsupported(Map schema) {
     final p = e.value;
     if (p is! Map) return 'property ${e.key}';
     final type = p['type'];
-    if (!const ['string', 'integer', 'number', 'boolean', 'array']
-        .contains(type)) {
+    if (!const [
+      'string',
+      'integer',
+      'number',
+      'boolean',
+      'array',
+    ].contains(type)) {
       return 'type of ${e.key}';
     }
     if (type == 'array') {
       final items = p['items'];
-      if (items is! Map || items['type'] != 'string') return 'items of ${e.key}';
+      if (items is! Map || items['type'] != 'string') {
+        return 'items of ${e.key}';
+      }
     }
   }
   return null;
@@ -165,5 +175,7 @@ ToolResult parseCallResult(String json) {
     for (final c in root['content'] as List)
       if (c is Map && c['type'] == 'text') '${c['text']}',
   ].join('\n');
-  return root['isError'] == true ? ToolResult.failed(text) : ToolResult.ok(text);
+  return root['isError'] == true
+      ? ToolResult.failed(text)
+      : ToolResult.ok(text);
 }
