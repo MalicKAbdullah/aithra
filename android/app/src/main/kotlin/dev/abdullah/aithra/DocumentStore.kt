@@ -118,17 +118,39 @@ class DocumentStore(private val chat: ChatDb) {
     private val readable get() = chat.readableDatabase
     private val writable get() = chat.writableDatabase
 
+    /** Counts changes to documents and passages, which end a cached library ranking. */
+    @Volatile
+    private var revision = 0L
+
+    /** Records that stored documents or passages changed. */
+    fun changed() {
+        revision++
+    }
+
+    /** The passages a search looks in: the given documents, or every library document. */
+    class Scope private constructor(val clause: String, val args: List<String>) {
+        companion object {
+            fun documents(ids: List<String>) = Scope("IN (${ids.joinToString(",") { "?" }})", ids)
+            val LIBRARY = Scope("IN (SELECT doc_id FROM library_files WHERE doc_id IS NOT NULL)", emptyList())
+        }
+    }
+
     /** Drops documents picked but never sent. */
     fun sweepAbandoned(now: Long) = writable.transaction {
         val ids = rawQuery(
-            "SELECT id FROM documents WHERE conv_id IS NULL AND created < ?",
+            "SELECT id FROM documents WHERE conv_id IS NULL AND created < ? AND id NOT IN (SELECT doc_id FROM library_files WHERE doc_id IS NOT NULL)",
             arrayOf((now - ABANDONED_MS).toString()),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
         deleteIn(this, ids)
     }
 
-    /** Stores [doc] unattached and returns its row (see [row]). */
-    fun put(doc: ExtractedDocument, now: Long): Map<String, Any?> {
+    /**
+     * Stores [doc] unattached and returns its row (see [row]). [within]
+     * runs in the same transaction once the document is stored, with its id,
+     * so whatever claims the document (a library file) never sees it half
+     * stored or stored but unclaimed.
+     */
+    fun put(doc: ExtractedDocument, now: Long, within: ((SQLiteDatabase, String) -> Unit)? = null): Map<String, Any?> {
         val id = UUID.randomUUID().toString()
         val start = System.nanoTime()
         var chunks = 0
@@ -159,7 +181,9 @@ class DocumentStore(private val chat: ChatDb) {
                 put("created", now)
             })
             execSQL("INSERT INTO chunk_terms_done(doc_id) VALUES(?)", arrayOf<Any>(id))
+            within?.invoke(this, id)
         }
+        changed()
         Log.i(Documents.LOG_TAG, "chunk+store chunks=$chunks ms=${(System.nanoTime() - start) / 1_000_000}")
         return document(id)!!
     }
@@ -230,7 +254,10 @@ class DocumentStore(private val chat: ChatDb) {
         }
     }
 
-    fun delete(id: String) = writable.transaction { deleteIn(this, listOf(id)) }
+    fun delete(id: String) {
+        writable.transaction { deleteIn(this, listOf(id)) }
+        changed()
+    }
 
     /** Pages with text, in order: `page`, `text`. */
     fun pages(id: String): List<Map<String, Any?>> =
@@ -265,6 +292,7 @@ class DocumentStore(private val chat: ChatDb) {
             insertChunks(this, id, page, clean)
             execSQL("UPDATE documents SET chars = chars + ? WHERE id = ?", arrayOf<Any>(clean.length, id))
         }
+        changed()
     }
 
     fun setSummary(id: String, parts: String?, summary: String?) {
@@ -323,6 +351,7 @@ class DocumentStore(private val chat: ChatDb) {
                 stmt.executeUpdateDelete()
             }
         }
+        changed()
         return pending.size
     }
 
@@ -380,10 +409,10 @@ class DocumentStore(private val chat: ChatDb) {
                 if (n == 0) break
                 missing += n
             }
-            semanticRank(embedder, modelPath, ids, query)
+            semanticRank(embedder, modelPath, Scope.documents(ids), query)
         }
         val embedded = System.nanoTime()
-        val lexical = lexicalRank(ids, query)
+        val lexical = lexicalRank(Scope.documents(ids), query)
         val fused = PassageTerms.fuse(listOf(semantic, lexical))
         val chosen = fused
         val found = chosen.mapNotNull { key ->
@@ -398,13 +427,48 @@ class DocumentStore(private val chat: ChatDb) {
         return found
     }
 
+    private var libraryRanking: Triple<String, Long, List<String>>? = null
+
+    /**
+     * Library passages from position [offset] of the ranking for [query]:
+     * the same fusion of meaning ([modelPath] with the embedding model) and
+     * exact words as [search], over every library document. Only passages
+     * already embedded take part in the semantic half; embedding waits for
+     * the indexer, so a question never waits on a whole library. The ranking
+     * is computed once per query and kept until a document changes, so the
+     * caller can page through it as far as its token budget reaches. Each
+     * passage also carries its document's `name` and `paged`.
+     */
+    @Synchronized
+    fun searchLibrary(
+        embedder: TextEmbedder,
+        modelPath: String?,
+        query: String,
+        offset: Int,
+        limit: Int,
+    ): List<Map<String, Any?>> {
+        val cacheKey = "${modelPath.orEmpty()}\u0000$query"
+        val ranking = libraryRanking?.takeIf { it.first == cacheKey && it.second == revision }?.third ?: run {
+            val at = revision
+            val semantic = if (modelPath == null) emptyList() else semanticRank(embedder, modelPath, Scope.LIBRARY, query)
+            val fused = PassageTerms.fuse(listOf(semantic, lexicalRank(Scope.LIBRARY, query)))
+            fused.also { libraryRanking = Triple(cacheKey, at, it) }
+        }
+        return ranking.asSequence().drop(offset).take(limit).mapNotNull { key ->
+            passage(key.substringBefore('#'), key.substringAfter('#').toInt())?.let { p ->
+                val doc = readable.rawQuery("SELECT name, paged FROM documents WHERE id = ?", arrayOf(p["docId"] as String))
+                    .use { c -> if (c.moveToFirst()) chat.openText(c.getBlob(0)) to (c.getInt(1) == 1) else null }
+                doc?.let { (name, paged) -> p + mapOf("name" to name, "paged" to paged) }
+            }
+        }.toList()
+    }
+
     /** Passage keys (`doc#ord`) by cosine similarity to [query], best first. */
-    private fun semanticRank(embedder: TextEmbedder, modelPath: String, ids: List<String>, query: String): List<String> {
+    private fun semanticRank(embedder: TextEmbedder, modelPath: String, scope: Scope, query: String): List<String> {
         val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
-        val marks = ids.joinToString(",") { "?" }
         return readable.rawQuery(
-            "SELECT doc_id, ord, vec FROM doc_chunks WHERE doc_id IN ($marks) AND vec IS NOT NULL",
-            ids.toTypedArray(),
+            "SELECT doc_id, ord, vec FROM doc_chunks WHERE doc_id ${scope.clause} AND vec IS NOT NULL",
+            scope.args.toTypedArray(),
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
@@ -418,16 +482,15 @@ class DocumentStore(private val chat: ChatDb) {
     }
 
     /** Passage keys holding the query's words, rarest words weighing most. */
-    private fun lexicalRank(ids: List<String>, query: String): List<String> {
+    private fun lexicalRank(scope: Scope, query: String): List<String> {
         val terms = PassageTerms.terms(query).associateBy { chat.termHash(it) }
         if (terms.isEmpty()) return emptyList()
-        val docMarks = ids.joinToString(",") { "?" }
-        val total = readable.rawQuery("SELECT COUNT(*) FROM doc_chunks WHERE doc_id IN ($docMarks)", ids.toTypedArray())
+        val total = readable.rawQuery("SELECT COUNT(*) FROM doc_chunks WHERE doc_id ${scope.clause}", scope.args.toTypedArray())
             .use { c -> c.moveToFirst(); c.getInt(0) }
         val matches = HashMap<String, MutableList<String>>()
         readable.rawQuery(
-            "SELECT hash, doc_id, ord FROM chunk_terms WHERE hash IN (${terms.keys.joinToString(",")}) AND doc_id IN ($docMarks)",
-            ids.toTypedArray(),
+            "SELECT hash, doc_id, ord FROM chunk_terms WHERE hash IN (${terms.keys.joinToString(",")}) AND doc_id ${scope.clause}",
+            scope.args.toTypedArray(),
         ).use { c ->
             while (c.moveToNext()) {
                 val term = terms[c.getLong(0)] ?: continue
@@ -458,12 +521,13 @@ class DocumentStore(private val chat: ChatDb) {
         }
     }
 
-    /** Every citation in [convId]: `msgId`, `docId`, `ord`, `page`, `name`. */
+    /** Every citation in [convId]: `msgId`, `docId`, `ord`, `page`, `name`, `inLibrary`. */
     fun citations(convId: String): List<Map<String, Any?>> =
         readable.rawQuery(
-            "SELECT c.msg_id, c.doc_id, c.ord, k.page, d.name FROM citations c " +
+            "SELECT c.msg_id, c.doc_id, c.ord, k.page, d.name, l.uri FROM citations c " +
                 "JOIN messages m ON m.id = c.msg_id JOIN documents d ON d.id = c.doc_id " +
-                "JOIN doc_chunks k ON k.doc_id = c.doc_id AND k.ord = c.ord WHERE m.conv_id = ? AND m.arch = 0 ORDER BY c.rowid",
+                "JOIN doc_chunks k ON k.doc_id = c.doc_id AND k.ord = c.ord " +
+                "LEFT JOIN library_files l ON l.doc_id = c.doc_id WHERE m.conv_id = ? AND m.arch = 0 ORDER BY c.rowid",
             arrayOf(convId),
         ).use { c ->
             buildList {
@@ -471,6 +535,7 @@ class DocumentStore(private val chat: ChatDb) {
                     add(mapOf(
                         "msgId" to c.getLong(0), "docId" to c.getString(1), "ord" to c.getInt(2),
                         "page" to c.getInt(3), "name" to chat.openText(c.getBlob(4)),
+                        "inLibrary" to !c.isNull(5),
                     ))
                 }
             }
