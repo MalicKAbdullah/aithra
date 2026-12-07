@@ -10,6 +10,7 @@ import '../../engine/engine_service.dart';
 import '../../models/catalog.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
+import '../widgets/benchmark_card.dart';
 import '../widgets/section_label.dart';
 
 /// Calibration results per model and backend, with re-run and a
@@ -51,6 +52,19 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
         context,
       ).showSnackBar(const SnackBar(content: Text('Results copied')));
     }
+  }
+
+  BenchmarkFacts? _facts() {
+    final active = context.services.assistant.activeModel;
+    final cal = active == null
+        ? null
+        : context.services.settings.calibrations[active.id];
+    if (_device == null || active == null || cal == null) return null;
+    return BenchmarkFacts.of(
+      device: _device!,
+      modelName: active.name,
+      calibration: cal,
+    );
   }
 
   Future<void> _runDbTest() async {
@@ -109,6 +123,14 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  OutlinedButton.icon(
+                    onPressed: _facts() == null
+                        ? null
+                        : () => showBenchmarkShare(context, _facts()!),
+                    icon: const Icon(Icons.ios_share_rounded, size: 16),
+                    label: const Text('Share'),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   OutlinedButton.icon(

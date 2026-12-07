@@ -686,7 +686,10 @@ class ChatSession extends ChangeNotifier {
         }
         streaming.add(chunk);
       });
-      final metrics = (await generation.done).withDirect(fresh.direct);
+      final metrics = (await generation.done).withRun(
+        direct: fresh.direct,
+        backend: _assistant.engine.lastLoad?.backend.id,
+      );
       await sub.cancel();
       await thoughtSub.cancel();
       logStage(

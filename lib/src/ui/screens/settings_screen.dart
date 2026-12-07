@@ -175,6 +175,26 @@ class SettingsScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SectionLabel('Replies'),
+          RowGroup(
+            separatorIndent: _indent,
+            children: [
+              ListenableBuilder(
+                listenable: s.settings,
+                builder: (context, _) => SettingsTile(
+                  icon: Icons.speed_rounded,
+                  title: 'Show speed under replies',
+                  subtitle: 'Tokens per second and time to first word',
+                  onTap: () =>
+                      s.settings.update((x) => x.showSpeed = !x.showSpeed),
+                  trailing: Switch(
+                    value: s.settings.showSpeed,
+                    onChanged: (v) => s.settings.update((x) => x.showSpeed = v),
+                  ),
+                ),
+              ),
+            ],
+          ),
           const SectionLabel('Appearance and privacy'),
           RowGroup(
             separatorIndent: _indent,

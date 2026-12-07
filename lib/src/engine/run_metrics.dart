@@ -19,6 +19,7 @@ class RunMetrics {
     this.reusedTokens,
     this.contextFull,
     this.direct,
+    this.backend,
   });
 
   factory RunMetrics.fromMap(Map<String, Object?> m) => RunMetrics(
@@ -33,6 +34,7 @@ class RunMetrics {
     reusedTokens: m['reusedTokens'] as int?,
     contextFull: m['contextFull'] as bool?,
     direct: m['direct'] as bool?,
+    backend: m['backend'] as String?,
   );
 
   /// Prompt tokens prefilled by this run; [reusedTokens] more were already
@@ -61,19 +63,25 @@ class RunMetrics {
   /// for replies that predate the mode.
   final bool? direct;
 
-  RunMetrics withDirect(bool direct) => RunMetrics(
-    promptTokens: promptTokens,
-    prefillMs: prefillMs,
-    ttftMs: ttftMs,
-    decodeTokens: decodeTokens,
-    decodeMs: decodeMs,
-    contextTokens: contextTokens,
-    peakRssMb: peakRssMb,
-    note: note,
-    reusedTokens: reusedTokens,
-    contextFull: contextFull,
-    direct: direct,
-  );
+  /// The id of the backend (see BackendOption) the model ran on; null for
+  /// replies written before it was recorded.
+  final String? backend;
+
+  RunMetrics withRun({required bool direct, required String? backend}) =>
+      RunMetrics(
+        promptTokens: promptTokens,
+        prefillMs: prefillMs,
+        ttftMs: ttftMs,
+        decodeTokens: decodeTokens,
+        decodeMs: decodeMs,
+        contextTokens: contextTokens,
+        peakRssMb: peakRssMb,
+        note: note,
+        reusedTokens: reusedTokens,
+        contextFull: contextFull,
+        direct: direct,
+        backend: backend,
+      );
 
   double? get prefillTps => tokensPerSecond(promptTokens, prefillMs);
   double? get decodeTps => tokensPerSecond(decodeTokens, decodeMs);
@@ -90,6 +98,7 @@ class RunMetrics {
     'reusedTokens': reusedTokens,
     'contextFull': contextFull,
     'direct': direct,
+    'backend': backend,
   };
 }
 

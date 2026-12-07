@@ -32,6 +32,9 @@ class SettingsStore extends ChangeNotifier {
   /// Whether Aithra keeps and uses long-term memories about the user.
   bool memoryEnabled = true;
 
+  /// A quiet line of measured speed under each finished reply.
+  bool showSpeed = true;
+
   /// Voice mode shows what was heard and the reply; off, only the orb.
   bool voiceTranscript = true;
 
@@ -68,6 +71,7 @@ class SettingsStore extends ChangeNotifier {
     directIntroSeen = j['directIntroSeen'] as bool? ?? false;
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
+    showSpeed = j['showSpeed'] as bool? ?? true;
     ttsLanguage = j['ttsLanguage'] as String?;
     ttsVoice = j['ttsVoice'] as String?;
     ttsRate = (j['ttsRate'] as num? ?? 1).toDouble();
@@ -100,6 +104,7 @@ class SettingsStore extends ChangeNotifier {
       'directIntroSeen': directIntroSeen,
       'memoryEnabled': memoryEnabled,
       'voiceTranscript': voiceTranscript,
+      'showSpeed': showSpeed,
       'ttsLanguage': ttsLanguage,
       'ttsVoice': ttsVoice,
       'ttsRate': ttsRate,

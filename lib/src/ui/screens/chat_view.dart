@@ -23,6 +23,7 @@ import '../widgets/message_bubble.dart';
 import '../widgets/perf_hud.dart';
 import '../widgets/prompt_shortcut_chips.dart';
 import '../widgets/reveal.dart';
+import '../widgets/speed_line.dart';
 import 'memories_screen.dart';
 import 'models_screen.dart';
 
@@ -391,6 +392,7 @@ class _ChatViewState extends State<ChatView> {
         if (_session.thoughts[m.id] case final thought?) _ThoughtsRow(thought),
         if (_session.sources[m.id] case final sources?)
           SourcesRow(sources: sources),
+        if (m.stats case final stats?) SpeedLine(stats),
         ReplyActions(
           message: m,
           session: _session,
