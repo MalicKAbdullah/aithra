@@ -88,10 +88,29 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
 
     /**
      * Version 8: the tool calls a reply made, with their cards' state
-     * (sealed JSON), by message and position.
+     * (sealed JSON), by message and position. A reply's archived versions
+     * keep their own calls in `version_actions`, keyed like the version in
+     * `message_versions` (conversation, seq, ord, arch), so showing a version
+     * shows its cards; the triggers keep that key in step with the version.
      */
     private fun createActions(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE actions(msg_id INTEGER NOT NULL, ord INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(msg_id, ord))")
+        db.execSQL(
+            """CREATE TABLE version_actions(
+                conv_id TEXT NOT NULL, seq INTEGER NOT NULL, ord INTEGER NOT NULL, arch INTEGER NOT NULL,
+                idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(conv_id, seq, ord, arch, idx))""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER version_actions_deleted AFTER DELETE ON message_versions BEGIN
+                DELETE FROM version_actions WHERE conv_id = OLD.conv_id AND seq = OLD.seq AND ord = OLD.ord AND arch = OLD.arch;
+            END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER version_actions_moved AFTER UPDATE OF arch ON message_versions BEGIN
+                UPDATE version_actions SET arch = NEW.arch
+                WHERE conv_id = OLD.conv_id AND seq = OLD.seq AND ord = OLD.ord AND arch = OLD.arch;
+            END""",
+        )
     }
 
     /** Replaces the tool calls stored for [msgId] with [calls] (JSON). */
@@ -527,6 +546,12 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
                         "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE conv_id = ? AND seq = ? AND arch = 0",
                     arrayOf<Any>(convId, fromSeq),
                 )
+                execSQL(
+                    "INSERT INTO version_actions(conv_id, seq, ord, arch, idx, data) " +
+                        "SELECT m.conv_id, m.seq, m.version, 0, a.ord, a.data FROM actions a JOIN messages m ON m.id = a.msg_id " +
+                        "WHERE m.conv_id = ? AND m.seq = ? AND m.arch = 0",
+                    arrayOf<Any>(convId, fromSeq),
+                )
             }
             delete(
                 "message_versions",
@@ -614,6 +639,17 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
                 "INSERT INTO message_versions(conv_id, seq, ord, content, stats, created) " +
                     "SELECT conv_id, seq, version, content, stats, created FROM messages WHERE id = ?",
                 arrayOf<Any>(msgId),
+            )
+            execSQL(
+                "INSERT INTO version_actions(conv_id, seq, ord, arch, idx, data) " +
+                    "SELECT ?, ?, ?, 0, ord, data FROM actions WHERE msg_id = ?",
+                arrayOf<Any>(convId, seq, shown, msgId),
+            )
+            delete("actions", "msg_id = ?", arrayOf(msgId.toString()))
+            execSQL(
+                "INSERT INTO actions(msg_id, ord, data) SELECT ?, idx, data FROM version_actions " +
+                    "WHERE conv_id = ? AND seq = ? AND ord = ? AND arch = 0",
+                arrayOf<Any>(msgId, convId, seq, ord),
             )
             delete("message_versions", "conv_id = ? AND seq = ? AND ord = ? AND arch = 0", arrayOf(convId, seq.toString(), ord.toString()))
             update("messages", ContentValues().apply {
