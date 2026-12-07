@@ -617,7 +617,9 @@ class ChatSession extends ChangeNotifier {
       var toolMode = ToolMode.off;
       var toolText = '';
       var toolTokens = 0;
-      final registry = tier == PromptTier.full ? await _tools?.registry() : null;
+      final registry = tier == PromptTier.full
+          ? await _tools?.registry()
+          : null;
       if (registry != null) {
         final native = spec.runtime == Runtime.litertlm;
         final text = native ? '' : toolInstructions(registry);
@@ -674,7 +676,12 @@ class ChatSession extends ChangeNotifier {
       final fitted = await fitMessage(latest, room: room, cost: counted.cost);
       // Documents come first in what the newest turn carries, then the
       // profile lines and recalled messages in what they leave.
-      final docs = await _documents(conv.id, spec);
+      // A native tool turn carries no retrieved material (the engine reads
+      // only its results), so the work of finding it is skipped.
+      final toolFollowUp = latest.results.isNotEmpty;
+      final docs = toolFollowUp
+          ? const <DocInfo>[]
+          : await _documents(conv.id, spec);
       if (_stopRequested) return false;
       final retrieval = Stopwatch()..start();
       final reading = await readDocuments(
@@ -695,7 +702,7 @@ class ChatSession extends ChangeNotifier {
         );
       }
       // The library gets what the attached documents leave of the budget.
-      final library = fresh.searchLibrary
+      final library = fresh.searchLibrary && !toolFollowUp
           ? await readLibrary(
               native: _native,
               attached: docs,
@@ -770,7 +777,10 @@ class ChatSession extends ChangeNotifier {
             ],
             [
               for (final r in p.results)
-                {'name': r.name, (r.isError ? 'error' : 'result'): r.modelResult},
+                {
+                  'name': r.name,
+                  (r.isError ? 'error' : 'result'): r.modelResult,
+                },
             ],
           ),
         );
@@ -782,7 +792,9 @@ class ChatSession extends ChangeNotifier {
         turns,
         keepContext: true,
         thinking: thinking,
-        tools: toolMode == ToolMode.native ? registry!.declarationsJson() : null,
+        tools: toolMode == ToolMode.native
+            ? registry!.declarationsJson()
+            : null,
       );
       _generation = generation;
       final thought = StringBuffer();
@@ -852,7 +864,9 @@ class ChatSession extends ChangeNotifier {
         shownText = streaming.full;
       }
       // A continuation keeps its leading space: it joins the stored reply.
-      final text = continuing == null ? shownText.trim() : shownText.trimRight();
+      final text = continuing == null
+          ? shownText.trim()
+          : shownText.trimRight();
       if (text.trim().isEmpty && rawCalls.isEmpty) {
         if (interrupted) {
           error =
@@ -868,7 +882,9 @@ class ChatSession extends ChangeNotifier {
           content,
           jsonEncode(metrics.toJson()),
         );
-        _messages[_messages.indexOf(continuing)] = ChatMessage(
+        _messages[_messages.indexWhere(
+          (m) => m.id == continuing.id,
+        )] = ChatMessage(
           id: continuing.id,
           seq: continuing.seq,
           role: Role.model,
@@ -909,9 +925,10 @@ class ChatSession extends ChangeNotifier {
       unawaited(HapticFeedback.selectionClick());
       unawaited(_store.upsert(conv.id));
       if (rawCalls.isNotEmpty) {
-        await _beginRuns(saved['id']! as int, registry, rawCalls);
+        await _beginRuns(saved['id']! as int, registry!, rawCalls);
         _followUp =
-            !interrupted && actions[saved['id']! as int]!.every((r) => r.resolved);
+            !interrupted &&
+            actions[saved['id']! as int]!.every((r) => r.resolved);
       }
       final replySeq = saved['seq']! as int;
       if (thought.isNotEmpty) {
@@ -1038,10 +1055,10 @@ class ChatSession extends ChangeNotifier {
   /// rest wait on cards. Stored with the reply.
   Future<void> _beginRuns(
     int msgId,
-    ToolRegistry? registry,
+    ToolRegistry registry,
     List<RawCall> calls,
   ) async {
-    final runner = ToolRunner(registry ?? ToolRegistry(const []), _tools!.env);
+    final runner = ToolRunner(registry, _tools!.env);
     final runs = <ToolRun>[
       for (final c in calls)
         await runner.begin(c.name, c.arguments, error: c.error),
@@ -1059,11 +1076,7 @@ class ChatSession extends ChangeNotifier {
       for (final (i, r) in e.value.indexed) {
         if (r.state != RunState.pending) continue;
         e.value[i] = r.withState(RunState.skipped);
-        await _native.dbUpdateAction(
-          e.key,
-          i,
-          jsonEncode(e.value[i].toJson()),
-        );
+        await _native.dbUpdateAction(e.key, i, jsonEncode(e.value[i].toJson()));
       }
     }
   }
@@ -1080,7 +1093,12 @@ class ChatSession extends ChangeNotifier {
   }) async {
     final runs = actions[m.id];
     if (runs == null || runs[ord].state != RunState.pending) return;
-    if (!_resolving.add('${m.id}/$ord')) return;
+    if (!_resolving.add('${m.id}/$ord')) {
+      // The action is already running: Cancel ends a provider's call that
+      // does not answer.
+      if (!run) await _tools?.cancelCalls();
+      return;
+    }
     try {
       var r = runs[ord];
       if (run) {
@@ -1213,28 +1231,32 @@ class ChatSession extends ChangeNotifier {
   /// once it parses. A chart whose repair fails stays as written and shows
   /// the code with the parser's reason.
   Future<void> _repairCharts(BackgroundRun run, int replyId) async {
-    final index = _messages.indexWhere((m) => m.id == replyId);
-    if (index < 0) return;
-    var content = _messages[index].content;
-    var changed = false;
-    for (final chart in ChartRepair.broken(content)) {
+    final start = _messages.indexWhere((m) => m.id == replyId);
+    if (start < 0) return;
+    final fixes = <({String source, String fixed})>[];
+    for (final chart in ChartRepair.broken(_messages[start].content)) {
       final raw = await run.generate(ChartRepair.prompt(chart));
       if (raw == null) break;
       final fixed = ChartRepair.corrected(chart.language, raw);
-      if (fixed == null || !content.contains(chart.source)) continue;
-      content = content.replaceFirst(chart.source, fixed);
-      changed = true;
+      if (fixed != null) fixes.add((source: chart.source, fixed: fixed));
     }
-    if (!changed || _disposed) return;
-    final current = _messages.indexWhere((m) => m.id == replyId);
-    if (current < 0) return;
-    final m = _messages[current];
-    await _native.dbUpdateMessage(
-      replyId,
-      content,
-      jsonEncode(m.stats!.toJson()),
-    );
-    _messages[current] = ChatMessage(
+    // The generations above ran while the user could act: the message may
+    // have been edited, versioned or continued since the charts were read,
+    // and a reply in progress holds the message it is writing to. Each
+    // correction applies only where its fence is still in the message as
+    // it stands now.
+    if (fixes.isEmpty || _disposed || busy) return;
+    final at = _messages.indexWhere((m) => m.id == replyId);
+    if (at < 0) return;
+    final m = _messages[at];
+    var content = m.content;
+    for (final fix in fixes) {
+      if (content.contains(fix.source)) {
+        content = content.replaceFirst(fix.source, fix.fixed);
+      }
+    }
+    if (content == m.content) return;
+    _messages[at] = ChatMessage(
       id: m.id,
       seq: m.seq,
       role: m.role,
@@ -1246,6 +1268,11 @@ class ChatSession extends ChangeNotifier {
       versionCount: m.versionCount,
     );
     notifyListeners();
+    await _native.dbUpdateMessage(
+      replyId,
+      content,
+      jsonEncode(m.stats!.toJson()),
+    );
   }
 
   /// Token counts for [history] and [system] under [spec], and a [cost]
@@ -1456,6 +1483,7 @@ class ChatSession extends ChangeNotifier {
     unawaited(HapticFeedback.mediumImpact());
     _stopRequested = true;
     _queue.withdraw(this);
+    await _tools?.cancelCalls();
     await _generation?.cancel();
   }
 

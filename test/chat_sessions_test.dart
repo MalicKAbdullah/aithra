@@ -61,6 +61,9 @@ class FakeNative extends NativeBridge with FakeReplies {
   final List<List<EngineTurn>> background = [];
   String Function(List<EngineTurn>) backgroundReply = (_) => '{}';
 
+  /// When set, background generations end only once it completes.
+  Completer<void>? backgroundGate;
+
   static bool _isChat(List<EngineTurn> turns) =>
       turns.first.role == 'system' &&
       turns.first.text.startsWith('You are Aithra');
@@ -76,6 +79,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     final (id, _, done) = replies.removeAt(0);
     _events.add({'type': 'token', 'requestId': id, 'text': text});
     done.complete({
+      'toolCalls': const <Object?>[],
       'cancelled': cancelled,
       'decodeTokens': decodeTokens,
       'contextFull': contextFull,
@@ -214,6 +218,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     if (maxTokens == 1) {
       final bytes = turns.fold(0, (n, t) => n + utf8.encode(t.text).length);
       return Future.value({
+        'toolCalls': const <Object?>[],
         'cancelled': false,
         'stopped': false,
         'promptTokens': (bytes * 0.3).round(),
@@ -221,12 +226,28 @@ class FakeNative extends NativeBridge with FakeReplies {
     }
     if (!_isChat(turns)) {
       this.background.add(turns);
-      _events.add({
+      final gate = backgroundGate;
+      void answer() => _events.add({
         'type': 'token',
         'requestId': requestId,
         'text': backgroundReply(turns),
       });
-      return Future.value({'cancelled': false, 'stopped': false});
+      if (gate == null) {
+        answer();
+        return Future.value({
+          'toolCalls': const <Object?>[],
+          'cancelled': false,
+          'stopped': false,
+        });
+      }
+      return gate.future.then((_) {
+        answer();
+        return {
+          'toolCalls': const <Object?>[],
+          'cancelled': false,
+          'stopped': false,
+        };
+      });
     }
     final done = Completer<Map<String, Object?>>();
     keptContext.add(keepContext);
@@ -238,7 +259,11 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<void> cancel(int requestId) async {
     final i = replies.indexWhere((r) => r.$1 == requestId);
     if (i < 0) return;
-    replies.removeAt(i).$3.complete({'cancelled': true, 'stopped': false});
+    replies.removeAt(i).$3.complete({
+      'toolCalls': const <Object?>[],
+      'cancelled': true,
+      'stopped': false,
+    });
   }
 
   @override
@@ -1132,6 +1157,34 @@ void main() {
         expect(h.contents(a.conversation!.id).last, reply);
       },
     );
+
+    test('a repair that finishes while the next reply is running leaves '
+        'the message alone', () async {
+      final h = await Harness.start();
+      h.native.backgroundReply = (turns) =>
+          isRepair(turns) ? good : '{"title": "Sales"}';
+      h.native.backgroundGate = Completer<void>();
+      final a = h.sessions.current;
+      unawaited(a.send('Chart sales', const []));
+      await h.settle();
+      final reply = 'Here:\n```chart\n$bad\n```';
+      h.native.finish(reply);
+      await h.settle();
+      expect(h.native.background.where(isRepair), hasLength(1));
+      // The user writes again while the repair is still being generated.
+      unawaited(a.send('Thanks', const []));
+      await h.settle();
+      expect(a.busy, isTrue);
+      h.native.backgroundGate!.complete();
+      await h.settle();
+      expect(a.busy, isTrue);
+      final convId = a.conversation!.id;
+      expect(h.contents(convId), contains(reply));
+      expect(a.messages.any((m) => m.content.contains(good)), isFalse);
+      h.native.finish('You are welcome.');
+      await h.settle();
+      expect(h.contents(convId), contains(reply));
+    });
 
     test('a reply with drawable charts asks nothing', () async {
       final h = await Harness.start();
