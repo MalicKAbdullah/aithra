@@ -73,6 +73,7 @@ class CancellingEngine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) async => {'cancelled': cancelled, 'stopped': false, 'promptTokens': 10};
 
   @override
@@ -124,6 +125,7 @@ class LeavingEngine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) async {
     if (_first == null) {
       _first = Completer();

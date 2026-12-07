@@ -12,6 +12,10 @@ data class ChatTurn(
     val text: String,
     val images: List<ByteArray>,
     val context: String = "",
+    /** Calls a `model` turn made through native tool calling. */
+    val toolCalls: List<ToolCallData> = emptyList(),
+    /** The results a `tool` turn carries back, in the order of the calls. */
+    val toolResults: List<ToolResultData> = emptyList(),
 ) {
     /** What the model reads for this turn. */
     val prompt: String get() = if (context.isEmpty()) text else "$context\n\n$text"
@@ -25,6 +29,12 @@ data class Sampling(val temperature: Float, val topK: Int, val topP: Float) {
     /** Greedy decoding (calibration, so answers are reproducible). */
     val greedy: Boolean get() = temperature <= 0f
 }
+
+/** A call the model made: [arguments] is the decoded JSON object. */
+data class ToolCallData(val name: String, val arguments: Map<String, Any?>)
+
+/** What a call came to; [isError] says whether [text] is an error. */
+data class ToolResultData(val name: String, val text: String, val isError: Boolean)
 
 data class GenerateRequest(
     val turns: List<ChatTurn>,
@@ -45,6 +55,12 @@ data class GenerateRequest(
      * state of their own and leave the kept one alone.
      */
     val keepContext: Boolean = false,
+    /**
+     * Function declarations (a JSON array of `{name, description,
+     * parameters}`) for the runtime's native tool calling; null offers no
+     * tools. Part of what a kept conversation was opened with.
+     */
+    val tools: String? = null,
 )
 
 /**
@@ -66,6 +82,8 @@ data class GenerateStats(
     val contextFull: Boolean = false,
     /** Prompt tokens already processed by the kept state and not prefilled again. */
     val reusedTokens: Int? = null,
+    /** Calls the model made instead of, or after, its text (native tool calling). */
+    val toolCalls: List<ToolCallData> = emptyList(),
 ) {
     companion object {
         /** A request cancelled before the engine started on it. */
@@ -83,6 +101,7 @@ data class GenerateStats(
         "cancelled" to cancelled,
         "contextFull" to contextFull,
         "reusedTokens" to reusedTokens,
+        "toolCalls" to toolCalls.map { mapOf("name" to it.name, "arguments" to it.arguments) },
     )
 }
 
