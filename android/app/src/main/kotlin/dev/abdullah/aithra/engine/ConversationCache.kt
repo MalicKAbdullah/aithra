@@ -57,6 +57,10 @@ class ConversationCache<C : AutoCloseable> {
             a.role == b.role &&
                 (if (a.role == "model") a.text.trim() == b.text.trim() else a.text == b.text) &&
                 a.images.size == b.images.size &&
-                a.images.indices.all { a.images[it].contentEquals(b.images[it]) }
+                a.images.indices.all { a.images[it].contentEquals(b.images[it]) } &&
+                // The engine decodes numbers as doubles, the app as integers; the
+                // same call compares equal by name.
+                a.toolCalls.map { it.name } == b.toolCalls.map { it.name } &&
+                a.toolResults == b.toolResults
     }
 }

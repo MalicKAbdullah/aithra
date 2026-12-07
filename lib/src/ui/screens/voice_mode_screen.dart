@@ -11,6 +11,7 @@ import '../../voice/read_aloud.dart';
 import '../../voice/sentence_splitter.dart';
 import '../../voice/speech_service.dart';
 import '../aithra_type.dart';
+import '../widgets/action_card.dart';
 import '../widgets/speech_notice.dart';
 import '../widgets/voice_orb.dart';
 
@@ -264,6 +265,24 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
                             ),
                         ],
                         const Spacer(),
+                        // An action the model asked for waits for a tap;
+                        // spoken confirmation is not needed.
+                        ListenableBuilder(
+                          listenable: _session,
+                          builder: (context, _) {
+                            final newest = _session.messages.firstOrNull;
+                            final runs = newest == null
+                                ? null
+                                : _session.actions[newest.id];
+                            if (runs == null) return const SizedBox.shrink();
+                            return ActionCards(
+                              runs: runs,
+                              onResolve: (ord, run) => unawaited(
+                                _session.resolveAction(newest!, ord, run: run),
+                              ),
+                            );
+                          },
+                        ),
                         TextButton.icon(
                           onPressed: _continueInChat,
                           icon: const Icon(Icons.keyboard_rounded, size: 18),

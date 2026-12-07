@@ -25,7 +25,7 @@ class AskActivity : FlutterFragmentActivity() {
 
     override fun getCachedEngineGroupId(): String = app.engineGroupId()
 
-    override fun getDartEntrypointFunctionName() = "askMain"
+    override fun getDartEntrypointFunctionName() = if (intent.action == ACTION_ASSIST) "assistMain" else "askMain"
 
     override fun getBackgroundMode() = BackgroundMode.transparent
 
@@ -56,8 +56,10 @@ class AskActivity : FlutterFragmentActivity() {
             }
             "ask.close" -> {
                 result.success(null)
+                AssistHandoff.session?.hide()
                 finish()
             }
+            "assist.context" -> result.success(AssistHandoff.take())
             "ask.openChat" -> {
                 Inbox.deliver(this, mapOf("kind" to "chat", "id" to call.argument<String>("id")))
                 result.success(null)
@@ -66,5 +68,10 @@ class AskActivity : FlutterFragmentActivity() {
             else -> return false
         }
         return true
+    }
+
+    companion object {
+        /** The assist session opening the sheet over the app below (see [AithraSession]). */
+        const val ACTION_ASSIST = "dev.abdullah.aithra.action.ASSIST"
     }
 }

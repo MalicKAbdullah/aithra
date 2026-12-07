@@ -15,8 +15,12 @@ import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.OpenApiTool
+import com.google.ai.edge.litertlm.ToolCall
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.google.ai.edge.litertlm.tool
+import org.json.JSONArray
 import java.util.concurrent.CountDownLatch
 
 /**
@@ -83,11 +87,17 @@ class LiteRtEngine(
         // Reasoning changes what the conversation has processed, so a
         // thinking request neither reuses nor leaves a kept state.
         val keep = request.keepContext && !request.thinking
-        val reused = if (keep) kept.take(prefix, request.sampling) else null
+        // The declared tools are part of how a conversation was opened.
+        val openedWith = request.sampling to request.tools
+        val reused = if (keep) kept.take(prefix, openedWith) else null
         val conversation = reused ?: engine.createConversation(
             ConversationConfig(
                 initialMessages = prefix.map(::toMessage),
+                tools = declared(request.tools),
                 samplerConfig = sampler(request.sampling),
+                // The app runs the calls (the user confirms them) and sends
+                // the results back as the next turn.
+                automaticToolCalling = false,
                 channels = if (request.thinking) listOf(THOUGHT_CHANNEL) else null,
             ),
         )
@@ -104,6 +114,7 @@ class LiteRtEngine(
         var failure: Throwable? = null
         var stoppedEarly = false
         val reply = StringBuilder()
+        val calls = mutableListOf<ToolCallData>()
         var complete = false
         val done = CountDownLatch(1)
         try {
@@ -117,6 +128,7 @@ class LiteRtEngine(
                             .filterIsInstance<Content.Text>()
                             .joinToString("") { it.text }
                         reply.append(text)
+                        message.toolCalls.forEach { calls += ToolCallData(it.name, it.arguments) }
                         if (text.isNotEmpty() && !onText(text)) {
                             stoppedEarly = true
                             conversation.cancelProcess()
@@ -154,14 +166,15 @@ class LiteRtEngine(
                     // The engine stops decoding when its cache is full.
                     contextFull = complete && info.lastDecodeTokenCount > 0 && conversation.getTokenCount() >= contextSize - 1,
                     reusedTokens = reusedTokens,
+                    toolCalls = calls,
                 )
             } catch (e: Exception) {
-                GenerateStats(null, null, ttftMs, null, null, null, "benchmark info: ${e.message}", cancelled.get(), reusedTokens = reusedTokens)
+                GenerateStats(null, null, ttftMs, null, null, null, "benchmark info: ${e.message}", cancelled.get(), reusedTokens = reusedTokens, toolCalls = calls)
             }
         } finally {
             active = null
             if (keep && complete) {
-                kept.keep(conversation, request.turns + ChatTurn("model", reply.toString(), emptyList()), request.sampling)
+                kept.keep(conversation, request.turns + ChatTurn("model", reply.toString(), emptyList(), toolCalls = calls), openedWith)
             } else {
                 conversation.close()
             }
@@ -201,7 +214,21 @@ class LiteRtEngine(
     private fun msFor(tokens: Int, perSecond: Double): Double? =
         if (tokens <= 0 || perSecond <= 0.0) null else tokens / perSecond * 1000.0
 
+    private fun declared(json: String?): List<com.google.ai.edge.litertlm.ToolProvider> {
+        if (json == null) return emptyList()
+        val array = JSONArray(json)
+        return (0 until array.length()).map { tool(DeclaredTool(array.getJSONObject(it).toString())) }
+    }
+
     private fun toMessage(turn: ChatTurn): Message {
+        if (turn.role == "tool") {
+            return Message.tool(
+                Contents.of(turn.toolResults.map { Content.ToolResponse(it.name, mapOf(if (it.isError) "error" to it.text else "result" to it.text)) }),
+            )
+        }
+        if (turn.role == "model" && turn.toolCalls.isNotEmpty()) {
+            return Message.model(Contents.of(if (turn.prompt.isEmpty()) emptyList() else listOf(Content.Text(turn.prompt))), turn.toolCalls.map { call -> ToolCall(call.name, call.arguments.filterValues { it != null }.mapValues { it.value!! }) })
+        }
         val parts = turn.images.map { Content.ImageBytes(it) } + Content.Text(turn.prompt)
         val contents = Contents.of(parts)
         return when (turn.role) {
@@ -209,6 +236,17 @@ class LiteRtEngine(
             "system" -> Message.system(contents)
             else -> Message.model(contents)
         }
+    }
+
+    /**
+     * A function the model may call. The app, not the engine, runs calls
+     * (automaticToolCalling is off), so this only carries the declaration.
+     */
+    private class DeclaredTool(private val description: String) : OpenApiTool {
+        override fun getToolDescriptionJsonString() = description
+
+        override fun execute(paramsJsonString: String): String =
+            throw UnsupportedOperationException("Tool calls are run by the app")
     }
 
     private companion object {

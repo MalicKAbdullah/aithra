@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../model_output.dart';
+import '../tools/tool_run.dart';
 import 'prompts.dart';
 
 /// What one tap can do about a failed reply.
@@ -26,10 +27,22 @@ class PromptMessage {
     required this.text,
     required this.tokens,
     this.imageCount = 0,
+    this.calls = const [],
+    this.results = const [],
   });
 
   final int seq;
+
+  /// Whether the turn is the user's side of the conversation; a turn that
+  /// carries tool results is.
   final bool isUser;
+
+  /// Tool calls a model turn made, for a runtime with native tool calling.
+  final List<ToolRun> calls;
+
+  /// Results a `tool` turn carries (native tool calling); [text] is their
+  /// text form, for counting.
+  final List<ToolRun> results;
   final String text;
   final int imageCount;
 
@@ -43,6 +56,8 @@ class PromptMessage {
     text: text,
     tokens: tokens,
     imageCount: imageCount,
+    calls: calls,
+    results: results,
   );
 }
 
@@ -81,9 +96,15 @@ class SystemContext {
     this.spoken = false,
     this.tier = PromptTier.full,
     this.direct = false,
+    this.tools = '',
   });
 
   final DateTime now;
+
+  /// The instructions for calling tools (see toolInstructions), when the
+  /// runtime has no native tool calling and tools are offered; empty
+  /// otherwise.
+  final String tools;
 
   /// The reply is spoken (voice mode), not read.
   final bool spoken;
@@ -132,6 +153,19 @@ class SystemContext {
     spoken: spoken,
     tier: tier,
     direct: direct,
+    tools: tools,
+  );
+
+  SystemContext withTools(String tools) => SystemContext(
+    now: now,
+    aboutUser: aboutUser,
+    replyStyle: replyStyle,
+    memories: memories,
+    summary: summary,
+    spoken: spoken,
+    tier: tier,
+    direct: direct,
+    tools: tools,
   );
 
   SystemContext _copy({
@@ -147,6 +181,7 @@ class SystemContext {
     spoken: spoken,
     tier: tier,
     direct: direct,
+    tools: tools,
   );
 }
 
@@ -221,12 +256,14 @@ String buildSystemPrompt(SystemContext context) {
     :spoken,
     :tier,
     :direct,
+    :tools,
   ) = context;
   final b = StringBuffer()
     ..writeln(
       spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
     )
     ..writeln('Today is ${now.year}-${_two(now.month)}-${_two(now.day)}.');
+  if (tools.isNotEmpty) b.writeln('\n$tools');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
     b.writeln('\n$customInstructionsIntro');
     if (aboutUser.trim().isNotEmpty) {

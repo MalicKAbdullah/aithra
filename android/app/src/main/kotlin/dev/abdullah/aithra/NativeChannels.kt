@@ -19,6 +19,8 @@ import dev.abdullah.aithra.engine.Embedder
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
 import dev.abdullah.aithra.engine.Sampling
+import dev.abdullah.aithra.engine.ToolCallData
+import dev.abdullah.aithra.engine.ToolResultData
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -117,6 +119,31 @@ class NativeChannels(
         activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             pendingPermission?.success(microphoneState(granted))
             pendingPermission = null
+        }
+
+    private val deviceOps by lazy { DeviceOps(activity.applicationContext) }
+    private val toolProviders by lazy { ToolProviders(activity.applicationContext) }
+    private var pendingToolPermission: MethodChannel.Result? = null
+    private var pendingNote: Pair<MethodChannel.Result, String>? = null
+
+    private val askToolPermission: ActivityResultLauncher<String> =
+        activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            pendingToolPermission?.success(granted)
+            pendingToolPermission = null
+        }
+
+    private val createNote: ActivityResultLauncher<String> =
+        activity.registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            val (result, text) = pendingNote ?: return@registerForActivityResult
+            pendingNote = null
+            if (uri == null) {
+                result.success(OpResult(false, "The user did not choose a place to save it.").toMap())
+            } else {
+                onIo(result) {
+                    activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                    OpResult(true, "Saved.").toMap()
+                }
+            }
         }
 
     fun attach(flutterEngine: FlutterEngine) {
@@ -242,6 +269,13 @@ class NativeChannels(
                         text = it["text"] as String,
                         images = (it["images"] as List<ByteArray>?) ?: emptyList(),
                         context = it["context"] as String,
+                        toolCalls = (it["toolCalls"] as List<Map<String, Any?>>).map { c ->
+                            ToolCallData(c["name"] as String, c["arguments"] as Map<String, Any?>)
+                        },
+                        toolResults = (it["toolResults"] as List<Map<String, Any?>>).map { r ->
+                            val error = r["error"] as String?
+                            ToolResultData(r["name"] as String, error ?: r["result"] as String, error != null)
+                        },
                     )
                 }
                 val request = GenerateRequest(
@@ -255,6 +289,7 @@ class NativeChannels(
                     thinking = call.argument<Boolean>("thinking") == true,
                     ignoreEos = call.argument<Boolean>("ignoreEos")!!,
                     keepContext = call.argument<Boolean>("keepContext")!!,
+                    tools = call.argument<String>("tools"),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {
@@ -282,6 +317,49 @@ class NativeChannels(
                 result.success(null)
             }
             "engine.unload" -> onEngine(result) { engineHost.unload() }
+
+            "assist.isDefault" -> result.success(
+                activity.getSystemService(android.app.role.RoleManager::class.java)
+                    .isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT),
+            )
+            "assist.openSettings" -> {
+                activity.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                result.success(null)
+            }
+            "tool.intent" -> result.success(ToolIntents.start(activity, call.argument<Map<String, Any?>>("spec")!!).toMap())
+            "tool.device" -> {
+                val op = call.argument<String>("op")!!
+                val args = call.argument<Map<String, Any?>>("args")!!
+                if (op == "note.save") {
+                    claim(pendingNote?.first, result) {
+                        pendingNote = result to (args["text"] as String)
+                        createNote.launch(args["file_name"] as String)
+                    }
+                } else {
+                    onIo(result) { deviceOps.run(op, args).toMap() }
+                }
+            }
+            "tool.apps" -> onIo(result) { deviceOps.appLabels() }
+            "tool.permission" -> {
+                val permission = call.argument<String>("permission")!!
+                if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                    result.success(true)
+                } else {
+                    claim(pendingToolPermission, result) {
+                        pendingToolPermission = result
+                        askToolPermission.launch(permission)
+                    }
+                }
+            }
+            "tool.providers" -> onIo(result) { toolProviders.discover() }
+            "tool.providerTools" -> onIo(result) { toolProviders.listTools(call.argument<String>("package")!!) }
+            "tool.providerCall" -> onIo(result) {
+                toolProviders.call(
+                    call.argument<String>("package")!!,
+                    call.argument<String>("tool")!!,
+                    call.argument<String>("arguments")!!,
+                )
+            }
 
             "app.visible" -> result.success(app.replies.visible)
             "app.replying" -> result.success(app.replies.replying)
@@ -362,6 +440,13 @@ class NativeChannels(
                 val jpeg = call.argument<ByteArray>("jpeg")!!
                 db.putImage(call.argument<String>("id")!!, jpeg, Media.thumbnail(jpeg))
             }
+            "db.putActions" -> onDb(result) {
+                db.putActions(call.argument<Number>("msgId")!!.toLong(), call.argument<List<String>>("calls")!!)
+            }
+            "db.updateAction" -> onDb(result) {
+                db.updateAction(call.argument<Number>("msgId")!!.toLong(), call.argument<Int>("ord")!!, call.argument<String>("data")!!)
+            }
+            "db.actions" -> onDb(result) { db.actions(call.argument<String>("convId")!!) }
             "db.image" -> onDb(result) { db.image(call.argument<String>("id")!!, call.argument<Boolean>("thumb")!!) }
             "db.search" -> onDb(result) { db.search(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }
             "db.searchText" -> onDb(result) { db.searchText(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }

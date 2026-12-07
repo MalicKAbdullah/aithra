@@ -143,6 +143,8 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<List<Map<String, Object?>>> documentsOf(String convId) async => [];
   @override
   Future<List<Map<String, Object?>>> citations(String convId) async => [];
+  @override
+  Future<List<Map<String, Object?>>> dbActions(String convId) async => [];
 
   @override
   Future<Map<String, Object?>> load({
@@ -172,6 +174,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) {
     // A one-token run measures a prompt's tokens (as a real engine reports
     // them, about 0.3 a byte).

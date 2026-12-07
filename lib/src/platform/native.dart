@@ -12,9 +12,12 @@ class EngineTurn {
     this.text, [
     this.images = const [],
     this.context = '',
+    this.toolCalls = const [],
+    this.toolResults = const [],
   ]);
 
-  /// `system`, `user` or `model`.
+  /// `system`, `user`, `model`, or `tool` (the results of a native model
+  /// turn's [toolCalls]).
   final String role;
   final String text;
   final List<Uint8List> images;
@@ -25,11 +28,20 @@ class EngineTurn {
   /// turn and the engine can keep it (see `keepContext`).
   final String context;
 
+  /// Calls this model turn made, as `{name, arguments}` (native tool
+  /// calling only).
+  final List<Map<String, Object?>> toolCalls;
+
+  /// Results of the previous turn's calls, as `{name, result, error}`.
+  final List<Map<String, Object?>> toolResults;
+
   Map<String, Object?> toMap() => {
     'role': role,
     'text': text,
     'images': images,
     'context': context,
+    'toolCalls': toolCalls,
+    'toolResults': toolResults,
   };
 }
 
@@ -93,6 +105,7 @@ class NativeBridge {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) => _map('engine.generate', {
     'requestId': requestId,
     'turns': [for (final t in turns) t.toMap()],
@@ -101,6 +114,7 @@ class NativeBridge {
     'topK': topK,
     'topP': topP,
     'thinking': thinking,
+    'tools': tools,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
     'background': background,
@@ -155,6 +169,66 @@ class NativeBridge {
 
   Future<void> unload() => _channel.invokeMethod('engine.unload');
 
+  // -- Digital assistant (see AssistService.kt) ------------------------------
+
+  /// Whether Aithra holds Android's assistant role.
+  Future<bool> assistIsDefault() => _call<bool>('assist.isDefault');
+
+  /// Opens the system's default digital assistant picker.
+  Future<void> assistOpenSettings() =>
+      _channel.invokeMethod('assist.openSettings');
+
+  /// What the assist sheet was opened with: the `screenText` of the app
+  /// below it, if the system gave it, and its `screenshot` (JPEG bytes), if
+  /// the user allows screenshots for assistants.
+  Future<({String? screenText, Uint8List? screenshot})> assistContext() async {
+    final m = await _map('assist.context', const {});
+    return (
+      screenText: m['screenText'] as String?,
+      screenshot: m['screenshot'] as Uint8List?,
+    );
+  }
+
+  // -- Tools (see lib/src/tools and ToolIntents.kt, DeviceOps.kt) ----------
+
+  /// Starts the activity [spec] describes; `{ok, text}`.
+  Future<Map<String, Object?>> toolIntent(Map<String, Object?> spec) =>
+      _map('tool.intent', {'spec': spec});
+
+  /// Runs device operation [op]; `{ok, text}`.
+  Future<Map<String, Object?>> toolDevice(
+    String op,
+    Map<String, Object?> args,
+  ) => _map('tool.device', {'op': op, 'args': args});
+
+  /// Labels of the apps with a launcher icon.
+  Future<List<String>> toolApps() async => [
+    for (final l in await _call<List<Object?>>('tool.apps')) l! as String,
+  ];
+
+  /// Asks for [permission] unless already decided; whether it is granted.
+  Future<bool> toolPermission(String permission) =>
+      _call<bool>('tool.permission', {'permission': permission});
+
+  /// Installed apps that offer tools: `package`, `label`, `icon` (PNG).
+  Future<List<Map<String, Object?>>> toolProviders() =>
+      _rows('tool.providers', const {});
+
+  /// A provider's tool manifest (MCP `tools/list` shape) as JSON.
+  Future<String> toolProviderTools(String package) =>
+      _call<String>('tool.providerTools', {'package': package});
+
+  /// Calls [tool] of a provider with JSON [arguments]; the JSON result.
+  Future<String> toolProviderCall(
+    String package,
+    String tool,
+    String arguments,
+  ) => _call<String>('tool.providerCall', {
+    'package': package,
+    'tool': tool,
+    'arguments': arguments,
+  });
+
   // -- Encrypted chat store (Android SQLite, see ChatDb.kt) ----------------
 
   Future<void> dbOpen(Uint8List key) =>
@@ -194,6 +268,22 @@ class NativeBridge {
     'private': private,
     'direct': direct,
   });
+
+  /// Stores [calls] (JSON of each `ToolRun`) as the tool calls of message
+  /// [msgId], replacing any.
+  Future<void> dbPutActions(int msgId, List<String> calls) =>
+      _channel.invokeMethod('db.putActions', {'msgId': msgId, 'calls': calls});
+
+  Future<void> dbUpdateAction(int msgId, int ord, String data) =>
+      _channel.invokeMethod('db.updateAction', {
+        'msgId': msgId,
+        'ord': ord,
+        'data': data,
+      });
+
+  /// Every tool call of [convId]: `msgId`, `ord`, `data` (JSON).
+  Future<List<Map<String, Object?>>> dbActions(String convId) =>
+      _rows('db.actions', {'convId': convId});
 
   Future<void> dbUpdateConversation(String id, Map<String, Object?> fields) =>
       _channel.invokeMethod('db.updateConversation', {

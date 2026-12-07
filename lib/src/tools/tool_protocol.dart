@@ -1,0 +1,129 @@
+import 'dart:convert';
+
+import 'tool_registry.dart';
+import 'tool_run.dart';
+
+/// The text protocol for runtimes without native tool calling (llama.cpp):
+/// a call is a fenced block, one per call, ending the reply:
+///
+///     ```tool
+///     {"name":"set_timer","arguments":{"seconds":600}}
+///     ```
+///
+/// and its result comes back as the next user turn.
+const String _open = '```tool';
+const String _close = '```';
+
+/// What the system prompt says about tools, from the registry.
+String toolInstructions(ToolRegistry registry) {
+  final b = StringBuffer()
+    ..writeln('Tools')
+    ..writeln(
+      "You can act on the user's phone by calling a tool, but only when "
+      'the user asks for what it does. To call one, end your reply with a '
+      'fenced block per call and nothing after it:',
+    )
+    ..writeln(_open)
+    ..writeln('{"name":"set_timer","arguments":{"seconds":600}}')
+    ..writeln(_close)
+    ..writeln(
+      'The app runs the call (the user confirms actions on their phone) and '
+      'answers in the next message as a "tool_result" block; then finish '
+      'your answer in plain words. If it reports an error, fix the call '
+      'or tell the user. Tools:',
+    );
+  for (final t in registry.tools) {
+    b.writeln('- ${registry.signature(t)}: ${t.description}');
+  }
+  return b.toString().trimRight();
+}
+
+/// A tool call as written in a model reply.
+class RawCall {
+  const RawCall(this.name, this.arguments, {this.error});
+
+  final String name;
+  final Object? arguments;
+
+  /// Why the block could not be read as a call.
+  final String? error;
+}
+
+class ParsedReply {
+  const ParsedReply(this.text, this.calls);
+
+  /// The reply without its tool blocks.
+  final String text;
+  final List<RawCall> calls;
+}
+
+/// Splits [raw] into its prose and its tool calls. A block that is cut off
+/// or is not valid JSON becomes a call with an [RawCall.error].
+ParsedReply parseToolReply(String raw) {
+  final text = StringBuffer();
+  final calls = <RawCall>[];
+  var at = 0;
+  while (true) {
+    final start = raw.indexOf(_open, at);
+    if (start < 0) {
+      text.write(raw.substring(at));
+      break;
+    }
+    text.write(raw.substring(at, start));
+    final bodyStart = start + _open.length;
+    final end = raw.indexOf(_close, bodyStart);
+    if (end < 0) {
+      calls.add(
+        const RawCall('', null, error: 'The tool block was not closed.'),
+      );
+      break;
+    }
+    calls.add(_call(raw.substring(bodyStart, end)));
+    at = end + _close.length;
+  }
+  return ParsedReply(text.toString().trim(), calls);
+}
+
+RawCall _call(String body) {
+  final Object? j;
+  try {
+    j = jsonDecode(body.trim());
+  } on FormatException catch (e) {
+    return RawCall('', null, error: 'The tool block is not valid JSON: ${e.message}');
+  }
+  if (j is! Map || j['name'] is! String) {
+    return const RawCall(
+      '',
+      null,
+      error: 'A tool block must be {"name": ..., "arguments": {...}}.',
+    );
+  }
+  return RawCall(j['name'] as String, j['arguments'] ?? const <String, Object?>{});
+}
+
+/// The part of a streaming reply to show: everything before a tool block,
+/// and nothing of a block still being written.
+String visibleReplyText(String raw) {
+  final start = raw.indexOf(_open);
+  if (start >= 0) return raw.substring(0, start);
+  // The tail may be the first characters of a block to come.
+  for (var n = _open.length - 1; n > 0; n--) {
+    if (raw.endsWith(_open.substring(0, n))) {
+      return raw.substring(0, raw.length - n);
+    }
+  }
+  return raw;
+}
+
+/// A call as the model wrote it, for a history turn.
+String renderCall(String name, Object? arguments) =>
+    '$_open\n${jsonEncode({'name': name, 'arguments': arguments})}\n$_close';
+
+/// The user turn that carries [runs]' results back to the model.
+String renderResults(List<ToolRun> runs) => [
+  for (final r in runs)
+    '```tool_result\n${jsonEncode({
+      'name': r.name,
+      r.isError ? 'error' : 'result': r.modelResult,
+    })}\n```',
+].join('\n');

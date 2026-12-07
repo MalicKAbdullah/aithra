@@ -94,6 +94,7 @@ class FakeDocNative extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    String? tools,
   }) async {
     generations.add(requestId);
     _events.add({

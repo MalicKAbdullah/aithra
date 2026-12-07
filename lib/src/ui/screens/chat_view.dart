@@ -17,6 +17,7 @@ import '../widgets/file_chip.dart';
 import '../widgets/composer_attach.dart';
 import '../widgets/find_bar.dart';
 import '../widgets/greeting.dart';
+import '../widgets/action_card.dart';
 import '../widgets/markdown_view.dart' show CitationScope;
 import '../widgets/message_actions.dart';
 import '../widgets/message_bubble.dart';
@@ -389,16 +390,23 @@ class _ChatViewState extends State<ChatView> {
       session: _session,
       message: m,
       footer: [
+        if (_session.actions[m.id] case final runs?)
+          ActionCards(
+            runs: runs,
+            onResolve: (ord, run) =>
+                unawaited(_session.resolveAction(m, ord, run: run)),
+          ),
         if (_session.thoughts[m.id] case final thought?) _ThoughtsRow(thought),
         if (_session.sources[m.id] case final sources?)
           SourcesRow(sources: sources),
         if (m.stats case final stats?) SpeedLine(stats),
-        ReplyActions(
-          message: m,
-          session: _session,
-          canRegenerate: identical(m, newest),
-          reader: context.services.readAloud,
-        ),
+        if (m.content.isNotEmpty || identical(m, newest))
+          ReplyActions(
+            message: m,
+            session: _session,
+            canRegenerate: identical(m, newest),
+            reader: context.services.readAloud,
+          ),
         if (_session.canContinue(m))
           _ContinueRow(onContinue: _session.continueReply),
         if (_session.memoryUpdates[m.seq] case final update?)

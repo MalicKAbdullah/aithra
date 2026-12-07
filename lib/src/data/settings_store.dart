@@ -35,6 +35,17 @@ class SettingsStore extends ChangeNotifier {
   /// A quiet line of measured speed under each finished reply.
   bool showSpeed = true;
 
+  /// Whether the model is offered tools (Settings → Actions).
+  bool actionsEnabled = true;
+
+  /// Names of tools the user switched off. Built-in tools are on until
+  /// listed here.
+  Set<String> disabledTools = {};
+
+  /// Ids of third-party tool providers the user switched on; they are off
+  /// until listed here.
+  Set<String> enabledProviders = {};
+
   /// Voice mode shows what was heard and the reply; off, only the orb.
   bool voiceTranscript = true;
 
@@ -72,6 +83,11 @@ class SettingsStore extends ChangeNotifier {
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
     showSpeed = j['showSpeed'] as bool? ?? true;
+    actionsEnabled = j['actionsEnabled'] as bool? ?? true;
+    disabledTools = {...(j['disabledTools'] as List? ?? const []).cast<String>()};
+    enabledProviders = {
+      ...(j['enabledProviders'] as List? ?? const []).cast<String>(),
+    };
     ttsLanguage = j['ttsLanguage'] as String?;
     ttsVoice = j['ttsVoice'] as String?;
     ttsRate = (j['ttsRate'] as num? ?? 1).toDouble();
@@ -105,6 +121,9 @@ class SettingsStore extends ChangeNotifier {
       'memoryEnabled': memoryEnabled,
       'voiceTranscript': voiceTranscript,
       'showSpeed': showSpeed,
+      'actionsEnabled': actionsEnabled,
+      'disabledTools': disabledTools.toList(),
+      'enabledProviders': enabledProviders.toList(),
       'ttsLanguage': ttsLanguage,
       'ttsVoice': ttsVoice,
       'ttsRate': ttsRate,
