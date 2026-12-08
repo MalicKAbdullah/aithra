@@ -158,7 +158,7 @@ class ModelSpec {
 
   /// KV-cache size requested at load. Before the file is on the phone this
   /// is the size its fit is judged by; once it is, [withFacts] takes the
-  /// file's own maximum, held to what free memory carries beside the
+  /// file's own maximum, held to what the phone's RAM carries beside the
   /// weights. Gemma 4 E2B and E4B keep a key and value per token only in
   /// their few global-attention layers (the sliding-window layers hold
   /// 512), about 6 KB a token for E2B and 16 KB for E4B at 16 bits, and a
@@ -187,9 +187,9 @@ class ModelSpec {
 
   /// This model as the file on the phone describes it: its real context
   /// (a size chosen at load is the file's maximum held to what the phone's
-  /// free memory carries, see memoryContext; a compiled one is the file's),
+  /// RAM carries, see deviceContext; a compiled one is the file's),
   /// its recommended sampler settings and whether it can think.
-  ModelSpec withFacts(ModelFacts f, {required int? availRamMb}) => ModelSpec(
+  ModelSpec withFacts(ModelFacts f, {required int? totalRamMb}) => ModelSpec(
     id: id,
     name: name,
     summary: summary,
@@ -201,11 +201,11 @@ class ModelSpec {
     backends: backends,
     vision: vision,
     contextTokens: f.dynamicContext
-        ? memoryContext(
+        ? deviceContext(
             trainedTokens: f.maxContextTokens,
             kvBytesPerToken: kvBytesPerToken,
             fileBytes: sizeBytes,
-            availRamMb: availRamMb,
+            totalRamMb: totalRamMb,
           )
         : f.maxContextTokens,
     fixedContext: !f.dynamicContext,
@@ -223,7 +223,7 @@ class ModelSpec {
     int size, {
     Map<String, Object?>? meta,
     ModelFacts? facts,
-    int? availRamMb,
+    int? totalRamMb,
   }) {
     final runtime = Runtime.forFileName(fileName);
     final title = meta?['name'] as String?;
@@ -250,13 +250,13 @@ class ModelSpec {
           : const [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
       vision: false,
       contextTokens: switch ((runtime, meta?['contextLength'])) {
-        // The trained size, held to what this phone's free memory carries
+        // The trained size, held to what this phone's RAM carries
         // beside the weights.
-        (Runtime.llamacpp, final int trained) => memoryContext(
+        (Runtime.llamacpp, final int trained) => deviceContext(
           trainedTokens: trained,
           kvBytesPerToken: meta?['kvBytesPerToken'] as int?,
           fileBytes: size,
-          availRamMb: availRamMb,
+          totalRamMb: totalRamMb,
         ),
         // A LiteRT-LM bundle states its own context.
         _ => facts!.maxContextTokens,
