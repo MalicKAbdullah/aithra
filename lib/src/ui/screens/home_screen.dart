@@ -10,6 +10,7 @@ import '../aithra_type.dart';
 import '../widgets/chat_drawer.dart';
 import '../widgets/direct_intro.dart';
 import '../widgets/quick_action_handler.dart';
+import '../widgets/update_card.dart';
 import 'chat_view.dart';
 import 'models_screen.dart';
 import 'voice_mode_screen.dart';
@@ -73,6 +74,7 @@ class HomeScreen extends StatelessWidget {
             body: Column(
               children: [
                 const _StatusBanner(),
+                UpdateCard(updates: s.updates),
                 Expanded(
                   child: AnimatedSwitcher(
                     duration: AppMotion.fast,

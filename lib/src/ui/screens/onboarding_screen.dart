@@ -229,7 +229,7 @@ class _Privacy extends StatelessWidget {
         children: [
           point(
             Icons.wifi_off_rounded,
-            'Works offline. The only time it uses the internet is to download its model, once.',
+            'Works offline. It uses the internet to download its model, once, and to ask GitHub whether a newer version exists, which you can turn off in Settings.',
           ),
           point(
             Icons.lock_outline_rounded,

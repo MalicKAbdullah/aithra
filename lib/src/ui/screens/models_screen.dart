@@ -84,7 +84,8 @@ class ModelsScreen extends StatelessWidget {
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
-                      'Models download from Hugging Face. That is the only '
+                      'Models download from Hugging Face. Apart from the '
+                      'optional update check on GitHub, that is the only '
                       'network access Aithra has; your chats never leave the phone.',
                       style: AithraType.caption.copyWith(color: c.textTertiary),
                     ),

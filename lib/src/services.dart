@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core_lock/core_lock.dart';
 import 'package:core_theme/core_theme.dart';
+import 'package:core_update/core_update.dart';
 import 'package:flutter/material.dart';
 
 import 'assistant.dart';
@@ -20,6 +21,7 @@ import 'memory/recall_index.dart';
 import 'models/model_manager.dart';
 import 'platform/native.dart';
 import 'tools/tool_kit.dart';
+import 'updates.dart';
 import 'share/inbox.dart';
 import 'quick_actions.dart';
 import 'voice/read_aloud.dart';
@@ -96,6 +98,12 @@ class Services {
 
   /// The tools the model can call, from the providers the user enabled.
   late final ToolKit tools = ToolKit(native, settings);
+
+  /// The newer release of Aithra on GitHub, if there is one.
+  late final UpdateWatcher updates = UpdateWatcher(
+    service: GithubUpdateService(owner: 'MalicKAbdullah', repo: 'aithra'),
+    settings: settings,
+  );
 
   /// Launcher shortcuts and the Quick Settings tile.
   late final QuickActions quickActions = QuickActions(native);

@@ -9,6 +9,7 @@ import '../../voice/speech_service.dart';
 import '../aithra_type.dart';
 import '../widgets/direct_intro.dart';
 import '../widgets/section_label.dart';
+import '../widgets/update_tiles.dart';
 import 'actions_screen.dart';
 import 'custom_instructions_screen.dart';
 import 'library_screen.dart';
@@ -246,6 +247,12 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           AppLockSettings(controller: s.lock),
+          const SectionLabel('Updates'),
+          UpdateTiles(
+            updates: s.updates,
+            settings: s.settings,
+            separatorIndent: _indent,
+          ),
           const SectionLabel('Advanced'),
           RowGroup(
             separatorIndent: _indent,
@@ -261,7 +268,9 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: AppSpacing.md),
           Text(
             'Aithra runs its model on this phone. It connects to the internet '
-            'only to download model files from Hugging Face. Chats, photos '
+            'only to download model files from Hugging Face and, unless you '
+            'switch it off above, to ask GitHub whether a newer version '
+            'exists, which sends nothing about you. Chats, photos '
             'and memories are encrypted with a key kept in Android Keystore, '
             'and are never backed up to the cloud.',
             style: AithraType.bodySmall.copyWith(color: c.textTertiary),

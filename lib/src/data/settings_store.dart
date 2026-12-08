@@ -38,6 +38,10 @@ class SettingsStore extends ChangeNotifier {
   /// A quiet line of measured speed under each finished reply.
   bool showSpeed = true;
 
+  /// Ask GitHub for a newer release when the app opens. The only network
+  /// call besides model downloads.
+  bool checkForUpdates = true;
+
   /// Whether the model is offered tools (Settings → Actions).
   bool actionsEnabled = true;
 
@@ -88,6 +92,7 @@ class SettingsStore extends ChangeNotifier {
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
     showSpeed = j['showSpeed'] as bool? ?? true;
     actionsEnabled = j['actionsEnabled'] as bool? ?? true;
+    checkForUpdates = j['checkForUpdates'] as bool? ?? true;
     disabledTools = {
       ...(j['disabledTools'] as List? ?? const []).cast<String>(),
     };
@@ -129,6 +134,7 @@ class SettingsStore extends ChangeNotifier {
       'voiceTranscript': voiceTranscript,
       'showSpeed': showSpeed,
       'actionsEnabled': actionsEnabled,
+      'checkForUpdates': checkForUpdates,
       'disabledTools': disabledTools.toList(),
       'enabledProviders': enabledProviders.toList(),
       'ttsLanguage': ttsLanguage,
