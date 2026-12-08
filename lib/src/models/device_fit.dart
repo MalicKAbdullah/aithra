@@ -35,23 +35,24 @@ ModelSpec? recommendFor({required int totalRamMb, required int availRamMb}) {
 }
 
 /// The context to load a model with when its size is chosen at load: what
-/// it was trained for,
-/// held to what the phone's free memory ([availRamMb]) can carry beside the
-/// weights, in steps of [contextStep]. [kvBytesPerToken] null means the file
-/// does not say what its cache costs, and the trained size is used as it
-/// stands; so it is before the free memory has been read.
-int memoryContext({
+/// its file supports ([trainedTokens]), held to what the phone's RAM
+/// ([totalRamMb]) can hold of its key and value caches beside the weights,
+/// in steps of [contextStep]. It depends on the phone, not on the memory
+/// free at the moment, so every load of a model asks for the same size.
+/// The file's own size stands when nothing bounds it: the file does not
+/// say what its cache costs, the RAM is not read yet, or the weights alone
+/// fill the RAM (the fit badge calls that too big; the load itself fails).
+int deviceContext({
   required int trainedTokens,
   required int? kvBytesPerToken,
   required int fileBytes,
-  required int? availRamMb,
+  required int? totalRamMb,
 }) {
-  if (kvBytesPerToken == null || availRamMb == null) return trainedTokens;
-  final room = availRamMb * 1024 * 1024 - fileBytes;
-  final fits = room <= 0 ? 0 : room ~/ kvBytesPerToken;
+  if (kvBytesPerToken == null || totalRamMb == null) return trainedTokens;
+  final fits = (totalRamMb * 1024 * 1024 - fileBytes) ~/ kvBytesPerToken;
+  if (fits < contextStep) return trainedTokens;
   final capped = fits < trainedTokens ? fits : trainedTokens;
-  final stepped = capped - capped % contextStep;
-  return stepped < contextStep ? contextStep : stepped;
+  return capped - capped % contextStep;
 }
 
 /// Contexts chosen at load are sized in multiples of this many tokens.

@@ -54,38 +54,61 @@ void main() {
     expect(embeddingModel.kvBytesPerToken, isNotNull);
   });
 
-  group('imported context is sized to the file and the free memory', () {
+  group('a context chosen at load is sized to the file and the RAM', () {
     test('a model that fits keeps its trained context', () {
       expect(
-        memoryContext(
+        deviceContext(
           trainedTokens: 8192,
           kvBytesPerToken: 57344,
           fileBytes: 2 << 30,
-          availRamMb: 6 * 1024,
+          totalRamMb: 8 * 1024,
         ),
         8192,
       );
     });
 
-    test('a long trained context is cut to what free memory carries', () {
-      final c = memoryContext(
+    test('a long trained context is cut to what the RAM carries', () {
+      final c = deviceContext(
         trainedTokens: 131072,
         kvBytesPerToken: 114688,
         fileBytes: 4 << 30,
-        availRamMb: 6 * 1024,
+        totalRamMb: 8 * 1024,
       );
-      expect(c, lessThan(131072));
-      expect(c % contextStep, 0);
-      expect(c, greaterThanOrEqualTo(contextStep));
+      expect(c, (4 << 30) ~/ 114688 - ((4 << 30) ~/ 114688) % contextStep);
+    });
+
+    test('Gemma 4 E2B on a Pixel 8 gets its full 32K', () {
+      final e2b = catalog.firstWhere((m) => m.id == 'gemma4-e2b');
+      expect(
+        deviceContext(
+          trainedTokens: 32768,
+          kvBytesPerToken: e2b.kvBytesPerToken,
+          fileBytes: e2b.sizeBytes,
+          totalRamMb: 7578,
+        ),
+        32768,
+      );
+    });
+
+    test('weights that fill the RAM leave the file\'s size standing', () {
+      expect(
+        deviceContext(
+          trainedTokens: 32768,
+          kvBytesPerToken: 114688,
+          fileBytes: 9 << 30,
+          totalRamMb: 8 * 1024,
+        ),
+        32768,
+      );
     });
 
     test('with no cache cost in the header the trained size stands', () {
       expect(
-        memoryContext(
+        deviceContext(
           trainedTokens: 32768,
           kvBytesPerToken: null,
           fileBytes: 1 << 30,
-          availRamMb: 4 * 1024,
+          totalRamMb: 4 * 1024,
         ),
         32768,
       );
@@ -107,13 +130,13 @@ void main() {
     };
 
     test('a file over 55% of RAM warns but is not blocked', () {
-      final c = ImportCandidate.from(picked(5 << 30), 8 * 1024, 4 * 1024);
+      final c = ImportCandidate.from(picked(5 << 30), 8 * 1024);
       expect(c.warning, isNotNull);
       expect(c.error, isNull);
     });
 
     test('a file within RAM has no warning and shows its details', () {
-      final c = ImportCandidate.from(picked(2 << 30), 12 * 1024, 8 * 1024);
+      final c = ImportCandidate.from(picked(2 << 30), 12 * 1024);
       expect(c.warning, isNull);
       expect(c.name, 'Qwen2.5 7B Instruct');
       expect(c.details, contains('7.6B · Q4_K_M'));
@@ -123,7 +146,6 @@ void main() {
       final c = ImportCandidate.from(
         picked(1 << 30, error: 'This file has no chat format'),
         12 * 1024,
-        8 * 1024,
       );
       expect(c.error, contains('no chat format'));
     });
@@ -134,7 +156,7 @@ void main() {
       'imported/q.gguf',
       1,
       meta: {'architecture': 'qwen2', 'contextLength': 8192},
-      availRamMb: 8 * 1024,
+      totalRamMb: 8 * 1024,
     );
     expect(spec.sampling.topK, Sampling.qwen.topK);
     expect(spec.contextTokens, 8192);
@@ -148,18 +170,14 @@ void main() {
       sampling: Sampling(temperature: 1, topK: 64, topP: 0.95),
     );
 
-    test('a catalog model takes the file\'s window as far as free memory '
+    test('a catalog model takes the file\'s window as far as the RAM '
         'carries it, and thinking and sampling from the file', () {
-      final roomy = catalog.first.withFacts(facts, availRamMb: 16 * 1024);
-      expect(roomy.contextTokens, 32768);
-      final spec = catalog.first.withFacts(facts, availRamMb: 2600);
-      final kv = catalog.first.kvBytesPerToken!;
-      final fits = (2600 * 1024 * 1024 - catalog.first.sizeBytes) ~/ kv;
-      expect(spec.contextTokens, fits - fits % contextStep);
+      final spec = catalog.first.withFacts(facts, totalRamMb: 7578);
+      expect(spec.contextTokens, 32768);
       expect(spec.thinks, isTrue);
       expect(spec.fixedContext, isFalse);
       final small = catalog.first.withFacts(
-        availRamMb: 16 * 1024,
+        totalRamMb: 16 * 1024,
         const ModelFacts(
           maxContextTokens: 4096,
           dynamicContext: true,
@@ -175,7 +193,7 @@ void main() {
       'a compiled context is the file\'s own, never asked of the engine',
       () {
         final spec = catalog.first.withFacts(
-          availRamMb: 16 * 1024,
+          totalRamMb: 16 * 1024,
           const ModelFacts(
             maxContextTokens: 4096,
             dynamicContext: false,

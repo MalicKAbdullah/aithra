@@ -175,8 +175,6 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// throws when the model cannot run here.
   Future<(ModelSpec, BackendOption)?> prepare() async {
     if (_calibration != null) await _calibration;
-    // A context chosen at load is sized to the memory free now.
-    await models.loadDevice(again: true);
     final spec = activeModel;
     if (spec == null) return null;
     final path = models.pathOf(spec)!;

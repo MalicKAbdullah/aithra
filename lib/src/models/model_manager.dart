@@ -60,7 +60,7 @@ class ModelManager extends ChangeNotifier {
           f.size,
           meta: f.meta,
           facts: f.info,
-          availRamMb: availRamMb,
+          totalRamMb: totalRamMb,
         ),
   ];
 
@@ -79,7 +79,7 @@ class ModelManager extends ChangeNotifier {
     for (final m in catalog)
       if (_files.where((f) => f.name == m.fileName).firstOrNull?.info
           case final facts?)
-        m.withFacts(facts, availRamMb: availRamMb)
+        m.withFacts(facts, totalRamMb: totalRamMb)
       else
         m,
   ];
@@ -211,7 +211,7 @@ class ModelManager extends ChangeNotifier {
   Future<ImportCandidate?> pick() async {
     await loadDevice();
     final m = await _native.pickModelFile();
-    return m == null ? null : ImportCandidate.from(m, totalRamMb!, availRamMb!);
+    return m == null ? null : ImportCandidate.from(m, totalRamMb!);
   }
 
   /// Copies the file [pick] chose and returns the imported model.
