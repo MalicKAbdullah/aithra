@@ -21,7 +21,9 @@ privacy-first apps that work without the internet.
 ## Why Aithra
 
 - **Fully offline.** Your questions are answered on the phone's CPU, GPU or NPU. The only network access
-  is a model download, and only when you tap it. You can also import the model from a file and never go online.
+  is a model download, which only happens when you tap it, and an update check that contacts GitHub only,
+  sends nothing about you and can be switched off in Settings. You can also import the model from a file and
+  never go online.
 - **Fast.** On first launch, Aithra tests every way to run the model on your phone, checks each one gives
   correct answers, and keeps the fastest.
 - **Bring your own model.** Import any `.gguf` (llama.cpp) or `.litertlm` (LiteRT-LM) file. Aithra checks the
@@ -82,7 +84,9 @@ arm64 phone, plus about 3 GB of free storage for the recommended model.
 
 ## Privacy
 
-The only network request Aithra ever makes is downloading a model file you chose. Chats, images, documents
+Aithra makes two kinds of network request: downloading a model file you chose, and an update check that asks
+GitHub for the latest release when the app opens. The update check contacts GitHub only, sends nothing about
+you, and can be switched off under Settings → Updates. Chats, images, documents
 and their search index live in an encrypted SQLite database, and settings and memories are encrypted vault
 files. Android cloud backup is turned off for the app.
 Actions use Android's own apps through intents. Contacts, calendar and Do Not Disturb access are requested the first time a tool needs them. See the [privacy page](https://offlyne-store.vercel.app/aithra/privacy) for each permission and why it's needed.

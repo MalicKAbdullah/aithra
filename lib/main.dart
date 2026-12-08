@@ -180,6 +180,7 @@ Future<Services> start(NativeBridge native) async {
 
 Future<void> _afterFirstFrame(Services s) async {
   s.inbox.start();
+  unawaited(s.updates.checkOnOpen());
   await Future.wait([
     s.models.refresh(),
     s.models.loadDevice(),
