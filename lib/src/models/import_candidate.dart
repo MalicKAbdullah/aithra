@@ -22,7 +22,7 @@ class ImportCandidate {
     final kv = gguf?['kvBytesPerToken'] as int?;
     final context = trained == null
         ? null
-        : importContext(
+        : memoryContext(
             trainedTokens: trained,
             kvBytesPerToken: kv,
             fileBytes: size,
