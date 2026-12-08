@@ -79,18 +79,27 @@ class Sampling {
   }
 }
 
-/// What a LiteRT-LM bundle says about itself (`ModelInfo.from`).
+/// What a LiteRT-LM bundle says about itself (`ModelInfo.from`, and its
+/// cache tensors: LiteRtKvCache.kt).
 class ModelFacts {
   const ModelFacts({
     required this.maxContextTokens,
     required this.dynamicContext,
     required this.thinks,
     required this.sampling,
+    this.kvCache,
   });
 
   factory ModelFacts.fromMap(Map<String, Object?> m) => ModelFacts(
     maxContextTokens: m['maxContextTokens']! as int,
     dynamicContext: m['dynamicContext']! as bool,
+    kvCache: switch ((m['kvTokens'], m['kvBytesPerToken'])) {
+      (final int tokens, final int bytesPerToken) => (
+        tokens: tokens,
+        bytesPerToken: bytesPerToken,
+      ),
+      _ => null,
+    },
     thinks: m['thinks']! as bool,
     sampling: switch (m['sampler']) {
       final Map s => Sampling(
@@ -102,15 +111,30 @@ class ModelFacts {
     },
   );
 
-  /// The context the file supports (the compiled one when not dynamic).
+  /// The compiled context of a file that is not [dynamicContext]; for one
+  /// that is, the size LiteRT-LM loads it with when asked for none (its
+  /// metadata's `max_num_tokens`, or the engine's 4096 when that is unset,
+  /// as in Gemma 4 E2B's bundle), not a limit.
   final int maxContextTokens;
 
-  /// The context is chosen at load, up to [maxContextTokens].
+  /// The context is chosen at load (`maxNumTokens`), up to [kvCache]'s
+  /// tokens.
   final bool dynamicContext;
+
+  /// The language model's key and value cache as its tensors are built:
+  /// the most tokens they hold (the engine accepts no larger size) and what
+  /// one token costs across them. Null when the file does not describe it.
+  final ({int tokens, int bytesPerToken})? kvCache;
   final bool thinks;
 
   /// The sampler settings the file's makers recommend, when it says.
   final Sampling? sampling;
+
+  /// The most context the file can be loaded with: a compiled one; for
+  /// one chosen at load, as far as the cache tensors go (null when they
+  /// are not described, and the file then loads only with the engine's
+  /// size, [maxContextTokens]).
+  int? get contextLimit => dynamicContext ? kvCache?.tokens : maxContextTokens;
 }
 
 /// A model Aithra knows how to download and run.
@@ -133,6 +157,7 @@ class ModelSpec {
     this.sampling = Sampling.gemma,
     this.thinks = false,
     this.kvBytesPerToken,
+    this.contextLimit,
   }) : assert(
          sha256 == null || kvBytesPerToken != null,
          'A catalog model states what its cache costs.',
@@ -158,12 +183,43 @@ class ModelSpec {
 
   /// KV-cache size requested at load. Before the file is on the phone this
   /// is the size its fit is judged by; once it is, [withFacts] takes the
-  /// file's own maximum, held to what the phone's RAM carries beside the
-  /// weights. Gemma 4 E2B and E4B keep a key and value per token only in
-  /// their few global-attention layers (the sliding-window layers hold
-  /// 512), about 6 KB a token for E2B and 16 KB for E4B at 16 bits, and a
+  /// file's own (for a size chosen at load, the size LiteRT-LM picks), and
+  /// once this phone has measured what a context costs, the largest that
+  /// fits its memory ([withContext], see ContextCost). Gemma 4 E2B
+  /// and E4B keep a key and value per token only in their few
+  /// global-attention layers (the sliding-window layers hold 512), about
+  /// 6 KB a token for E2B and 16 KB for E4B at 16 bits, and a
   /// turn prefills only its new message once the chat's state is kept.
   final int contextTokens;
+
+  /// The most context the file can be loaded with (a LiteRT-LM bundle's
+  /// cache tensors, a GGUF file's `context_length`); null when the file
+  /// does not say, and [contextTokens] is then all it is loaded with. The
+  /// size between the two is chosen from what this phone measured a
+  /// context to cost (ContextCost).
+  final int? contextLimit;
+
+  /// This model loaded with [tokens] of context.
+  ModelSpec withContext(int tokens) => ModelSpec(
+    id: id,
+    name: name,
+    summary: summary,
+    url: url,
+    fileName: fileName,
+    sha256: sha256,
+    sizeBytes: sizeBytes,
+    runtime: runtime,
+    backends: backends,
+    vision: vision,
+    contextTokens: tokens,
+    contextLimit: contextLimit,
+    fixedContext: fixedContext,
+    experimental: experimental,
+    kind: kind,
+    sampling: sampling,
+    thinks: thinks,
+    kvBytesPerToken: kvBytesPerToken,
+  );
 
   /// [contextTokens] is compiled into the file, so the engine is not asked
   /// for a size (LiteRT-LM's `isDynamicContext` is false for it).
@@ -177,19 +233,19 @@ class ModelSpec {
   final bool thinks;
 
   /// Bytes the key and value caches take per token: used to judge whether
-  /// the model fits the phone's free memory. Every catalog model states it,
-  /// as layers × key-value heads × head size × 2 (key and value) × 2 bytes
-  /// (the 16-bit cache llama.cpp allocates by default), from the model's
-  /// published config; only layers with attention count (Qwen 3.5 keeps a
-  /// fixed-size state for its linear-attention layers). Null only for an
-  /// imported file that does not say (a LiteRT-LM bundle).
+  /// the model fits the phone's free memory. A LiteRT-LM file on the phone
+  /// states its own (its cache tensors); before that, every catalog model
+  /// states it, as layers × key-value heads × head size × 2 (key and value)
+  /// × 2 bytes (the 16-bit cache llama.cpp allocates by default), from the
+  /// model's published config; only layers with attention count (Qwen 3.5
+  /// keeps a fixed-size state for its linear-attention layers). Null only for an
+  /// imported file that does not say.
   final int? kvBytesPerToken;
 
-  /// This model as the file on the phone describes it: its real context
-  /// (a size chosen at load is the file's maximum held to what the phone's
-  /// RAM carries, see deviceContext; a compiled one is the file's),
-  /// its recommended sampler settings and whether it can think.
-  ModelSpec withFacts(ModelFacts f, {required int? totalRamMb}) => ModelSpec(
+  /// This model as the file on the phone describes it: the context it
+  /// loads with and the most it can ([contextLimit]), its recommended
+  /// sampler settings and whether it can think.
+  ModelSpec withFacts(ModelFacts f) => ModelSpec(
     id: id,
     name: name,
     summary: summary,
@@ -200,20 +256,19 @@ class ModelSpec {
     runtime: runtime,
     backends: backends,
     vision: vision,
-    contextTokens: f.dynamicContext
-        ? deviceContext(
-            trainedTokens: f.maxContextTokens,
-            kvBytesPerToken: kvBytesPerToken,
-            fileBytes: sizeBytes,
-            totalRamMb: totalRamMb,
-          )
-        : f.maxContextTokens,
+    contextTokens: f.maxContextTokens,
+    contextLimit: f.contextLimit,
     fixedContext: !f.dynamicContext,
     experimental: experimental,
     kind: kind,
     sampling: f.sampling ?? sampling,
     thinks: f.thinks,
-    kvBytesPerToken: kvBytesPerToken,
+    // The file's own cache, once it is on the phone, over the published
+    // config's.
+    kvBytesPerToken: switch (f.kvCache) {
+      (:final bytesPerToken, tokens: _) => bytesPerToken,
+      null => kvBytesPerToken,
+    },
   );
 
   /// A model the user imported from a file: run with the backends its
@@ -258,8 +313,15 @@ class ModelSpec {
           fileBytes: size,
           totalRamMb: totalRamMb,
         ),
-        // A LiteRT-LM bundle states its own context.
         _ => facts!.maxContextTokens,
+      },
+      contextLimit: switch (runtime) {
+        Runtime.llamacpp => meta?['contextLength'] as int?,
+        _ => facts!.contextLimit,
+      },
+      kvBytesPerToken: switch (runtime) {
+        Runtime.llamacpp => null,
+        _ => facts!.kvCache?.bytesPerToken,
       },
       fixedContext: facts != null && !facts.dynamicContext,
       thinks: facts?.thinks ?? false,

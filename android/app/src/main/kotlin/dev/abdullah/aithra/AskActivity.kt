@@ -1,5 +1,6 @@
 package dev.abdullah.aithra
 
+import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode
@@ -9,18 +10,58 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * "Ask Aithra" in another app's text selection menu (PROCESS_TEXT): a
- * translucent sheet over that app, drawn by the `askMain` Dart entrypoint
- * in its own engine of the app's engine group.
+ * "Ask Aithra" in another app's text selection menu (PROCESS_TEXT), and
+ * the digital assistant sheet ([ACTION_ASSIST]): a translucent sheet over
+ * that app, drawn by the `askMain` or `assistMain` Dart entrypoint in its
+ * own engine of the app's engine group.
  */
 class AskActivity : FlutterFragmentActivity() {
     private val app get() = application as AithraApplication
 
     private val channels = NativeChannels(this, ::onCall)
 
+    /** Passes screen context that arrives after the sheet opened to its engine. */
+    private val sheetListener: (Map<String, Any?>) -> Unit = { context -> channels.notify(mapOf("type" to "assist") + context) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         app.surfaces++
         super.onCreate(savedInstanceState)
+        if (intent.action == ACTION_ASSIST) {
+            AssistHandoff.sheet = sheetListener
+            showOverLockScreen()
+        }
+    }
+
+    /**
+     * The assistant can be invoked on the lock screen (long-press power).
+     * The sheet then shows over it only long enough for the user to unlock:
+     * the system asks for the PIN, pattern or fingerprint, and the sheet
+     * closes if they cancel. Once unlocked it no longer shows over the lock
+     * screen, so locking the phone hides it again.
+     */
+    private fun showOverLockScreen() {
+        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) setShowWhenLocked(true)
+    }
+
+    /**
+     * Unlocking is asked for once the sheet is on screen: asked any earlier,
+     * the sheet covering the lock screen as it opens hides the PIN prompt,
+     * which the system reports as cancelled.
+     */
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (intent.action != ACTION_ASSIST || !keyguard.isKeyguardLocked) return
+        keyguard.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() = setShowWhenLocked(false)
+
+                override fun onDismissCancelled() = finish()
+
+                override fun onDismissError() = finish()
+            },
+        )
     }
 
     override fun getCachedEngineGroupId(): String = app.engineGroupId()
@@ -38,6 +79,8 @@ class AskActivity : FlutterFragmentActivity() {
         // The sheet can end without "ask.close" (back, swipe away); the
         // system's assist session must not outlive it.
         if (intent.action == ACTION_ASSIST) {
+            // A sheet opened since then has its own listener.
+            if (AssistHandoff.sheet === sheetListener) AssistHandoff.sheet = null
             AssistHandoff.session?.hide()
             AssistHandoff.session = null
         }

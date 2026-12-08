@@ -112,6 +112,7 @@ class EngineHost(private val context: Context) {
         val result = mapOf(
             "loadMs" to loadMs,
             "peakRssMb" to sampler.peakMb,
+            "peakOwnedMb" to sampler.peakOwnedMb,
             "contextSize" to loaded.contextSize,
             "cacheWrittenMb" to cacheWrittenMb,
         )
@@ -142,7 +143,7 @@ class EngineHost(private val context: Context) {
             } finally {
                 sampler.stop()
             }
-            return stats.toMap() + ("peakRssMb" to sampler.peakMb)
+            return stats.toMap() + ("peakRssMb" to sampler.peakMb) + ("peakOwnedMb" to sampler.peakOwnedMb)
         } finally {
             synchronized(lock) {
                 running = null
@@ -179,19 +180,33 @@ class EngineHost(private val context: Context) {
     fun releaseWhenIdle() = submit({ unload() }) {}
 }
 
-/** Samples this process's resident set size until stopped and keeps the peak. */
+/**
+ * Samples this process's resident set size until stopped and keeps the
+ * peak, and the peak of the memory it owns (see [ProcessMemory]). Graphics
+ * memory is read once, when sampling stops: GPU buffers are allocated at
+ * load and held, and reading it takes far longer than a sampling period.
+ */
 class RssSampler {
     private val peakKb = AtomicLong(0)
+    private val peakResidentKb = AtomicLong(0)
     @Volatile private var running = false
     private var thread: Thread? = null
+    private var graphicsKb = 0L
 
     val peakMb: Double get() = peakKb.get() / 1024.0
+
+    val peakOwnedMb: Double get() = (peakResidentKb.get() + graphicsKb) / 1024.0
+
+    private fun sample() {
+        peakKb.accumulateAndGet(currentRssKb()) { a, b -> maxOf(a, b) }
+        peakResidentKb.accumulateAndGet(ProcessMemory.residentKb()) { a, b -> maxOf(a, b) }
+    }
 
     fun start() {
         running = true
         thread = Thread({
             while (running) {
-                peakKb.accumulateAndGet(currentRssKb()) { a, b -> maxOf(a, b) }
+                sample()
                 Thread.sleep(50)
             }
         }, "aithra-rss").apply { isDaemon = true; start() }
@@ -200,7 +215,8 @@ class RssSampler {
     fun stop() {
         running = false
         thread?.join()
-        peakKb.accumulateAndGet(currentRssKb()) { a, b -> maxOf(a, b) }
+        sample()
+        graphicsKb = ProcessMemory.graphicsKb()
     }
 
     companion object {

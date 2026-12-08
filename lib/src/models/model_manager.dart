@@ -79,7 +79,7 @@ class ModelManager extends ChangeNotifier {
     for (final m in catalog)
       if (_files.where((f) => f.name == m.fileName).firstOrNull?.info
           case final facts?)
-        m.withFacts(facts, totalRamMb: totalRamMb)
+        m.withFacts(facts)
       else
         m,
   ];

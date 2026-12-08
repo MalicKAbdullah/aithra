@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../calibration/calibration.dart';
+import '../calibration/context_cost.dart';
 import 'prompt_shortcut.dart';
 import 'vault.dart';
 
@@ -72,9 +73,15 @@ class SettingsStore extends ChangeNotifier {
 
   final Map<String, Calibration> calibrations = {};
 
+  /// What context costs each model (by id) on this phone, measured.
+  final Map<String, ContextCost> contextCosts = {};
+
   /// Highest prompt tokens per UTF-8 byte each model (by id) has shown in a
-  /// chat, for runtimes without a tokenizer.
+  /// chat, for runtimes without a tokenizer. Stored under
+  /// [_tokensPerByteKey]: only ratios measured on prompts made entirely of
+  /// counted text are kept there.
   final Map<String, double> tokensPerByte = {};
+  static const _tokensPerByteKey = 'textTokensPerByte';
 
   Future<void> load() async {
     final j = await _vault.read('settings') as Map<String, Object?>?;
@@ -112,7 +119,11 @@ class SettingsStore extends ChangeNotifier {
       final cal = Calibration.fromJson(Map<String, Object?>.from(c as Map));
       calibrations[cal.modelId] = cal;
     }
-    for (final e in (j['tokensPerByte'] as Map? ?? const {}).entries) {
+    for (final c in (j['contextCosts'] as List? ?? const [])) {
+      final cost = ContextCost.fromJson(Map<String, Object?>.from(c as Map));
+      contextCosts[cost.modelId] = cost;
+    }
+    for (final e in (j[_tokensPerByteKey] as Map? ?? const {}).entries) {
       tokensPerByte[e.key as String] = (e.value as num).toDouble();
     }
     notifyListeners();
@@ -142,7 +153,8 @@ class SettingsStore extends ChangeNotifier {
       'ttsRate': ttsRate,
       'promptShortcuts': [for (final p in promptShortcuts) p.toJson()],
       'calibrations': [for (final c in calibrations.values) c.toJson()],
-      'tokensPerByte': tokensPerByte,
+      'contextCosts': [for (final c in contextCosts.values) c.toJson()],
+      _tokensPerByteKey: tokensPerByte,
     });
   }
 
@@ -153,6 +165,16 @@ class SettingsStore extends ChangeNotifier {
 
   Future<void> putTokensPerByte(String modelId, double ratio) {
     tokensPerByte[modelId] = ratio;
+    return _save();
+  }
+
+  Future<void> putContextCost(ContextCost c) {
+    contextCosts[c.modelId] = c;
+    return _save();
+  }
+
+  Future<void> dropContextCost(String modelId) {
+    contextCosts.remove(modelId);
     return _save();
   }
 

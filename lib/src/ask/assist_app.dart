@@ -16,18 +16,20 @@ import 'assist_controller.dart';
 /// The digital assistant sheet (long-press power or a corner swipe), over
 /// the app the user was in.
 Future<void> runAssist(NativeBridge native) async {
+  final base = AskController(native, '', readOnly: true);
+  final controller = AssistController(base, native);
+  // The sheet opens before the system has handed over the screen; what
+  // comes later is added as it arrives.
+  controller.follow(native.assistUpdates);
   final results = await Future.wait([
     native.assistContext(),
     AppearanceController.load(),
   ]);
   final context = results[0] as ({String? screenText, Uint8List? screenshot});
-  final base = AskController(native, '', readOnly: true);
-  final controller = AssistController(
-    base,
-    native,
-    screenText: context.screenText,
-    screenshot: context.screenshot,
-  );
+  controller.receive({
+    'screenText': ?context.screenText,
+    'screenshot': ?context.screenshot,
+  });
   runApp(
     AskApp(
       controller: base,
@@ -141,13 +143,14 @@ class _AssistSheetState extends State<AssistSheet> {
               ),
             ],
           ),
-          if (base.lock == null)
-            const SizedBox(height: 96)
-          else if (base.blocker != null)
+          if (base.blocker != null)
             AskBlocked(
               blocker: base.blocker!,
               onOpen: () => base.native.askOpenChat(),
             )
+          // The model and settings are still loading.
+          else if (!base.ready)
+            const SizedBox(height: 96)
           else ...[
             _seeing(c),
             const SizedBox(height: AppSpacing.sm),

@@ -45,10 +45,14 @@ class LoadResult {
     this.peakRssMb,
     this.contextSize, {
     this.cacheWrittenMb = 0,
+    this.peakOwnedMb,
   });
 
   final double loadMs;
   final double peakRssMb;
+
+  /// See RunMetrics.peakOwnedMb.
+  final double? peakOwnedMb;
   final int contextSize;
 
   /// What the load added to LiteRT-LM's compiled-program and weight cache:
@@ -105,6 +109,7 @@ class EngineService extends ChangeNotifier {
   }
 
   final NativeBridge _native;
+  NativeBridge get native => _native;
   Future<void> _queue = Future.value();
   int _nextRequest = 0;
   int? _backgroundRequest;
@@ -268,6 +273,7 @@ class EngineService extends ChangeNotifier {
           (r['peakRssMb']! as num).toDouble(),
           _contextSize!,
           cacheWrittenMb: (r['cacheWrittenMb']! as num).toDouble(),
+          peakOwnedMb: (r['peakOwnedMb']! as num).toDouble(),
         );
         lastLoad = (spec: spec, backend: backend, result: result);
         notifyListeners();
