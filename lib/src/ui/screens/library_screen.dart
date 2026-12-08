@@ -23,10 +23,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Timer? _refresh;
   bool _loading = false;
 
+  // Kept from initState: dispose runs while the tree is torn down, when the
+  // inherited services can no longer be looked up.
+  late final Services _services;
+
   @override
   void initState() {
     super.initState();
-    final s = context.services;
+    final s = _services = context.services;
     s.library.addListener(_changed);
     s.models.addListener(_changed);
     unawaited(_load());
@@ -36,7 +40,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
-    final s = context.services;
+    final s = _services;
     s.library.removeListener(_changed);
     s.models.removeListener(_changed);
     _refresh?.cancel();
