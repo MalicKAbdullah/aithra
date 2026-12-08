@@ -97,6 +97,7 @@ class SystemContext {
     this.tier = PromptTier.full,
     this.direct = false,
     this.tools = '',
+    this.canAct = false,
   });
 
   final DateTime now;
@@ -105,6 +106,11 @@ class SystemContext {
   /// runtime has no native tool calling and tools are offered; empty
   /// otherwise.
   final String tools;
+
+  /// Tools are offered this turn (natively or as [tools]): the model may act
+  /// on the phone. Without them it is told it cannot, so it never claims an
+  /// action it did not take.
+  final bool canAct;
 
   /// The reply is spoken (voice mode), not read.
   final bool spoken;
@@ -154,19 +160,22 @@ class SystemContext {
     tier: tier,
     direct: direct,
     tools: tools,
+    canAct: canAct,
   );
 
-  SystemContext withTools(String tools) => SystemContext(
-    now: now,
-    aboutUser: aboutUser,
-    replyStyle: replyStyle,
-    memories: memories,
-    summary: summary,
-    spoken: spoken,
-    tier: tier,
-    direct: direct,
-    tools: tools,
-  );
+  SystemContext withTools(String tools, {required bool canAct}) =>
+      SystemContext(
+        now: now,
+        aboutUser: aboutUser,
+        replyStyle: replyStyle,
+        memories: memories,
+        summary: summary,
+        spoken: spoken,
+        tier: tier,
+        direct: direct,
+        tools: tools,
+        canAct: canAct,
+      );
 
   SystemContext _copy({
     String? aboutUser,
@@ -182,6 +191,7 @@ class SystemContext {
     tier: tier,
     direct: direct,
     tools: tools,
+    canAct: canAct,
   );
 }
 
@@ -197,6 +207,14 @@ int taskHeadroom(int contextTokens) => contextTokens ~/ 8;
 /// The share of the context the system message may take, so memories and
 /// instructions never crowd out the conversation itself.
 int systemBudget(int contextTokens) => (contextTokens * 0.3).floor();
+
+/// Whether tool declarations costing [toolTokens] can be offered. They take
+/// from the conversation's room, not the instructions' share: they fit when
+/// the instructions at their full share, the declarations and the template
+/// [overhead] still leave the reply its headroom and room for a message.
+bool toolsFit(int contextTokens, {required int toolTokens, int overhead = 0}) =>
+    systemBudget(contextTokens) + toolTokens + overhead <
+    contextTokens - replyHeadroom(contextTokens);
 
 /// The richest built-in instruction whose bare system message (without the
 /// optional parts) costs at most [budget] tokens by [cost]; the smallest
@@ -257,12 +275,14 @@ String buildSystemPrompt(SystemContext context) {
     :tier,
     :direct,
     :tools,
+    :canAct,
   ) = context;
   final b = StringBuffer()
     ..writeln(
       spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
     )
     ..writeln('Today is ${now.year}-${_two(now.month)}-${_two(now.day)}.');
+  b.writeln(canAct ? canActNote : cannotActNote);
   if (tools.isNotEmpty) b.writeln('\n$tools');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
     b.writeln('\n$customInstructionsIntro');

@@ -225,12 +225,12 @@ void main() {
 
       final tight = await fitSystemPrompt(
         full,
-        budget: 1600,
+        budget: 1900,
         firstCost: first.length,
         cost: cost,
       );
       expect(tight, isNot(contains('Memory 0')));
-      expect(tight.length, lessThanOrEqualTo(1600));
+      expect(tight.length, lessThanOrEqualTo(1900));
       expect(tight, endsWith('The summary.'));
 
       expect(
@@ -442,6 +442,28 @@ void main() {
       expect(friendlyDate(DateTime(2026, 11, 9, 8), now), 'Mon');
       expect(friendlyDate(DateTime(2026, 11, 4), now), '4 Nov');
       expect(friendlyDate(DateTime(2025, 12, 30), now), '30 Dec 2025');
+    });
+  });
+
+  group('tools in the prompt', () {
+    test(
+      '22 built-in tools fit an 8K context beside the full instructions',
+      () {
+        // About 7,500 characters of declarations, roughly 2,000 tokens.
+        expect(toolsFit(8192, toolTokens: 2000, overhead: 50), isTrue);
+      },
+    );
+
+    test('declarations that leave no room for a message are not offered', () {
+      expect(toolsFit(4096, toolTokens: 2048), isFalse);
+    });
+
+    test('the model is told whether it can act on the phone', () {
+      final bare = SystemContext(now: DateTime(2026));
+      expect(buildSystemPrompt(bare), contains(cannotActNote));
+      final acting = bare.withTools('', canAct: true);
+      expect(buildSystemPrompt(acting), contains(canActNote));
+      expect(buildSystemPrompt(acting), isNot(contains(cannotActNote)));
     });
   });
 }

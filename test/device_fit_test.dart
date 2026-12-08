@@ -57,7 +57,7 @@ void main() {
   group('imported context is sized to the file and the free memory', () {
     test('a model that fits keeps its trained context', () {
       expect(
-        importContext(
+        memoryContext(
           trainedTokens: 8192,
           kvBytesPerToken: 57344,
           fileBytes: 2 << 30,
@@ -68,7 +68,7 @@ void main() {
     });
 
     test('a long trained context is cut to what free memory carries', () {
-      final c = importContext(
+      final c = memoryContext(
         trainedTokens: 131072,
         kvBytesPerToken: 114688,
         fileBytes: 4 << 30,
@@ -81,7 +81,7 @@ void main() {
 
     test('with no cache cost in the header the trained size stands', () {
       expect(
-        importContext(
+        memoryContext(
           trainedTokens: 32768,
           kvBytesPerToken: null,
           fileBytes: 1 << 30,
@@ -148,13 +148,18 @@ void main() {
       sampling: Sampling(temperature: 1, topK: 64, topP: 0.95),
     );
 
-    test('a catalog model keeps its chosen window up to what the file '
-        'supports, and takes thinking and sampling from the file', () {
-      final spec = catalog.first.withFacts(facts);
-      expect(spec.contextTokens, 8192);
+    test('a catalog model takes the file\'s window as far as free memory '
+        'carries it, and thinking and sampling from the file', () {
+      final roomy = catalog.first.withFacts(facts, availRamMb: 16 * 1024);
+      expect(roomy.contextTokens, 32768);
+      final spec = catalog.first.withFacts(facts, availRamMb: 2600);
+      final kv = catalog.first.kvBytesPerToken!;
+      final fits = (2600 * 1024 * 1024 - catalog.first.sizeBytes) ~/ kv;
+      expect(spec.contextTokens, fits - fits % contextStep);
       expect(spec.thinks, isTrue);
       expect(spec.fixedContext, isFalse);
       final small = catalog.first.withFacts(
+        availRamMb: 16 * 1024,
         const ModelFacts(
           maxContextTokens: 4096,
           dynamicContext: true,
@@ -170,6 +175,7 @@ void main() {
       'a compiled context is the file\'s own, never asked of the engine',
       () {
         final spec = catalog.first.withFacts(
+          availRamMb: 16 * 1024,
           const ModelFacts(
             maxContextTokens: 4096,
             dynamicContext: false,

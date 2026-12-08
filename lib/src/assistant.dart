@@ -175,11 +175,8 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// throws when the model cannot run here.
   Future<(ModelSpec, BackendOption)?> prepare() async {
     if (_calibration != null) await _calibration;
-    // An imported model is sized to the phone's RAM.
-    final selected = settings.selectedModelId;
-    if (selected != null && selected.startsWith('file:')) {
-      await models.loadDevice(again: true);
-    }
+    // A context chosen at load is sized to the memory free now.
+    await models.loadDevice(again: true);
     final spec = activeModel;
     if (spec == null) return null;
     final path = models.pathOf(spec)!;

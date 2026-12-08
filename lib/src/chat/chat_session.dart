@@ -612,11 +612,11 @@ class ChatSession extends ChangeNotifier {
         budget: systemBudget(contextSize),
         cost: counted.cost,
       );
-      // Tools are offered on the full tier only, and only when their
-      // declarations fit in the system budget beside the bare instructions.
+      // Tools are offered on the full tier only, when they fit (toolsFit).
       var toolMode = ToolMode.off;
       var toolText = '';
       var toolTokens = 0;
+      var toolTextTokens = 0;
       final registry = tier == PromptTier.full
           ? await _tools?.registry()
           : null;
@@ -626,29 +626,27 @@ class ChatSession extends ChangeNotifier {
         final tokens = await counted.cost(
           native ? registry.declarationsJson() : text,
         );
-        final bare = await counted.cost(
-          buildSystemPrompt(
-            SystemContext(
-              now: draft.now,
-              spoken: draft.spoken,
-              direct: draft.direct,
-            ),
-          ),
-        );
-        if (bare + tokens <= systemBudget(contextSize)) {
+        if (toolsFit(
+          contextSize,
+          toolTokens: tokens,
+          overhead: counted.overhead,
+        )) {
           toolMode = native ? ToolMode.native : ToolMode.text;
           toolText = text;
           toolTokens = native ? tokens : 0;
+          toolTextTokens = native ? 0 : tokens;
         }
       }
-      final context = draft.withTier(tier).withTools(toolText);
+      final context = draft
+          .withTier(tier)
+          .withTools(toolText, canAct: toolMode != ToolMode.off);
       final full = buildSystemPrompt(context);
-      final fullTokens = tier == draft.tier && toolText.isEmpty
+      final fullTokens = tier == draft.tier && toolMode == ToolMode.off
           ? counted.system
           : await counted.cost(full);
       final system = await fitSystemPrompt(
         context,
-        budget: systemBudget(contextSize) - toolTokens,
+        budget: systemBudget(contextSize) + toolTextTokens,
         firstCost: fullTokens,
         cost: counted.cost,
       );

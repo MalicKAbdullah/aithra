@@ -25,9 +25,15 @@ object LiteRtModelInfo {
                     "maxContextTokens" to info.maxContextTokens(),
                     "dynamicContext" to info.isDynamicContext(),
                     "thinks" to (llm?.supportsThinking() ?: false),
-                    "sampler" to sampler?.let {
-                        mapOf("temperature" to it.temperature.toDouble(), "topK" to it.topK, "topP" to it.topP.toDouble())
-                    },
+                    // A bundle that leaves sampling unset (or greedy) reports
+                    // zeros here; only a complete top-k/top-p recommendation
+                    // is passed on, so the catalog's own settings apply
+                    // otherwise.
+                    "sampler" to sampler
+                        ?.takeIf { it.temperature > 0f && it.topK > 0 && it.topP > 0f && it.topP <= 1f }
+                        ?.let {
+                            mapOf("temperature" to it.temperature.toDouble(), "topK" to it.topK, "topP" to it.topP.toDouble())
+                        },
                 )
             }
         } catch (e: Exception) {

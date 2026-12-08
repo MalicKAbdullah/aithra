@@ -34,12 +34,13 @@ ModelSpec? recommendFor({required int totalRamMb, required int availRamMb}) {
       chat.where((m) => fit(m) == Fit.tight).lastOrNull;
 }
 
-/// The context to load an imported model with: what it was trained for,
+/// The context to load a model with when its size is chosen at load: what
+/// it was trained for,
 /// held to what the phone's free memory ([availRamMb]) can carry beside the
 /// weights, in steps of [contextStep]. [kvBytesPerToken] null means the file
 /// does not say what its cache costs, and the trained size is used as it
 /// stands; so it is before the free memory has been read.
-int importContext({
+int memoryContext({
   required int trainedTokens,
   required int? kvBytesPerToken,
   required int fileBytes,
@@ -53,7 +54,7 @@ int importContext({
   return stepped < contextStep ? contextStep : stepped;
 }
 
-/// Imported contexts are sized in multiples of this many tokens.
+/// Contexts chosen at load are sized in multiples of this many tokens.
 const int contextStep = 256;
 
 /// How a model sits in this phone's memory.

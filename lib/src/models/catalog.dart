@@ -55,7 +55,7 @@ class Sampling {
     required this.temperature,
     required this.topK,
     required this.topP,
-  });
+  }) : assert(topK > 0 && topP > 0 && topP <= 1, 'incomplete sampling');
 
   /// Google's published defaults for Gemma 3 and Gemma 4.
   static const gemma = Sampling(temperature: 1.0, topK: 64, topP: 0.95);
@@ -157,13 +157,12 @@ class ModelSpec {
   final bool vision;
 
   /// KV-cache size requested at load. Before the file is on the phone this
-  /// is the catalog's choice; once it is, [withFacts] holds it to what the
-  /// file says it supports. Gemma 4 E2B and E4B take
-  /// 8192 of their 32k: only their few global-attention layers keep a key
-  /// and value per token (the sliding-window layers hold 512), about 6 KB a
-  /// token for E2B and 16 KB for E4B at 16 bits, and a turn prefills only
-  /// its new message once the chat's state is kept, so the larger context
-  /// costs a full prefill only when a chat is first opened after a load.
+  /// is the size its fit is judged by; once it is, [withFacts] takes the
+  /// file's own maximum, held to what free memory carries beside the
+  /// weights. Gemma 4 E2B and E4B keep a key and value per token only in
+  /// their few global-attention layers (the sliding-window layers hold
+  /// 512), about 6 KB a token for E2B and 16 KB for E4B at 16 bits, and a
+  /// turn prefills only its new message once the chat's state is kept.
   final int contextTokens;
 
   /// [contextTokens] is compiled into the file, so the engine is not asked
@@ -187,10 +186,10 @@ class ModelSpec {
   final int? kvBytesPerToken;
 
   /// This model as the file on the phone describes it: its real context
-  /// (a size chosen at load is held to what the file supports, a compiled
-  /// one is the file's), its recommended sampler settings and whether it
-  /// can think.
-  ModelSpec withFacts(ModelFacts f) => ModelSpec(
+  /// (a size chosen at load is the file's maximum held to what the phone's
+  /// free memory carries, see memoryContext; a compiled one is the file's),
+  /// its recommended sampler settings and whether it can think.
+  ModelSpec withFacts(ModelFacts f, {required int? availRamMb}) => ModelSpec(
     id: id,
     name: name,
     summary: summary,
@@ -202,9 +201,12 @@ class ModelSpec {
     backends: backends,
     vision: vision,
     contextTokens: f.dynamicContext
-        ? (contextTokens < f.maxContextTokens
-              ? contextTokens
-              : f.maxContextTokens)
+        ? memoryContext(
+            trainedTokens: f.maxContextTokens,
+            kvBytesPerToken: kvBytesPerToken,
+            fileBytes: sizeBytes,
+            availRamMb: availRamMb,
+          )
         : f.maxContextTokens,
     fixedContext: !f.dynamicContext,
     experimental: experimental,
@@ -250,7 +252,7 @@ class ModelSpec {
       contextTokens: switch ((runtime, meta?['contextLength'])) {
         // The trained size, held to what this phone's free memory carries
         // beside the weights.
-        (Runtime.llamacpp, final int trained) => importContext(
+        (Runtime.llamacpp, final int trained) => memoryContext(
           trainedTokens: trained,
           kvBytesPerToken: meta?['kvBytesPerToken'] as int?,
           fileBytes: size,
