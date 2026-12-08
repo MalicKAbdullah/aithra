@@ -280,7 +280,7 @@ class AssistController extends ChangeNotifier {
   }
 
   /// The system message, and whether tools are offered (full tier, and
-  /// their declarations fit beside the bare instructions).
+  /// their declarations fit: toolsFit).
   Future<({String system})> _setup(ModelSpec spec, int contextSize) async {
     final settings = base.settings;
     final engine = base.engine;
@@ -309,17 +309,16 @@ class AssistController extends ChangeNotifier {
       final native = spec.runtime == Runtime.litertlm;
       final text = native ? '' : toolInstructions(registry);
       final tokens = await cost(native ? registry.declarationsJson() : text);
-      final bare = await cost(
-        buildSystemPrompt(SystemContext(now: draft.now, direct: draft.direct)),
-      );
-      if (bare + tokens <= systemBudget(contextSize)) {
+      if (toolsFit(contextSize, toolTokens: tokens)) {
         _registry = registry;
         _mode = native ? ToolMode.native : ToolMode.text;
         toolText = text;
       }
     }
     return (
-      system: buildSystemPrompt(draft.withTier(tier).withTools(toolText)),
+      system: buildSystemPrompt(
+        draft.withTier(tier).withTools(toolText, canAct: _mode != ToolMode.off),
+      ),
     );
   }
 

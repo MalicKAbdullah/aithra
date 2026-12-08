@@ -33,6 +33,18 @@ const String useQuietly =
     "user's interests unless asked, and never mention a memory just to show "
     "it is remembered.";
 
+/// Said when tools are offered: actions happen only through a tool call.
+const String canActNote =
+    "You can act on the user's phone with the tools you are given. When the "
+    'user asks for something a tool does, call it. Never say you did '
+    'something on the phone unless you called its tool and it succeeded.';
+
+/// Said when no tools are offered, so the model never pretends to act.
+const String cannotActNote =
+    "You cannot act on the user's phone in this chat: you cannot open apps, "
+    'place calls, send messages, set alarms or read the calendar. Never say '
+    'you did; tell the user how to do it themselves.';
+
 const String _fullHead =
     "You are Aithra, a private assistant that runs entirely on the user's "
     'phone. Nothing leaves the device. You have no internet access, and your '
