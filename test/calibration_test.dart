@@ -58,6 +58,7 @@ class CancellingEngine extends NativeBridge with FakeReplies {
     'contextSize': 4096,
     'loadMs': 1.0,
     'peakRssMb': 1.0,
+    'peakOwnedMb': 1.0,
     'cacheWrittenMb': 0.0,
   };
 
@@ -114,6 +115,7 @@ class LeavingEngine extends NativeBridge with FakeReplies {
       'contextSize': 4096,
       'loadMs': 1.0,
       'peakRssMb': 1.0,
+      'peakOwnedMb': 1.0,
       'cacheWrittenMb': 0.0,
     };
   }

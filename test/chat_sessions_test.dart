@@ -9,6 +9,7 @@ import 'package:aithra/src/chat/chat_session.dart';
 import 'package:aithra/src/chat/chat_sessions.dart';
 import 'package:aithra/src/chat/chat_store.dart';
 import 'package:aithra/src/chat/context_builder.dart';
+import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/chat/reply_queue.dart';
 import 'package:aithra/src/data/settings_store.dart';
 import 'package:aithra/src/data/vault.dart';
@@ -20,6 +21,7 @@ import 'package:aithra/src/memory/recall_index.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
+import 'package:aithra/src/tools/tool_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -75,6 +77,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     bool cancelled = false,
     int? decodeTokens,
     bool contextFull = false,
+    int? promptTokens,
   }) {
     final (id, _, done) = replies.removeAt(0);
     _events.add({'type': 'token', 'requestId': id, 'text': text});
@@ -83,8 +86,28 @@ class FakeNative extends NativeBridge with FakeReplies {
       'cancelled': cancelled,
       'decodeTokens': decodeTokens,
       'contextFull': contextFull,
+      'promptTokens': ?promptTokens,
+      'reusedTokens': 0,
     });
   }
+
+  /// The launcher labels the phone's apps have (open_app lists them).
+  List<String> appLabels = ['Clock', 'Maps'];
+
+  @override
+  Future<List<String>> toolApps() async => appLabels;
+
+  @override
+  Future<List<Map<String, Object?>>> toolProviders() async => const [];
+
+  @override
+  Future<List<String>> toolProviderPackages() async => const [];
+
+  /// The tool declarations each chat reply was sent with.
+  final List<String?> declaredTools = [];
+
+  /// The context the engine reports it loaded with.
+  int loadedContext = 8192;
 
   /// Streams [text] as the oldest running reply, which goes on.
   void stream(String text) => _events.add({
@@ -193,9 +216,10 @@ class FakeNative extends NativeBridge with FakeReplies {
     required int? maxTokens,
     required int contextSize,
   }) async => {
-    'contextSize': 8192,
+    'contextSize': loadedContext,
     'loadMs': 1.0,
     'peakRssMb': 1.0,
+    'peakOwnedMb': 1.0,
     'cacheWrittenMb': 0.0,
   };
 
@@ -251,6 +275,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     }
     final done = Completer<Map<String, Object?>>();
     keptContext.add(keepContext);
+    declaredTools.add(tools);
     replies.add((requestId, turns, done));
     return done.future;
   }
@@ -445,8 +470,15 @@ class Harness {
   final ChatStore store;
   final MemoryStore memories;
 
-  static Future<Harness> start({bool measured = true}) async {
-    final native = FakeNative();
+  static Future<Harness> start({
+    bool measured = true,
+    bool tools = false,
+    int loadedContext = 8192,
+    List<String>? appLabels,
+  }) async {
+    final native = FakeNative()
+      ..loadedContext = loadedContext
+      ..appLabels = appLabels ?? const ['Clock', 'Maps'];
     final vault = MemVault();
     final settings = SettingsStore(vault)
       ..onboarded = true
@@ -481,6 +513,7 @@ class Harness {
       settings: settings,
     );
     final queue = ReplyQueue();
+    final toolKit = ToolKit(native, settings);
     final sessions = ChatSessions(
       store: store,
       create: (c) => ChatSession(
@@ -490,6 +523,7 @@ class Harness {
         keeper: keeper,
         recall: recall,
         queue: queue,
+        tools: tools ? toolKit : null,
         conversation: c,
       ),
     );
@@ -805,6 +839,41 @@ void main() {
         await h.settle();
       },
     );
+  });
+
+  group('phone actions', () {
+    // A Pixel 8 with a phone's worth of apps.
+    final manyApps = [for (var i = 0; i < 150; i++) 'Installed app $i'];
+
+    test('are declared to the engine when the context holds them', () async {
+      final h = await Harness.start(
+        tools: true,
+        loadedContext: 32000,
+        appLabels: manyApps,
+      );
+      final a = h.sessions.current;
+      unawaited(a.send('Set an alarm for 7am', const []));
+      await h.settle();
+      expect(h.native.declaredTools.single, contains('set_alarm'));
+      expect(h.native.replies.single.$2.first.text, contains(canActNote));
+      h.native.finish('Done.');
+      await h.settle();
+      expect(a.notices, isEmpty);
+    });
+
+    test('a prompt carrying declarations does not change the measured '
+        'tokens per byte', () async {
+      final h = await Harness.start(tools: true, loadedContext: 32000);
+      final a = h.sessions.current;
+      unawaited(a.send('Set an alarm for 7am', const []));
+      await h.settle();
+      expect(h.native.declaredTools.single, isNotNull);
+      // The engine counts the declarations it prefilled; the text that
+      // would be divided by them does not include them.
+      h.native.finish('Done.', promptTokens: 6000);
+      await h.settle();
+      expect(h.settings.tokensPerByte[_e2b.id], 0.3);
+    });
   });
 
   group('editing', () {

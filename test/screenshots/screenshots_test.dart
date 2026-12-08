@@ -123,6 +123,7 @@ class FakeNative extends NativeBridge {
     'contextSize': 4096,
     'loadMs': 3400.0,
     'peakRssMb': 2200.0,
+    'peakOwnedMb': 2200.0,
     'cacheWrittenMb': 0.0,
   };
 

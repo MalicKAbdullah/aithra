@@ -15,6 +15,7 @@ class RunMetrics {
     this.decodeMs,
     this.contextTokens,
     this.peakRssMb,
+    this.peakOwnedMb,
     this.note,
     this.reusedTokens,
     this.contextFull,
@@ -30,6 +31,7 @@ class RunMetrics {
     decodeMs: (m['decodeMs'] as num?)?.toDouble(),
     contextTokens: m['contextTokens'] as int?,
     peakRssMb: (m['peakRssMb'] as num?)?.toDouble(),
+    peakOwnedMb: (m['peakOwnedMb'] as num?)?.toDouble(),
     note: m['note'] as String?,
     reusedTokens: m['reusedTokens'] as int?,
     contextFull: m['contextFull'] as bool?,
@@ -48,6 +50,10 @@ class RunMetrics {
   /// Tokens the conversation occupies in the KV cache after this run.
   final int? contextTokens;
   final double? peakRssMb;
+
+  /// Peak of the memory the process owned (see ProcessMemory.kt): what the
+  /// low-memory killer weighs, unlike the mapped weights in [peakRssMb].
+  final double? peakOwnedMb;
   final String? note;
 
   /// Prompt tokens the engine kept from the previous turn and did not
@@ -76,6 +82,7 @@ class RunMetrics {
         decodeMs: decodeMs,
         contextTokens: contextTokens,
         peakRssMb: peakRssMb,
+        peakOwnedMb: peakOwnedMb,
         note: note,
         reusedTokens: reusedTokens,
         contextFull: contextFull,
@@ -94,6 +101,7 @@ class RunMetrics {
     'decodeMs': decodeMs,
     'contextTokens': contextTokens,
     'peakRssMb': peakRssMb,
+    'peakOwnedMb': peakOwnedMb,
     'note': note,
     'reusedTokens': reusedTokens,
     'contextFull': contextFull,

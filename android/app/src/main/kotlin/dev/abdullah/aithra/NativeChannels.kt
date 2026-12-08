@@ -18,6 +18,7 @@ import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.Embedder
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
+import dev.abdullah.aithra.engine.ProcessMemory
 import dev.abdullah.aithra.engine.Sampling
 import dev.abdullah.aithra.engine.ToolCallData
 import dev.abdullah.aithra.engine.ToolResultData
@@ -650,6 +651,8 @@ class NativeChannels(
 
             "device.info" -> onIo(result) { DeviceInfo.collect(activity) }
             "device.runsLlama" -> result.success(CpuFeatures.runsLlama)
+            "memory.budget" -> onIo(result) { ProcessMemory.budget(activity) }
+            "memory.lastLowMemoryKill" -> onIo(result) { ProcessMemory.lastLowMemoryKill(activity) }
 
             "crash.read" -> result.success(CrashLog.read(activity))
             "crash.record" -> onIo(result) {

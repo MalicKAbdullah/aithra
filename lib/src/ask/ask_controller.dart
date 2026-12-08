@@ -138,6 +138,10 @@ class AskController extends ChangeNotifier {
 
   late final ToolKit tools = ToolKit(native, _settings);
 
+  /// The settings, engine and assistant are loaded ([settings], [engine]
+  /// and [assistant] can be read).
+  bool get ready => _ready;
+
   bool get canAsk => _ready && blocker == null;
 
   /// What the assist sheet (see AssistController) shares with this sheet's

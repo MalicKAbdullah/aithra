@@ -637,6 +637,11 @@ class ChatSession extends ChangeNotifier {
           toolTextTokens = native ? 0 : tokens;
         }
       }
+      logStage(
+        'aithra.reply',
+        'context=$contextSize sized=${_assistant.contextSizing} '
+            'tier=${tier.name} tools=${toolMode.name}',
+      );
       final context = draft
           .withTier(tier)
           .withTools(toolText, canAct: toolMode != ToolMode.off);
@@ -834,10 +839,19 @@ class ChatSession extends ChangeNotifier {
             'promptTokens=${metrics.promptTokens} '
             'reusedTokens=${metrics.reusedTokens}',
       );
-      // Only a prompt prefilled in full measures the whole prompt's ratio.
+      // Only a prompt prefilled in full, every token of it from the text
+      // counted here, measures the ratio: images, tool declarations, calls
+      // and results are prefilled as tokens but are not in that text, and
+      // would inflate it.
       if (counted.estimated &&
           metrics.reusedTokens == 0 &&
-          turns.every((t) => t.images.isEmpty)) {
+          toolMode != ToolMode.native &&
+          turns.every(
+            (t) =>
+                t.images.isEmpty &&
+                t.toolCalls.isEmpty &&
+                t.toolResults.isEmpty,
+          )) {
         if (metrics.promptTokens case final tokens?) {
           final bytes = turns.fold(
             0,

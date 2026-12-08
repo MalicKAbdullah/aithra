@@ -128,7 +128,7 @@ class LiteRtEngine(
                             .filterIsInstance<Content.Text>()
                             .joinToString("") { it.text }
                         reply.append(text)
-                        message.toolCalls.forEach { calls += ToolCallData(it.name, it.arguments) }
+                        message.toolCalls.forEach { calls += ToolCallData(it.name, it.arguments.mapValues { (_, v) -> plain(v) }) }
                         if (text.isNotEmpty() && !onText(text)) {
                             stoppedEarly = true
                             conversation.cancelProcess()
@@ -213,6 +213,20 @@ class LiteRtEngine(
 
     private fun msFor(tokens: Int, perSecond: Double): Double? =
         if (tokens <= 0 || perSecond <= 0.0) null else tokens / perSecond * 1000.0
+
+    /**
+     * A tool-call argument as the Flutter channel codec carries it. LiteRT-LM
+     * parses the model's call with Gson, whose numbers are its own
+     * `LazilyParsedNumber` (the literal as written), a type the codec cannot
+     * send; the literal is read back as the integer or decimal it spells.
+     */
+    private fun plain(value: Any?): Any? = when (value) {
+        null, is String, is Boolean, is Int, is Long, is Double -> value
+        is Number -> value.toString().let { it.toLongOrNull() ?: it.toDouble() }
+        is Map<*, *> -> value.entries.associate { (k, v) -> k as String to plain(v) }
+        is List<*> -> value.map(::plain)
+        else -> throw IllegalArgumentException("Unexpected tool argument type ${value::class.java.name}")
+    }
 
     private fun declared(json: String?): List<com.google.ai.edge.litertlm.ToolProvider> {
         if (json == null) return emptyList()

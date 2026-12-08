@@ -178,9 +178,10 @@ class NativeBridge {
   Future<void> assistOpenSettings() =>
       _channel.invokeMethod('assist.openSettings');
 
-  /// What the assist sheet was opened with: the `screenText` of the app
-  /// below it, if the system gave it, and its `screenshot` (JPEG bytes), if
-  /// the user allows screenshots for assistants.
+  /// What the system has given the assist sheet so far: the `screenText`
+  /// of the app below it, and its `screenshot` (JPEG bytes) if the user
+  /// allows screenshots for assistants. What arrives later comes as
+  /// [assistUpdates]; listen to those before asking for this.
   Future<({String? screenText, Uint8List? screenshot})> assistContext() async {
     final m = await _map('assist.context', const {});
     return (
@@ -188,6 +189,11 @@ class NativeBridge {
       screenshot: m['screenshot'] as Uint8List?,
     );
   }
+
+  /// Screen context that reaches the open assist sheet after it opened:
+  /// each event carries `screenText` or `screenshot` (null when the system
+  /// had none to give).
+  Stream<Map<String, Object?>> get assistUpdates => eventsOf('assist');
 
   // -- Tools (see lib/src/tools and ToolIntents.kt, DeviceOps.kt) ----------
 
@@ -739,6 +745,18 @@ class NativeBridge {
   // -- Device & files -------------------------------------------------------
 
   Future<Map<String, Object?>> deviceInfo() => _map('device.info');
+
+  /// `budgetBytes`: what this process can hold before the low-memory
+  /// killer acts on it, with the `availBytes`, `ownedBytes` and
+  /// `thresholdBytes` it is made of (see ProcessMemory.kt).
+  Future<Map<String, Object?>> memoryBudget() => _map('memory.budget');
+
+  /// When the app was last killed for low memory while in use; null when
+  /// it never was.
+  Future<DateTime?> lastLowMemoryKill() async {
+    final ms = await _call<int?>('memory.lastLowMemoryKill');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
 
   /// Models folder and free space on shared storage.
   Future<Map<String, Object?>> storageInfo() => _map('storage.info');

@@ -44,9 +44,29 @@ class AssistController extends ChangeNotifier {
   final AskController base;
   final NativeBridge native;
 
-  /// The visible text of the app below, or null when the system gave none.
-  final String? screenText;
-  final Uint8List? screenshot;
+  /// The visible text of the app below, or null while the system has given
+  /// none.
+  String? screenText;
+  Uint8List? screenshot;
+
+  StreamSubscription<Map<String, Object?>>? _updates;
+
+  /// Takes the screen context in [updates] as it arrives, until disposed.
+  void follow(Stream<Map<String, Object?>> updates) =>
+      _updates = updates.listen(receive);
+
+  /// Takes screen context the system handed over (see
+  /// NativeBridge.assistUpdates). The first question carries what has
+  /// arrived by the time it is asked.
+  void receive(Map<String, Object?> context) {
+    if (context.containsKey('screenText')) {
+      screenText = context['screenText'] as String?;
+    }
+    if (context.containsKey('screenshot')) {
+      screenshot = context['screenshot'] as Uint8List?;
+    }
+    notifyListeners();
+  }
 
   final List<AssistEntry> entries = [];
   final StreamingText answer = StreamingText();
@@ -399,6 +419,7 @@ class AssistController extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_updates?.cancel());
     unawaited(stop());
     super.dispose();
   }

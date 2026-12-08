@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 
 import 'calibration/calibration.dart';
+import 'calibration/context_cost.dart';
+import 'calibration/context_meter.dart';
 import 'calibration/correctness.dart';
 import 'chat/context_builder.dart';
 import 'data/settings_store.dart';
@@ -151,6 +153,113 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
           },
         );
         if (result != null) await settings.putCalibration(result);
+        if (backendFor(spec) case final backend?) {
+          if (await _mustMeasure(spec, backend)) {
+            await _measureContext(spec, path, backend);
+          }
+        }
+      } finally {
+        calibrating = null;
+        _calibration = null;
+        notifyListeners();
+      }
+    }();
+    _calibration = run;
+    return run;
+  }
+
+  /// How the loaded model's context was sized, for the reply log:
+  /// `measured` (ContextCost), `engine` (the size the engine picks, before
+  /// a measurement exists) or `file` (the file allows no other).
+  String contextSizing = 'engine';
+
+  int? _appBuild;
+  DateTime? _lastKill;
+  bool _killRead = false;
+
+  Future<int> _build() async =>
+      _appBuild ??= (await engine.native.deviceInfo())['appBuild']! as int;
+
+  Future<DateTime?> _lowMemoryKill() async {
+    if (!_killRead) {
+      _lastKill = await engine.native.lastLowMemoryKill();
+      _killRead = true;
+    }
+    return _lastKill;
+  }
+
+  /// Whether [spec] may load with more context than the engine picks.
+  static bool _sizable(ModelSpec spec) => switch (spec.contextLimit) {
+    final limit? => !spec.fixedContext && limit > spec.contextTokens,
+    null => false,
+  };
+
+  /// The stored cost of [spec] on [backend] while it still holds: measured
+  /// with this file, backend and app build, and the app has not been
+  /// killed for low memory since.
+  Future<ContextCost?> _costFor(ModelSpec spec, BackendOption backend) async {
+    final cost = settings.contextCosts[spec.id];
+    if (cost == null) return null;
+    final killed = await _lowMemoryKill();
+    final holds =
+        cost.measures(
+          fileSize: models.sizeOf(spec),
+          backendId: backend.id,
+          appBuild: await _build(),
+        ) &&
+        (killed == null || killed.isBefore(cost.measuredAt));
+    return holds ? cost : null;
+  }
+
+  Future<bool> _mustMeasure(ModelSpec spec, BackendOption backend) async =>
+      tunes && _sizable(spec) && await _costFor(spec, backend) == null;
+
+  /// [spec] with the context this phone measured it can hold on
+  /// [backend], or as the engine picks it while there is no measurement.
+  Future<ModelSpec> _sized(ModelSpec spec, BackendOption backend) async {
+    if (!_sizable(spec)) {
+      contextSizing = 'file';
+      return spec;
+    }
+    final cost = await _costFor(spec, backend);
+    if (cost == null) {
+      contextSizing = 'engine';
+      return spec;
+    }
+    contextSizing = 'measured';
+    return spec.withContext(cost.contextTokens(limit: spec.contextLimit!));
+  }
+
+  /// Measures what context costs [spec] on [backend] (ContextMeter) and
+  /// keeps it, unless Android took the model back meanwhile.
+  Future<void> _measureContext(
+    ModelSpec spec,
+    String path,
+    BackendOption backend,
+  ) async {
+    calibrating = CalibrationStatus(spec, 0, 1, 'Measuring memory');
+    notifyListeners();
+    final releases = engine.releases;
+    final cost = await ContextMeter(engine).measure(
+      spec,
+      path,
+      backend,
+      fileSize: models.sizeOf(spec),
+      appBuild: await _build(),
+      tokensPerByte: tokensPerByte(spec),
+      limit: spec.contextLimit!,
+    );
+    if (engine.releases == releases) await settings.putContextCost(cost);
+  }
+
+  /// Measures [spec]'s context cost on [backend] in the tuning slot.
+  Future<void> _measureInSlot(ModelSpec spec, BackendOption backend) {
+    final existing = _calibration;
+    if (existing != null) return existing;
+    final path = models.pathOf(spec)!;
+    final run = () async {
+      try {
+        await _measureContext(spec, path, backend);
       } finally {
         calibrating = null;
         _calibration = null;
@@ -191,8 +300,24 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
         'You can tune it again in Models.',
       );
     }
-    await engine.ensureLoaded(spec, path, backend);
-    return (spec, backend);
+    // Measured once per model, backend, app build and low-memory kill;
+    // the reply waits for it as for tuning, since both need the one engine.
+    if (await _mustMeasure(spec, backend)) await _measureInSlot(spec, backend);
+    final sized = await _sized(spec, backend);
+    if (engine.isLoaded(spec, backend) &&
+        engine.lastLoad?.spec.contextTokens != sized.contextTokens) {
+      await engine.release();
+    }
+    try {
+      await engine.ensureLoaded(sized, path, backend);
+    } catch (_) {
+      // A measured size that no longer loads is measured again.
+      if (contextSizing == 'measured') {
+        await settings.dropContextCost(spec.id);
+      }
+      rethrow;
+    }
+    return (sized, backend);
   }
 
   /// Loads the model ahead of the first message, ignoring failures (they

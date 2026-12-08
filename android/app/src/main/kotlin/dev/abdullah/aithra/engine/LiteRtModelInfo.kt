@@ -7,23 +7,27 @@ import com.google.ai.edge.litertlm.ModelInfo
 import java.io.File
 
 /**
- * What a LiteRT-LM bundle says about itself (`ModelInfo.from`): its real
- * context size, whether that size is chosen at load, whether it can think,
- * and the sampler settings its makers recommend. Read once per file.
+ * What a LiteRT-LM bundle says about itself (`ModelInfo.from`): the
+ * context it loads with by default, whether that size is chosen at load,
+ * its key and value cache ([LiteRtKvCache]), whether it can think, and the
+ * sampler settings its makers recommend. Read once per file.
  */
 object LiteRtModelInfo {
     private val cache = HashMap<String, Map<String, Any?>>()
 
-    /** `maxContextTokens`, `dynamicContext`, `thinks` and `sampler`, or `problem` when the file cannot be read. */
+    /** `maxContextTokens`, `dynamicContext`, `kvTokens`, `kvBytesPerToken`, `thinks` and `sampler`, or `problem` when the file cannot be read. */
     @Synchronized
     fun of(file: File): Map<String, Any?> = cache.getOrPut("${file.path}|${file.length()}|${file.lastModified()}") {
         try {
             ModelInfo.from(file.path).use { info ->
                 val llm = info as? ModelInfo.Llm
                 val sampler = llm?.defaultSamplerParams()
+                val cache = LiteRtKvCache.read(file)
                 mapOf(
                     "maxContextTokens" to info.maxContextTokens(),
                     "dynamicContext" to info.isDynamicContext(),
+                    "kvTokens" to cache?.tokens,
+                    "kvBytesPerToken" to cache?.bytesPerToken,
                     "thinks" to (llm?.supportsThinking() ?: false),
                     // A bundle that leaves sampling unset (or greedy) reports
                     // zeros here; only a complete top-k/top-p recommendation

@@ -1,7 +1,15 @@
+import 'dart:convert';
+
+import 'package:aithra/src/chat/context_builder.dart';
+import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/device_fit.dart';
 import 'package:aithra/src/models/import_candidate.dart';
+import 'package:aithra/src/tools/builtin_providers.dart';
+import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'measured_costs.dart';
 
 void main() {
   group('model recommendation follows the fit badge', () {
@@ -75,19 +83,6 @@ void main() {
         totalRamMb: 8 * 1024,
       );
       expect(c, (4 << 30) ~/ 114688 - ((4 << 30) ~/ 114688) % contextStep);
-    });
-
-    test('Gemma 4 E2B on a Pixel 8 gets its full 32K', () {
-      final e2b = catalog.firstWhere((m) => m.id == 'gemma4-e2b');
-      expect(
-        deviceContext(
-          trainedTokens: 32768,
-          kvBytesPerToken: e2b.kvBytesPerToken,
-          fileBytes: e2b.sizeBytes,
-          totalRamMb: 7578,
-        ),
-        32768,
-      );
     });
 
     test('weights that fill the RAM leave the file\'s size standing', () {
@@ -164,20 +159,29 @@ void main() {
 
   group('LiteRT-LM bundles describe themselves', () {
     const facts = ModelFacts(
-      maxContextTokens: 32768,
+      maxContextTokens: 4096,
       dynamicContext: true,
       thinks: true,
       sampling: Sampling(temperature: 1, topK: 64, topP: 0.95),
+      kvCache: (tokens: 32003, bytesPerToken: 9216),
     );
 
-    test('a catalog model takes the file\'s window as far as the RAM '
-        'carries it, and thinking and sampling from the file', () {
-      final spec = catalog.first.withFacts(facts, totalRamMb: 7578);
-      expect(spec.contextTokens, 32768);
+    test('a context chosen at load starts at the size the engine picks, '
+        'may grow to what the cache tensors hold, and thinking and sampling '
+        'come from the file', () {
+      final spec = catalog.first.withFacts(facts);
+      expect(spec.contextTokens, 4096);
+      expect(spec.contextLimit, 32003);
+      expect(spec.kvBytesPerToken, 9216);
       expect(spec.thinks, isTrue);
       expect(spec.fixedContext, isFalse);
-      final small = catalog.first.withFacts(
-        totalRamMb: 16 * 1024,
+      expect(spec.withContext(20000).contextTokens, 20000);
+      expect(spec.withContext(20000).contextLimit, 32003);
+    });
+
+    test('a file whose cache is not described loads with the size the '
+        'engine picks for it', () {
+      final spec = catalog.first.withFacts(
         const ModelFacts(
           maxContextTokens: 4096,
           dynamicContext: true,
@@ -185,30 +189,34 @@ void main() {
           sampling: null,
         ),
       );
-      expect(small.contextTokens, 4096);
-      expect(small.thinks, isFalse);
+      expect(spec.contextTokens, 4096);
+      expect(spec.contextLimit, isNull);
+      expect(spec.kvBytesPerToken, catalog.first.kvBytesPerToken);
     });
 
     test(
       'a compiled context is the file\'s own, never asked of the engine',
       () {
         final spec = catalog.first.withFacts(
-          totalRamMb: 16 * 1024,
           const ModelFacts(
             maxContextTokens: 4096,
             dynamicContext: false,
             thinks: false,
             sampling: null,
+            kvCache: (tokens: 4096, bytesPerToken: 9216),
           ),
         );
         expect(spec.fixedContext, isTrue);
         expect(spec.contextTokens, 4096);
+        expect(spec.contextLimit, 4096);
       },
     );
 
-    test('an imported bundle uses the context its file states', () {
+    test('an imported bundle takes its context and limit from its file', () {
       final spec = ModelSpec.imported('imported/x.litertlm', 1, facts: facts);
-      expect(spec.contextTokens, 32768);
+      expect(spec.contextTokens, 4096);
+      expect(spec.contextLimit, 32003);
+      expect(spec.kvBytesPerToken, 9216);
       expect(spec.thinks, isTrue);
     });
   });
@@ -263,6 +271,87 @@ void main() {
         expect(m.url.endsWith(m.fileName), isTrue, reason: m.id);
         expect(m.sizeBytes, greaterThan(0), reason: m.id);
       }
+    });
+  });
+
+  group('Gemma 4 E2B on a Pixel 8', () {
+    // What the real bundle (gemma-4-E2B-it.litertlm, sha256 1819381…)
+    // says: LiteRT-LM's ModelInfo reports a context chosen at load and 4096
+    // as the size it loads with when asked for none (its LlmMetadata sets
+    // no max_num_tokens); the decode signature's 30 int8 cache tensors are
+    // [1, 1, 32003, 256 or 512] (keys) and [1, 1, 256 or 512, 32003]
+    // (values): 32003 tokens at 9216 bytes each.
+    const fileFacts = ModelFacts(
+      maxContextTokens: 4096,
+      dynamicContext: true,
+      thinks: false,
+      sampling: null,
+      kvCache: (tokens: 32003, bytesPerToken: 9216),
+    );
+    final file = catalog
+        .firstWhere((m) => m.id == 'gemma4-e2b')
+        .withFacts(fileFacts);
+    // The context the measured cost gives on a Pixel 8 (see
+    // context_cost_test.dart).
+    final e2b = file.withContext(
+      emulatorCpu(
+        budgetBytes: pixel8BudgetBytes,
+      ).contextTokens(limit: file.contextLimit!),
+    );
+
+    test('loads with the size LiteRT-LM picks until this phone has '
+        'measured what context costs, then with the largest that fits', () {
+      expect(file.sizeBytes, 2588147712);
+      expect(file.kvBytesPerToken, 9216);
+      expect(file.fixedContext, isFalse);
+      expect(file.contextTokens, 4096);
+      expect(file.contextLimit, 32003);
+      expect(e2b.contextTokens, 32000);
+    });
+
+    test('the full instructions and every tool fit, at one token a byte', () {
+      // A phone with many apps: open_app lists every launcher label.
+      final registry = ToolRegistry.of(
+        builtInProviders(
+          appLabels: [for (var i = 0; i < 300; i++) 'Installed app $i'],
+        ),
+        enabled: (_, _) => true,
+      );
+      // Tokenizers with byte fallback never make more tokens than bytes, so
+      // this cost cannot be lower than the real one.
+      int bytes(String text) => utf8.encode(text).length;
+      final context = e2b.contextTokens;
+      final system = buildSystemPrompt(
+        SystemContext(now: DateTime(2026, 12, 8), canAct: true),
+      );
+      expect(bytes(system), lessThanOrEqualTo(systemBudget(context)));
+      expect(
+        toolsFit(context, toolTokens: bytes(registry.declarationsJson())),
+        isTrue,
+      );
+    });
+
+    test('the richest instructions are chosen at that context', () async {
+      final tier = await chooseTier(
+        SystemContext(now: DateTime(2026, 12, 8)),
+        budget: systemBudget(e2b.contextTokens),
+        cost: (t) async => utf8.encode(t).length,
+      );
+      expect(tier, PromptTier.full);
+    });
+
+    test('at the file default the tools would not fit', () {
+      final registry = ToolRegistry.of(
+        builtInProviders(
+          appLabels: [for (var i = 0; i < 150; i++) 'Installed app $i'],
+        ),
+        enabled: (_, _) => true,
+      );
+      // The ratio Gemma 4 E2B showed on the emulator: 0.214 tokens a byte.
+      final tokens = (utf8.encode(registry.declarationsJson()).length * 0.214)
+          .ceil();
+      expect(toolsFit(fileFacts.maxContextTokens, toolTokens: tokens), isFalse);
+      expect(toolsFit(e2b.contextTokens, toolTokens: tokens), isTrue);
     });
   });
 }
