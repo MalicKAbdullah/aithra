@@ -79,19 +79,34 @@ void main() {
     expect(prompt.length, greaterThan(3072 / 0.25 - speedPassage.length - 1));
   });
 
-  test('a stored cost holds for its file, backend and app build only', () {
-    final cost = ContextCost.fromJson(emulatorCpu().toJson());
-    expect(
-      cost.measures(fileSize: 2588147712, backendId: 'cpu', appBuild: 11),
-      isTrue,
-    );
-    expect(
-      cost.measures(fileSize: 2588147712, backendId: 'gpu', appBuild: 11),
-      isFalse,
-    );
-    expect(
-      cost.measures(fileSize: 2588147712, backendId: 'cpu', appBuild: 12),
-      isFalse,
-    );
-  });
+  test(
+    'a stored cost holds for its file, backend and runtime version only',
+    () {
+      final cost = ContextCost.fromJson(emulatorCpu().toJson());
+      expect(
+        cost.measures(
+          fileSize: 2588147712,
+          backendId: 'cpu',
+          runtimeVersion: '0.19.1',
+        ),
+        isTrue,
+      );
+      expect(
+        cost.measures(
+          fileSize: 2588147712,
+          backendId: 'gpu',
+          runtimeVersion: '0.19.1',
+        ),
+        isFalse,
+      );
+      expect(
+        cost.measures(
+          fileSize: 2588147712,
+          backendId: 'cpu',
+          runtimeVersion: '0.20.0',
+        ),
+        isFalse,
+      );
+    },
+  );
 }

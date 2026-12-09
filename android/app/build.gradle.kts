@@ -20,6 +20,12 @@ if (keystorePropertiesFile.exists()) {
 // since GitHub's runners cannot run an arm64 one.
 val appAbi = providers.gradleProperty("aithraAbi").orElse("arm64-v8a").get()
 
+// The engine runtimes, named once: the dependency and the llama.cpp source
+// use them, and the app reports them so a context measured on one runtime
+// version is measured again on another.
+val liteRtLmVersion = "0.19.1"
+val llamaCppTag = "b11935"
+
 android {
     namespace = "dev.abdullah.aithra"
     compileSdk = flutter.compileSdkVersion
@@ -39,18 +45,28 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "LITERT_LM_VERSION", "\"$liteRtLmVersion\"")
+        buildConfigField("String", "LLAMA_CPP_VERSION", "\"$llamaCppTag\"")
 
         ndk {
             abiFilters += listOf(appAbi)
         }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DAITHRA_LLAMA_TAG=$llamaCppTag",
+                )
                 // Flutter's Gradle plugin adds every Flutter ABI to the
                 // filters; llama.cpp is built for the one shipped ABI.
                 abiFilters += listOf(appAbi)
             }
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     externalNativeBuild {
@@ -110,7 +126,7 @@ flutter {
 }
 
 dependencies {
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:$liteRtLmVersion")
     implementation("com.google.ai.edge.litert:litert-npu-runtime-google-tensor:2.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.activity:activity-ktx:1.11.0")

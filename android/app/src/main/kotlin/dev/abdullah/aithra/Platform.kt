@@ -46,6 +46,11 @@ object DeviceInfo {
             "availRamMb" to mem.availMem / (1024 * 1024),
             "appVersion" to pkg.versionName,
             "appBuild" to pkg.longVersionCode,
+            // By Runtime name in Dart (catalog.dart).
+            "runtimeVersions" to mapOf(
+                "litertlm" to BuildConfig.LITERT_LM_VERSION,
+                "llamacpp" to BuildConfig.LLAMA_CPP_VERSION,
+            ),
             "cpuFeatures" to features,
             "llamaSystemInfo" to if (CpuFeatures.runsLlama) LlamaNative.nativeSystemInfo() else null,
             // The Tensor NPU dispatch library talks to this vendor library.

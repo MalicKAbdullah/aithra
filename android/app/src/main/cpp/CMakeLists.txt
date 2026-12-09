@@ -6,10 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 
-# llama.cpp is pinned to a release tag and verified by hash.
+# llama.cpp is pinned to a release tag (AITHRA_LLAMA_TAG, from Gradle) and
+# verified by hash.
 FetchContent_Declare(
     llama
-    URL https://github.com/ggml-org/llama.cpp/archive/refs/tags/b11935.tar.gz
+    URL https://github.com/ggml-org/llama.cpp/archive/refs/tags/${AITHRA_LLAMA_TAG}.tar.gz
     URL_HASH SHA256=0bfc7af823a4c25fb2d21dfdce40eb878aa76dbbcc16648e679cc56796f6692c
 )
 
