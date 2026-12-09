@@ -28,6 +28,8 @@ class CalibrationStatus {
 /// Decides which model and backend answer the user, tunes new models to the
 /// phone (auto-calibration), and keeps the engine warm: loaded in the
 /// background after first frame, released after a long time in background.
+/// What context the phone can hold is measured during warm-up, never while
+/// a reply waits.
 class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   Assistant({
     required this.engine,
@@ -153,16 +155,13 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
           },
         );
         if (result != null) await settings.putCalibration(result);
-        if (backendFor(spec) case final backend?) {
-          if (await _mustMeasure(spec, backend)) {
-            await _measureContext(spec, path, backend);
-          }
-        }
       } finally {
         calibrating = null;
         _calibration = null;
         notifyListeners();
       }
+      // The tuned model's context is measured next, in the idle slot.
+      warmUp();
     }();
     _calibration = run;
     return run;
@@ -173,12 +172,17 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// a measurement exists) or `file` (the file allows no other).
   String contextSizing = 'engine';
 
-  int? _appBuild;
+  Map<String, String>? _runtimes;
   DateTime? _lastKill;
   bool _killRead = false;
 
-  Future<int> _build() async =>
-      _appBuild ??= (await engine.native.deviceInfo())['appBuild']! as int;
+  /// The version of the engine runtime that loads [spec].
+  Future<String> _runtimeVersion(ModelSpec spec) async {
+    final runtimes = _runtimes ??= Map<String, String>.from(
+      (await engine.native.deviceInfo())['runtimeVersions']! as Map,
+    );
+    return runtimes[spec.runtime.name]!;
+  }
 
   Future<DateTime?> _lowMemoryKill() async {
     if (!_killRead) {
@@ -195,8 +199,8 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   };
 
   /// The stored cost of [spec] on [backend] while it still holds: measured
-  /// with this file, backend and app build, and the app has not been
-  /// killed for low memory since.
+  /// with this file, backend and engine runtime version, and the app has
+  /// not been killed for low memory since.
   Future<ContextCost?> _costFor(ModelSpec spec, BackendOption backend) async {
     final cost = settings.contextCosts[spec.id];
     if (cost == null) return null;
@@ -205,7 +209,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
         cost.measures(
           fileSize: models.sizeOf(spec),
           backendId: backend.id,
-          appBuild: await _build(),
+          runtimeVersion: await _runtimeVersion(spec),
         ) &&
         (killed == null || killed.isBefore(cost.measuredAt));
     return holds ? cost : null;
@@ -230,8 +234,12 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     return spec.withContext(cost.contextTokens(limit: spec.contextLimit!));
   }
 
+  /// The context measurement in progress, which a reply cancels.
+  ContextMeter? _meter;
+
   /// Measures what context costs [spec] on [backend] (ContextMeter) and
-  /// keeps it, unless Android took the model back meanwhile.
+  /// keeps it, unless a reply stopped it or Android took the model back
+  /// meanwhile.
   Future<void> _measureContext(
     ModelSpec spec,
     String path,
@@ -240,16 +248,23 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     calibrating = CalibrationStatus(spec, 0, 1, 'Measuring memory');
     notifyListeners();
     final releases = engine.releases;
-    final cost = await ContextMeter(engine).measure(
-      spec,
-      path,
-      backend,
-      fileSize: models.sizeOf(spec),
-      appBuild: await _build(),
-      tokensPerByte: tokensPerByte(spec),
-      limit: spec.contextLimit!,
-    );
-    if (engine.releases == releases) await settings.putContextCost(cost);
+    final meter = _meter = ContextMeter(engine);
+    try {
+      final cost = await meter.measure(
+        spec,
+        path,
+        backend,
+        fileSize: models.sizeOf(spec),
+        runtimeVersion: await _runtimeVersion(spec),
+        tokensPerByte: tokensPerByte(spec),
+        limit: spec.contextLimit!,
+      );
+      if (cost != null && engine.releases == releases) {
+        await settings.putContextCost(cost);
+      }
+    } finally {
+      _meter = null;
+    }
   }
 
   /// Measures [spec]'s context cost on [backend] in the tuning slot.
@@ -281,8 +296,11 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Loads the active model on its chosen backend, tuning it first when it
   /// has not been tuned. Returns null when there is no model on the phone;
-  /// throws when the model cannot run here.
+  /// throws when the model cannot run here. A context measurement in
+  /// progress is cancelled: the model loads with the measured context when
+  /// one exists and as the engine picks it otherwise.
   Future<(ModelSpec, BackendOption)?> prepare() async {
+    _meter?.cancel();
     if (_calibration != null) await _calibration;
     final spec = activeModel;
     if (spec == null) return null;
@@ -300,9 +318,6 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
         'You can tune it again in Models.',
       );
     }
-    // Measured once per model, backend, app build and low-memory kill;
-    // the reply waits for it as for tuning, since both need the one engine.
-    if (await _mustMeasure(spec, backend)) await _measureInSlot(spec, backend);
     final sized = await _sized(spec, backend);
     if (engine.isLoaded(spec, backend) &&
         engine.lastLoad?.spec.contextTokens != sized.contextTokens) {
@@ -321,13 +336,49 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Loads the model ahead of the first message, ignoring failures (they
-  /// surface when the user sends).
+  /// surface when the user sends). First measures the context the phone
+  /// can hold when no measurement holds for this model file, backend and
+  /// runtime (none yet, or a low-memory kill since); a reply that arrives
+  /// meanwhile cancels it (see [prepare]) and the next warm-up runs it
+  /// again.
   void warmUp() {
     final spec = activeModel;
-    if (spec == null || _calibration != null) return;
+    if (spec == null || _calibration != null || engine.replying) return;
     final backend = backendFor(spec);
-    if (backend == null || engine.isLoaded(spec, backend)) return;
-    unawaited(prepare().then((_) {}, onError: (_) {}));
+    if (backend == null) return;
+    unawaited(
+      () async {
+        final measure = await _mustMeasure(spec, backend);
+        if (measure && _calibration == null && !engine.replying) {
+          await _measureInSlot(spec, backend);
+          // Loads at the size just measured.
+          if (!engine.replying) await prepare();
+        } else if (!engine.isLoaded(spec, backend)) {
+          await prepare();
+        }
+      }().then((_) {}, onError: (_) {}),
+    );
+  }
+
+  bool _embedderHeld = false;
+
+  /// Keeps the embedding model loaded while the user writes a message, so
+  /// the reply's lookups (recall, memories, tools, documents) do not wait
+  /// for it to load. Without the model on the phone there is nothing to
+  /// hold.
+  void holdEmbedder() {
+    final path = models.pathOf(embeddingModel);
+    if (path == null || _embedderHeld) return;
+    _embedderHeld = true;
+    // A model that cannot load reports it when a lookup uses it.
+    unawaited(engine.native.holdEmbedder(path).then((_) {}, onError: (_) {}));
+  }
+
+  /// Ends [holdEmbedder]: the model is freed after its idle time.
+  void unholdEmbedder() {
+    if (!_embedderHeld) return;
+    _embedderHeld = false;
+    unawaited(engine.native.unholdEmbedder());
   }
 
   Future<void> select(ModelSpec spec) async {

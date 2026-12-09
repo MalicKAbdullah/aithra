@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math';
 
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -70,20 +71,57 @@ class _MarkdownViewState extends State<MarkdownView> {
   /// Keeps the stable part of a streaming reply parsed between frames.
   final _incremental = IncrementalMarkdown();
 
+  /// The widgets of a streaming reply's final blocks, built once.
+  final _finished = _FinishedBlocks();
+
   @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
     final base = AithraType.body.copyWith(color: c.textPrimary);
     final text = widget.text;
-    final blocks = widget.caret == null
-        ? MarkdownView._blocks.get(text, () => parseMarkdown(text))
-        : _incremental.parse(text);
+    final streaming = widget.caret != null;
+    final blocks = streaming
+        ? _incremental.parse(text)
+        : MarkdownView._blocks.get(text, () => parseMarkdown(text));
     return _BlockColumn(
       blocks: blocks,
       base: base,
       colors: c,
       caret: widget.caret,
+      finished: streaming ? _finished : null,
+      finalCount: streaming ? _incremental.stableCount : 0,
     );
+  }
+}
+
+/// The built widgets of a streaming reply's final blocks, so a frame
+/// rebuilds only the block still growing: a widget that is the same object
+/// as last frame is skipped by Flutter.
+class _FinishedBlocks {
+  final List<(MdBlock, Widget)> _built = [];
+  TextStyle? _base;
+  SuiteColors? _colors;
+
+  /// The widget of final block [i], built by [build] the first time.
+  Widget at(
+    int i,
+    MdBlock block,
+    TextStyle base,
+    SuiteColors colors,
+    Widget Function() build,
+  ) {
+    if (base != _base || colors != _colors) {
+      _built.clear();
+      _base = base;
+      _colors = colors;
+    }
+    if (i < _built.length && identical(_built[i].$1, block)) {
+      return _built[i].$2;
+    }
+    _built.length = min(_built.length, i);
+    final widget = build();
+    if (i == _built.length) _built.add((block, widget));
+    return widget;
   }
 }
 
@@ -93,6 +131,8 @@ class _BlockColumn extends StatelessWidget {
     required this.base,
     required this.colors,
     this.caret,
+    this.finished,
+    this.finalCount = 0,
   });
 
   final List<MdBlock> blocks;
@@ -100,23 +140,30 @@ class _BlockColumn extends StatelessWidget {
   final SuiteColors colors;
   final Animation<double>? caret;
 
+  /// Where a streaming reply keeps the widgets of its first [finalCount]
+  /// blocks, which no longer change.
+  final _FinishedBlocks? finished;
+  final int finalCount;
+
   @override
   Widget build(BuildContext context) {
     final caret = this.caret;
     final trailingCaret =
         caret != null && (blocks.isEmpty || !_inlineBlock(blocks.last));
+    Widget built(int i) => Padding(
+      padding: EdgeInsets.only(top: _gapBefore(blocks, i)),
+      child: _block(context, blocks[i], i == blocks.length - 1 ? caret : null),
+    );
+    final finished = this.finished;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (var i = 0; i < blocks.length; i++)
-          Padding(
-            padding: EdgeInsets.only(top: _gapBefore(blocks, i)),
-            child: _block(
-              context,
-              blocks[i],
-              i == blocks.length - 1 ? caret : null,
-            ),
-          ),
+          // The last block carries the caret, so it is built each frame.
+          if (finished != null && i < finalCount && i < blocks.length - 1)
+            finished.at(i, blocks[i], base, colors, () => built(i))
+          else
+            built(i),
         if (trailingCaret)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -224,6 +271,7 @@ class _BlockColumn extends StatelessWidget {
       MdCode(:final language, :final code) => CodeBlock(
         language: language,
         code: code,
+        streaming: caret != null,
       ),
       MdMath(:final tex) => _Equation(
         tex: tex,
@@ -857,20 +905,27 @@ class _Caret extends StatelessWidget {
 /// Code with a language label, copy button, light syntax colouring and
 /// horizontal scrolling. Edge fades show when lines run past the card.
 class CodeBlock extends StatefulWidget {
-  const CodeBlock({required this.language, required this.code, super.key});
+  const CodeBlock({
+    required this.language,
+    required this.code,
+    this.streaming = false,
+    super.key,
+  });
 
   final String language;
   final String code;
 
-  static final Map<String, List<CodeToken>> _cache = {};
+  /// Whether [code] is still being written. Its highlighting then grows
+  /// with it in this block and stays out of the shared cache, where every
+  /// streamed prefix would push out a finished block.
+  final bool streaming;
 
-  static List<CodeToken> tokens(String language, String code) {
-    final key = '$language\u0000$code';
-    final hit = _cache[key];
-    if (hit != null) return hit;
-    if (_cache.length > 100) _cache.remove(_cache.keys.first);
-    return _cache[key] = highlight(code, language);
-  }
+  static final _cache = _Lru<List<CodeToken>>(100);
+
+  /// The highlighting of a finished block, shared by every block showing
+  /// the same code.
+  static List<CodeToken> tokens(String language, String code) =>
+      _cache.get('$language\u0000$code', () => highlight(code, language));
 
   @override
   State<CodeBlock> createState() => _CodeBlockState();
@@ -879,6 +934,74 @@ class CodeBlock extends StatefulWidget {
 class _CodeBlockState extends State<CodeBlock> {
   /// Whether content lies past the left and right edges.
   final _overflow = ValueNotifier<(bool, bool)>((false, false));
+
+  /// The highlighting of the code while it streams.
+  IncrementalHighlight? _growing;
+
+  /// While streaming, the settled lines as one text, kept while no line
+  /// settles: the same widget is not built or laid out again, so a frame
+  /// lays out only the line being written.
+  Widget? _settledText;
+  List<CodeToken>? _settledFor;
+  TextStyle? _settledStyle;
+  Map<TokenKind, TextStyle?>? _settledPalette;
+
+  @override
+  void didUpdateWidget(CodeBlock old) {
+    super.didUpdateWidget(old);
+    if (!widget.streaming) {
+      _growing = null;
+      _settledText = null;
+      _settledFor = null;
+    }
+  }
+
+  static List<InlineSpan> _spans(
+    List<CodeToken> tokens,
+    Map<TokenKind, TextStyle?> palette,
+  ) => [for (final t in tokens) TextSpan(text: t.text, style: palette[t.kind])];
+
+  Widget _code(TextStyle style, Map<TokenKind, TextStyle?> palette) {
+    if (!widget.streaming) {
+      return Text.rich(
+        TextSpan(
+          style: style,
+          children: _spans(
+            CodeBlock.tokens(widget.language, widget.code),
+            palette,
+          ),
+        ),
+        softWrap: false,
+      );
+    }
+    final growing = _growing ??= IncrementalHighlight();
+    growing.of(widget.code, widget.language);
+    final settled = growing.settledLines;
+    if (!identical(settled, _settledFor) ||
+        style != _settledStyle ||
+        !mapEquals(palette, _settledPalette)) {
+      _settledFor = settled;
+      _settledStyle = style;
+      _settledPalette = palette;
+      _settledText = settled.isEmpty
+          ? null
+          : Text.rich(
+              TextSpan(style: style, children: _spans(settled, palette)),
+              softWrap: false,
+            );
+    }
+    final line = Text.rich(
+      TextSpan(style: style, children: _spans(growing.lastLine, palette)),
+      softWrap: false,
+    );
+    final settledText = _settledText;
+    return settledText == null
+        ? line
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [settledText, line],
+          );
+  }
 
   @override
   void dispose() {
@@ -961,19 +1084,7 @@ class _CodeBlockState extends State<CodeBlock> {
                       AppSpacing.smd,
                       AppSpacing.smd,
                     ),
-                    child: Text.rich(
-                      TextSpan(
-                        style: code,
-                        children: [
-                          for (final t in CodeBlock.tokens(
-                            widget.language,
-                            widget.code,
-                          ))
-                            TextSpan(text: t.text, style: palette[t.kind]),
-                        ],
-                      ),
-                      softWrap: false,
-                    ),
+                    child: _code(code, palette),
                   ),
                 ),
               ),

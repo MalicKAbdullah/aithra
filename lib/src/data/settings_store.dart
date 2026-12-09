@@ -133,7 +133,11 @@ class SettingsStore extends ChangeNotifier {
       calibrations[cal.modelId] = cal;
     }
     for (final c in (j['contextCosts'] as List? ?? const [])) {
-      final cost = ContextCost.fromJson(Map<String, Object?>.from(c as Map));
+      final stored = Map<String, Object?>.from(c as Map);
+      // A cost stored without its engine runtime version cannot be matched
+      // to the runtime that loads the model, so it is measured again.
+      if (!stored.containsKey('runtime')) continue;
+      final cost = ContextCost.fromJson(stored);
       contextCosts[cost.modelId] = cost;
     }
     for (final e in (j[_tokensPerByteKey] as Map? ?? const {}).entries) {

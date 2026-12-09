@@ -14,6 +14,7 @@ class EngineTurn {
     this.context = '',
     this.toolCalls = const [],
     this.toolResults = const [],
+    this.imageIds = const [],
   ]);
 
   /// `system`, `user`, `model`, or `tool` (the results of a native model
@@ -21,6 +22,11 @@ class EngineTurn {
   final String role;
   final String text;
   final List<Uint8List> images;
+
+  /// Stored chat images (`db.image` ids), shown after [images]. Native code
+  /// reads and decrypts one only when the engine encodes this turn, which a
+  /// kept conversation does not do for turns it already holds.
+  final List<String> imageIds;
 
   /// Material retrieved for this turn only (recalled snippets), read in
   /// front of [text]. Per-turn material goes here rather than into the
@@ -39,6 +45,7 @@ class EngineTurn {
     'role': role,
     'text': text,
     'images': images,
+    'imageIds': imageIds,
     'context': context,
     'toolCalls': toolCalls,
     'toolResults': toolResults,
@@ -485,8 +492,19 @@ class NativeBridge {
     return m == null ? null : Calibration.fromMap(m);
   }
 
+  /// Loads the embedding model at [modelPath] and keeps it past its idle
+  /// release until [unholdEmbedder]; Android reclaiming memory still frees
+  /// it.
+  Future<void> holdEmbedder(String modelPath) =>
+      _channel.invokeMethod('embed.hold', {'modelPath': modelPath});
+
+  /// Lets the embedding model's idle release free it again.
+  Future<void> unholdEmbedder() => _channel.invokeMethod('embed.unhold');
+
   /// Unit vectors for [texts] from the embedding model at [modelPath],
-  /// embedded as search queries or as documents to be found.
+  /// embedded as search queries or as documents to be found. The latest
+  /// single query's vector is kept natively, so looking the same question
+  /// up again does not embed it again.
   Future<List<Float32List>> embed(
     String modelPath,
     List<String> texts, {

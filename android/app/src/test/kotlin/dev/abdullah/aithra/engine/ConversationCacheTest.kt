@@ -1,5 +1,6 @@
 package dev.abdullah.aithra.engine
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -15,7 +16,7 @@ class ConversationCacheTest {
     }
 
     private fun sys() = ChatTurn("system", "You are Aithra.", emptyList())
-    private fun user(t: String, images: List<ByteArray> = emptyList(), context: String = "") =
+    private fun user(t: String, images: List<TurnImage> = emptyList(), context: String = "") =
         ChatTurn("user", t, images, context)
     private fun model(t: String) = ChatTurn("model", t, emptyList())
 
@@ -90,17 +91,34 @@ class ConversationCacheTest {
     }
 
     @Test
-    fun imagesMatchByContent() {
+    fun imagesSentAsBytesMatchByContent() {
         val cache = ConversationCache<Fake>()
         val state = Fake()
-        cache.keep(state, listOf(sys(), user("What is this?", listOf(byteArrayOf(1, 2, 3))), model("A cat.")), 0.7f)
-        // Images are read from the store again for every turn.
-        assertSame(state, cache.take(listOf(sys(), user("What is this?", listOf(byteArrayOf(1, 2, 3))), model("A cat.")), 0.7f))
+        val photo = { TurnImage.of(byteArrayOf(1, 2, 3)) }
+        cache.keep(state, listOf(sys(), user("What is this?", listOf(photo())), model("A cat.")), 0.7f)
+        assertSame(state, cache.take(listOf(sys(), user("What is this?", listOf(photo())), model("A cat.")), 0.7f))
 
-        cache.keep(state, listOf(sys(), user("What is this?", listOf(byteArrayOf(1, 2, 3))), model("A cat.")), 0.7f)
+        cache.keep(state, listOf(sys(), user("What is this?", listOf(photo())), model("A cat.")), 0.7f)
         // Older photos stop being sent once newer ones arrive.
         assertNull(cache.take(listOf(sys(), user("What is this?"), model("A cat.")), 0.7f))
         assertTrue(state.closed)
+    }
+
+    @Test
+    fun storedImagesMatchByIdWithoutBeingRead() {
+        val cache = ConversationCache<Fake>()
+        val state = Fake()
+        var reads = 0
+        val stored = { id: String -> TurnImage.stored(id) { reads++; byteArrayOf(1, 2, 3) } }
+        cache.keep(state, listOf(sys(), user("What is this?", listOf(stored("a"))), model("A cat.")), 0.7f)
+        assertSame(state, cache.take(listOf(sys(), user("What is this?", listOf(stored("a"))), model("A cat.")), 0.7f))
+        assertEquals(0, reads)
+
+        cache.keep(state, listOf(sys(), user("What is this?", listOf(stored("a"))), model("A cat.")), 0.7f)
+        // Another stored image, even with the same bytes, is another turn.
+        assertNull(cache.take(listOf(sys(), user("What is this?", listOf(stored("b"))), model("A cat.")), 0.7f))
+        assertTrue(state.closed)
+        assertEquals(0, reads)
     }
 
     @Test

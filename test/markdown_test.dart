@@ -250,6 +250,11 @@ void main() {
           '```plot\n{"fn":["x"]}\n\n```\n\nand done.',
       'An equation:\n\n\\[\nx = 1\n\n+ 2\n\\]\n\nand then more text.',
       '````md\n```python\nprint("hi")\n\n```\n````\n\n```chart\n{"a":1}\n```\nDone.',
+      'Code right after text:\n```dart\nvoid main() {\n\n  print(1);\n}\n```\n'
+          'After.\n\n~~~\nplain ~~ text\n~~~~\n\n- item\n  ```sh\n  ls -la\n'
+          '    indented more\n  ```\n- next\n\n```\nunclosed at the end\n\n  x',
+      '> quote\n```py\nx = 1\n```\n| a | b |\n|--|--|\n| 1 | 2 |\n```js\n'
+          '// never closed\nlet a = `multi\nline`;\n``',
     ];
 
     test('equals a full parse at every prefix', () {

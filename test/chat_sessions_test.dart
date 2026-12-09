@@ -291,10 +291,24 @@ class FakeNative extends NativeBridge with FakeReplies {
     });
   }
 
+  /// Whether the model has a tokenizer (llama.cpp): counts are about 0.3 a
+  /// byte, and every count request is recorded.
+  bool tokenizer = false;
+  final List<List<EngineTurn>> countRequests = [];
+
   @override
   Future<({List<int>? counts, int? overhead})> countTokens(
     List<EngineTurn> turns,
-  ) async => (counts: null, overhead: null);
+  ) async {
+    if (!tokenizer) return (counts: null, overhead: null);
+    countRequests.add(turns);
+    return (
+      counts: [
+        for (final t in turns) (utf8.encode(t.text).length * 0.3).ceil(),
+      ],
+      overhead: 12,
+    );
+  }
 
   @override
   Future<List<Map<String, Object?>>> listModelFiles() async => [
@@ -374,6 +388,19 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<void> dbDeleteConversation(String id) async {
     conversations.remove(id);
     messages.remove(id);
+  }
+
+  /// Images stored by id, and every full image read back.
+  final Map<String, Uint8List> images = {};
+  final List<String> imageReads = [];
+
+  @override
+  Future<void> dbPutImage(String id, Uint8List jpeg) async => images[id] = jpeg;
+
+  @override
+  Future<Uint8List?> dbImage(String id, {required bool thumb}) async {
+    imageReads.add(id);
+    return images[id];
   }
 
   @override
@@ -811,6 +838,76 @@ void main() {
         [firstSystem, 'First', 'One.', 'Second'],
       );
       expect(h.native.keptContext, [true, true]);
+    });
+  });
+
+  group('photos', () {
+    test(
+      'the prompt names stored photos by id; their bytes stay native',
+      () async {
+        final h = await Harness.start();
+        final a = h.sessions.current;
+        unawaited(
+          a.send('What is this?', [
+            PendingImage(Uint8List.fromList([1, 2, 3])),
+          ]),
+        );
+        await h.settle();
+        h.native.finish('A cat.');
+        await h.settle();
+        unawaited(a.send('And its name?', const []));
+        await h.settle();
+        final turns = h.native.replies.single.$2;
+        final photo = h.native.images.keys.single;
+        expect(
+          [for (final t in turns) t.imageIds],
+          [
+            const <String>[],
+            [photo],
+            const <String>[],
+            const <String>[],
+          ],
+        );
+        expect(turns.every((t) => t.images.isEmpty), isTrue);
+        expect(h.native.imageReads, isEmpty);
+        h.native.finish('Tom.');
+        await h.settle();
+      },
+    );
+  });
+
+  group('token counts', () {
+    test('a reply on a model with a tokenizer counts its prompt in one '
+        'engine request', () async {
+      final h = await Harness.start();
+      h.native.tokenizer = true;
+      final a = h.sessions.current;
+      for (final (ask, answer) in [
+        ('First question', 'First answer.'),
+        ('Second question', 'Second answer.'),
+      ]) {
+        unawaited(a.send(ask, const []));
+        await h.settle();
+        h.native.finish(answer);
+        await h.settle();
+      }
+      h.native.countRequests.clear();
+      unawaited(a.send('Third question', const []));
+      await h.settle();
+      final turns = h.native.replies.single.$2;
+      expect(h.native.countRequests, hasLength(1));
+      expect(
+        [for (final t in turns.skip(1)) t.text],
+        [
+          'First question',
+          'First answer.',
+          'Second question',
+          'Second answer.',
+          'Third question',
+        ],
+      );
+      h.native.finish('Third answer.');
+      await h.settle();
     });
   });
 

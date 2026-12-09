@@ -223,8 +223,7 @@ List<MdBlock> parseMarkdown(String source) {
     if (fence != null && _fenceInfoOk(line)) {
       flush();
       final indent = fence[1]!.length;
-      final mark = fence[2]!;
-      final close = RegExp('^ *${RegExp.escape(mark[0])}{${mark.length},} *\$');
+      final close = _fenceClose(fence[2]!);
       final code = <String>[];
       var closed = false;
       for (i++; i < lines.length; i++) {
@@ -232,13 +231,7 @@ List<MdBlock> parseMarkdown(String source) {
           closed = true;
           break;
         }
-        // Code fenced inside a list item carries the item's indentation.
-        final l = lines[i];
-        var cut = 0;
-        while (cut < indent && cut < l.length && l[cut] == ' ') {
-          cut++;
-        }
-        code.add(l.substring(cut));
+        code.add(_dedent(lines[i], indent));
       }
       blocks.add(MdCode(_language(fence[3]!), code.join('\n'), closed: closed));
       continue;
@@ -1066,19 +1059,35 @@ String _htmlBlocks(List<MdBlock> blocks) {
 /// Parses a reply that grows by appending, reusing earlier work. Text up to
 /// the last blank line outside a code fence or display equation can no
 /// longer change how it parses, so its blocks are kept and only the tail
-/// after it is parsed again: each frame costs the size of the last block,
-/// not of the whole reply.
+/// after it is parsed again. Each line is scanned once, when it is
+/// complete: a code fence still open is built from the lines already
+/// scanned plus the partial last line, so a frame costs the size of the
+/// last line, not of the whole fence or reply.
 class IncrementalMarkdown {
   String _stable = '';
   List<MdBlock> _blocks = const [];
 
+  /// The text scanned so far: whole lines, from the start of the reply.
+  String _scanned = '';
+  bool _math = false;
+  bool _bracketMath = false;
+  _OpenFence? _fence;
+
+  /// How many leading blocks of the last [parse] are final: the same block
+  /// objects every later parse returns until the reply starts over.
+  int get stableCount => _blocks.length;
+
   /// The blocks of [text]; equal to [parseMarkdown]'s.
   List<MdBlock> parse(String text) {
-    if (!text.startsWith(_stable)) {
+    if (!text.startsWith(_scanned)) {
       _stable = '';
       _blocks = const [];
+      _scanned = '';
+      _math = false;
+      _bracketMath = false;
+      _fence = null;
     }
-    final cut = _stableEnd(text, _stable.length);
+    final cut = _scan(text);
     if (cut > _stable.length) {
       _blocks = [
         ..._blocks,
@@ -1086,57 +1095,125 @@ class IncrementalMarkdown {
       ];
       _stable = text.substring(0, cut);
     }
+    final fence = _fence;
+    if (fence != null) {
+      // What lies between the stable text and the fence parses on its own:
+      // a fence line ends any block before it.
+      final before = fence.before ??= parseMarkdown(
+        text.substring(_stable.length, fence.start),
+      );
+      return [
+        ..._blocks,
+        ...before,
+        fence.block(text.substring(_scanned.length)),
+      ];
+    }
     final tail = text.substring(_stable.length);
     return tail.isEmpty ? _blocks : [..._blocks, ...parseMarkdown(tail)];
   }
 
-  /// The end of the last stable stretch of [text] at or after [from], which
-  /// must itself begin outside any fence or equation.
-  static int _stableEnd(String text, int from) {
-    var end = from;
-    String? fence;
-    var math = false;
-    var bracketMath = false;
-    var at = from;
+  /// Scans the whole lines of [text] after [_scanned], keeping the fence
+  /// and equation state, and returns the end of the last stable stretch.
+  int _scan(String text) {
+    var end = _stable.length;
+    var at = _scanned.length;
     while (at < text.length) {
       final nl = text.indexOf('\n', at);
       if (nl < 0) break;
+      final lineStart = at;
       final line = text.substring(at, nl);
       at = nl + 1;
+      final fence = _fence;
       if (fence != null) {
-        if (RegExp(
-          '^ *${RegExp.escape(fence[0])}{${fence.length},} *\$',
-        ).hasMatch(line)) {
-          fence = null;
-        }
+        if (!fence.take(line)) _fence = null;
         continue;
       }
-      if (math) {
-        if (line.contains(r'$$')) math = false;
+      if (_math) {
+        if (line.contains(r'$$')) _math = false;
         continue;
       }
-      if (bracketMath) {
-        if (line.contains(r'\]')) bracketMath = false;
+      if (_bracketMath) {
+        if (line.contains(r'\]')) _bracketMath = false;
         continue;
       }
       final open = _fenceOpen.firstMatch(line);
       if (open != null && _fenceInfoOk(line)) {
-        fence = open[2]!;
+        _fence = _OpenFence(lineStart, open);
         continue;
       }
       final trimmed = line.trim();
       if (trimmed.startsWith(r'$$') && !trimmed.substring(2).contains(r'$$')) {
-        math = true;
+        _math = true;
         continue;
       }
       if (trimmed.startsWith(r'\[') && !trimmed.contains(r'\]')) {
-        bracketMath = true;
+        _bracketMath = true;
         continue;
       }
       if (trimmed.isEmpty) end = at;
     }
+    if (at > _scanned.length) _scanned = text.substring(0, at);
     return end;
   }
+}
+
+/// A code fence the scan is inside: its opening line and the code lines
+/// after it, as [parseMarkdown] builds them.
+class _OpenFence {
+  _OpenFence(this.start, RegExpMatch open)
+    : _indent = open[1]!.length,
+      _close = _fenceClose(open[2]!),
+      _lang = _language(open[3]!);
+
+  /// Where the fence line begins in the reply.
+  final int start;
+  final int _indent;
+  final RegExp _close;
+  final String _lang;
+
+  /// The whole code lines so far, joined.
+  final StringBuffer _code = StringBuffer();
+  bool _empty = true;
+
+  /// The blocks between the stable text and this fence, once parsed.
+  List<MdBlock>? before;
+
+  /// Adds a whole line; false when it closes the fence.
+  bool take(String line) {
+    if (_close.hasMatch(line)) return false;
+    if (!_empty) _code.write('\n');
+    _code.write(_dedent(line, _indent));
+    _empty = false;
+    return true;
+  }
+
+  /// The fence with [partial], the unfinished last line, as its last line.
+  MdCode block(String partial) {
+    final closed = _close.hasMatch(partial);
+    final last = closed ? null : _dedent(partial, _indent);
+    final code = switch ((_empty, last)) {
+      (true, null) => '',
+      (true, final String l) => l,
+      (false, null) => _code.toString(),
+      (false, final String l) => '$_code\n$l',
+    };
+    return MdCode(_lang, code, closed: closed);
+  }
+}
+
+/// The line that closes a fence opened with [mark]: the same character at
+/// least as many times, alone on its line.
+RegExp _fenceClose(String mark) =>
+    RegExp('^ *${RegExp.escape(mark[0])}{${mark.length},} *\$');
+
+/// [line] without up to [indent] leading spaces: code fenced inside a list
+/// item carries the item's indentation.
+String _dedent(String line, int indent) {
+  var cut = 0;
+  while (cut < indent && cut < line.length && line[cut] == ' ') {
+    cut++;
+  }
+  return line.substring(cut);
 }
 
 /// A block's kind and content as text, for comparing parses.

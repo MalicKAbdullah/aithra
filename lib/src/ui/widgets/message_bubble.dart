@@ -331,16 +331,29 @@ class ModelTurn extends StatefulWidget {
 
 class _ModelTurnState extends State<ModelTurn>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _caret = AnimationController(
+  /// The caret's breathing, made when the reply first streams: a saved
+  /// reply never owns a ticker.
+  AnimationController? _caret;
+  Animation<double>? _breath;
+
+  AnimationController get _caretController => _caret ??= AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
     lowerBound: 0.25,
   );
-  late final Animation<double> _breath = CurvedAnimation(
-    parent: _caret,
+
+  Animation<double> get _breathing => _breath ??= CurvedAnimation(
+    parent: _caretController,
     curve: Curves.easeInOut,
   );
   bool _listening = false;
+
+  /// Groups a saved reply's text for the chat's selection. A reply still
+  /// streaming takes no part in selection: every growing paragraph would
+  /// otherwise re-register with the list-wide selection each frame. The
+  /// container stays in place either way, so saving the reply keeps its
+  /// laid-out text.
+  final _selection = StaticSelectionContainerDelegate();
 
   @override
   void didChangeDependencies() {
@@ -369,11 +382,11 @@ class _ModelTurnState extends State<ModelTurn>
     }
     _listening = streaming;
     if (!streaming) {
-      _caret.stop();
+      _caret?.stop();
     } else if (MediaQuery.disableAnimationsOf(context)) {
-      _caret.value = 1;
-    } else if (!_caret.isAnimating) {
-      _caret.repeat(reverse: true);
+      _caretController.value = 1;
+    } else if (!_caretController.isAnimating) {
+      _caretController.repeat(reverse: true);
     }
   }
 
@@ -382,7 +395,8 @@ class _ModelTurnState extends State<ModelTurn>
   @override
   void dispose() {
     if (_listening) widget.session.streaming.removeListener(_onText);
-    _caret.dispose();
+    _caret?.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
@@ -398,10 +412,18 @@ class _ModelTurnState extends State<ModelTurn>
       final text = widget.session.streaming.value;
       body = text.isEmpty
           ? const TypingDots()
-          : MarkdownView(text, caret: _breath);
+          : MarkdownView(text, caret: _breathing);
     }
     return RepaintBoundary(
-      child: ReplyLayout(body: body, footer: widget.footer),
+      child: m == null
+          ? SelectionContainer.disabled(
+              child: ReplyLayout(body: body, footer: widget.footer),
+            )
+          : SelectionContainer(
+              registrar: SelectionContainer.maybeOf(context),
+              delegate: _selection,
+              child: ReplyLayout(body: body, footer: widget.footer),
+            ),
     );
   }
 }

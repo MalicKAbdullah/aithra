@@ -243,7 +243,7 @@ class LiteRtEngine(
         if (turn.role == "model" && turn.toolCalls.isNotEmpty()) {
             return Message.model(Contents.of(if (turn.prompt.isEmpty()) emptyList() else listOf(Content.Text(turn.prompt))), turn.toolCalls.map { call -> ToolCall(call.name, call.arguments.filterValues { it != null }.mapValues { it.value!! }) })
         }
-        val parts = turn.images.map { Content.ImageBytes(it) } + Content.Text(turn.prompt)
+        val parts = turn.images.mapNotNull { it.bytes }.map { Content.ImageBytes(it) } + Content.Text(turn.prompt)
         val contents = Contents.of(parts)
         return when (turn.role) {
             "user" -> Message.user(contents)
