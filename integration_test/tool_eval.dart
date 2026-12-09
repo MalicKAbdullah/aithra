@@ -776,7 +776,7 @@ List<EngineTurn> _turns(String reply, List<ToolRun> runs, ToolMode mode) => [
 /// Tool names an earlier design used for what a tool of this one does, so
 /// selection recall reads the same across designs.
 const legacyNames = {
-  'dial_number': 'call',
+  'dial_number': 'phone_call',
   'draft_sms': 'draft_text',
   'lookup_contact': 'find_contact',
   'create_calendar_event': 'add_event',

@@ -386,7 +386,7 @@ void main() {
             _person('Mom', ['+1 555 0100']),
           ]),
         };
-      final run = await act(env, 'call', {'to': 'mom'});
+      final run = await act(env, 'phone_call', {'to': 'mom'});
       expect(env.intents.single['uri'], 'tel:%2B1%20555%200100');
       // Tapped, with call permission: the call starts.
       expect(env.intents.single['action'], 'android.intent.action.CALL');
@@ -424,14 +424,14 @@ void main() {
 
     test('an unknown name goes back to the model', () async {
       final env = FakeEnv()..replies = {'contacts.find': _found([])};
-      final run = await ToolRunner(r, env).propose('call', {'to': 'Zed'});
+      final run = await ToolRunner(r, env).propose('phone_call', {'to': 'Zed'});
       expect(run.state, RunState.rejected);
       expect(run.modelResult, contains('No contact matches'));
     });
 
     test('a number needs no contacts access', () async {
       final env = FakeEnv()..grant = false;
-      await act(env, 'call', {'to': '+1 555 0100'});
+      await act(env, 'phone_call', {'to': '+1 555 0100'});
       expect(env.asked, isNot(contains(_contacts)));
     });
 

@@ -6,7 +6,9 @@ class Call extends Tool {
   const Call();
 
   @override
-  String get name => 'call';
+  // Not `call`: Gemma writes a tool call as `call:<name>{…}`, and
+  // LiteRT-LM cannot parse `call:call{…}`.
+  String get name => 'phone_call';
   @override
   String get description => 'Call a contact by name, or a number.';
   @override

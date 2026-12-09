@@ -90,6 +90,7 @@ class LiteRtEngine(
         // The declared tools are part of how a conversation was opened.
         val openedWith = request.sampling to request.tools
         val reused = if (keep) kept.take(prefix, openedWith) else null
+        if (keep && reused == null) kept.lastMiss?.let { android.util.Log.i("aithra.reuse", "not reused: $it") }
         val conversation = reused ?: engine.createConversation(
             ConversationConfig(
                 initialMessages = prefix.map(::toMessage),

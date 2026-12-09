@@ -119,7 +119,7 @@ final _cards = <(String, List<ToolRun>)>[
     'card_handoff_read',
     [
       _run(
-        'call',
+        'phone_call',
         'phone',
         'Call',
         'Call',
@@ -225,7 +225,7 @@ final _cards = <(String, List<ToolRun>)>[
     'card_new',
     [
       _run(
-        'call',
+        'phone_call',
         'phone',
         'Call',
         'Call',
