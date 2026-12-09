@@ -17,17 +17,30 @@ class ConversationCache<C : AutoCloseable> {
     private var processed: List<ChatTurn> = emptyList()
     private var sampling: Any? = null
 
+    /** Why the last [take] closed its held state instead of reusing it. */
+    var lastMiss: String? = null
+        private set
+
     /**
      * The held state when it has processed exactly [prefix] under
      * [sampling] (sampler settings are fixed when a conversation opens);
      * otherwise null, and a held state that does not match is closed.
      */
     fun take(prefix: List<ChatTurn>, sampling: Any): C? {
+        lastMiss = if (held == null) "nothing held" else null
         val state = held ?: return null
         held = null
-        if (sampling == this.sampling && sameTurns(processed, prefix)) return state
+        lastMiss = mismatch(prefix, sampling) ?: return state
         state.close()
         return null
+    }
+
+    /** Why the held state cannot continue [prefix], for the log; null when it can. */
+    private fun mismatch(prefix: List<ChatTurn>, sampling: Any): String? {
+        if (sampling != this.sampling) return "opened differently (sampling or declared tools)"
+        if (processed.size != prefix.size) return "held ${processed.size} turns, asked for ${prefix.size}"
+        val i = processed.indices.firstOrNull { !sameTurn(processed[it], prefix[it]) } ?: return null
+        return "turn $i differs (${processed[i].role} vs ${prefix[i].role})"
     }
 
     /** Holds [state], which has processed [turns], closing any other. */
@@ -57,7 +70,7 @@ class ConversationCache<C : AutoCloseable> {
             a.role == b.role &&
                 (if (a.role == "model") a.text.trim() == b.text.trim() else a.text == b.text) &&
                 a.images.size == b.images.size &&
-                a.images.indices.all { a.images[it].contentEquals(b.images[it]) } &&
+                a.images.indices.all { a.images[it].sameAs(b.images[it]) } &&
                 // The engine decodes numbers as doubles, the app as integers; the
                 // same call compares equal by name.
                 a.toolCalls.map { it.name } == b.toolCalls.map { it.name } &&

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../chat/context_builder.dart';
 import '../engine/engine_service.dart';
 import '../engine/run_metrics.dart';
@@ -10,7 +12,8 @@ import 'correctness.dart';
 /// loads it with the size the engine picks and answers the longest prompt
 /// the app sends at that size, then does the same at the largest size that
 /// is safe to try (probeContext). Each load is cold, and the peak counts the
-/// load and the answer both.
+/// load and the answer both. It runs while the app is idle and gives way to
+/// a reply at once ([cancel]).
 class ContextMeter {
   ContextMeter(this._engine);
 
@@ -18,12 +21,23 @@ class ContextMeter {
 
   NativeBridge get _native => _engine.native;
 
-  Future<ContextCost> measure(
+  bool _cancelled = false;
+  Generation? _running;
+
+  /// Stops the measurement: a running probe is cancelled, nothing further
+  /// is loaded and [measure] gives null.
+  void cancel() {
+    _cancelled = true;
+    if (_running case final g?) unawaited(g.cancel());
+  }
+
+  /// The cost, or null when [cancel] stopped it.
+  Future<ContextCost?> measure(
     ModelSpec spec,
     String path,
     BackendOption backend, {
     required int fileSize,
-    required int appBuild,
+    required String runtimeVersion,
     required double tokensPerByte,
     required int limit,
   }) async {
@@ -36,6 +50,7 @@ class ContextMeter {
     await _engine.release();
     final baseline = await _owned();
     final lowPeak = await _peak(spec, path, backend, prompt);
+    if (lowPeak == null) return null;
     final budget = (await _native.memoryBudget())['budgetBytes']! as int;
     final high = probeContext(
       lowTokens: low,
@@ -47,11 +62,12 @@ class ContextMeter {
     final highPeak = high == low
         ? lowPeak
         : await _peak(spec.withContext(high), path, backend, prompt);
+    if (highPeak == null) return null;
     final cost = ContextCost(
       modelId: spec.id,
       fileSize: fileSize,
       backendId: backend.id,
-      appBuild: appBuild,
+      runtimeVersion: runtimeVersion,
       measuredAt: DateTime.now(),
       lowTokens: low,
       lowPeakBytes: lowPeak,
@@ -73,22 +89,28 @@ class ContextMeter {
   Future<int> _owned() async =>
       (await _native.memoryBudget())['ownedBytes']! as int;
 
-  /// Peak owned bytes over loading [spec] fresh and answering [prompt].
-  Future<int> _peak(
+  /// Peak owned bytes over loading [spec] fresh and answering [prompt];
+  /// null when cancelled.
+  Future<int?> _peak(
     ModelSpec spec,
     String path,
     BackendOption backend,
     String prompt,
   ) async {
+    if (_cancelled) return null;
     await _engine.release();
+    if (_cancelled) return null;
     final load = (await _engine.ensureLoaded(spec, path, backend))!;
-    final g = _engine.generate(
+    if (_cancelled) return null;
+    final g = _running = _engine.generate(
       [EngineTurn('user', prompt)],
       maxTokens: 1,
       temperature: 0,
     );
     await g.text.drain<void>();
     final run = await g.done;
+    _running = null;
+    if (_cancelled || g.cancelled) return null;
     final peakMb = [
       load.peakOwnedMb!,
       run.peakOwnedMb!,

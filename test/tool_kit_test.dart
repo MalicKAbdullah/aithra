@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:aithra/src/data/settings_store.dart';
 import 'package:aithra/src/data/vault.dart';
 import 'package:aithra/src/platform/native.dart';
+import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/tools/tool_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,8 +75,11 @@ void main() {
     test('only switched-on providers are read, once, all at once', () async {
       final phone = _Phone()..gate = Completer<void>();
       final settings = SettingsStore(_MemVault())
-        ..enabledProviders = {'ext:com.a', 'ext:com.b'};
-      final kit = ToolKit(phone, settings);
+        ..appModes.addAll({
+          'ext:com.a': ActionMode.ask,
+          'ext:com.b': ActionMode.ask,
+        });
+      final kit = ToolKit(phone, settings, embedder: () => null);
       // Read ahead of any reply, so the gate holds both reads at once.
       await pumpEventQueue();
       expect(phone.mostInFlight, 2);
@@ -89,8 +93,8 @@ void main() {
     test('a provider that is off is never bound', () async {
       final phone = _Phone();
       final settings = SettingsStore(_MemVault())
-        ..enabledProviders = {'ext:com.a'};
-      final kit = ToolKit(phone, settings);
+        ..appModes['ext:com.a'] = ActionMode.ask;
+      final kit = ToolKit(phone, settings, embedder: () => null);
       final registry = (await kit.registry())!;
       expect(registry.byName('com_b__ping'), isNull);
       expect(phone.manifestReads, ['com.a']);
@@ -99,12 +103,10 @@ void main() {
     test('switching one on reads it; an updated app is read again', () async {
       final phone = _Phone();
       final settings = SettingsStore(_MemVault())
-        ..enabledProviders = {'ext:com.a'};
-      final kit = ToolKit(phone, settings);
+        ..appModes['ext:com.a'] = ActionMode.ask;
+      final kit = ToolKit(phone, settings, embedder: () => null);
       await kit.registry();
-      await settings.update(
-        (s) => s.enabledProviders = {'ext:com.a', 'ext:com.b'},
-      );
+      await settings.update((s) => s.appModes['ext:com.b'] = ActionMode.ask);
       final registry = (await kit.registry())!;
       expect(registry.byName('com_b__ping'), isNotNull);
       expect(phone.manifestReads, ['com.a', 'com.b']);

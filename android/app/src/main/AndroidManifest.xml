@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Network is used to download model files from Hugging Face and, unless
          switched off, to ask GitHub for a newer Aithra release. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -16,6 +17,20 @@
     <!-- Asked for at the first use of the tool that needs it. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Adds a calendar event directly, with an undo. -->
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- Calls a number directly on the user's own tap, only when granted. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Sends a text directly on the user's own tap, only when Aithra is the assistant and this is granted. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Aithra's own reminders fire at an exact time. The user grants this under
+         "Alarms & reminders"; USE_EXACT_ALARM is not used because Play restricts
+         it to alarm-clock and calendar apps. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Alarms are cleared at reboot; reminders are set again then. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Screen brightness tool; the user grants it under "Modify system settings". -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Lists Aithra under Do Not Disturb access, which the DND tool needs. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Defined here only. Apps that offer tools to Aithra name it on their
@@ -160,6 +175,27 @@
                 android:value="On-device language model inference" />
         </service>
 
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <!-- Exported so the system can deliver these broadcasts. -->
+        <receiver android:name=".ReminderRescheduler" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Lets Aithra read and control the active media session; reads no notification. -->
+        <service
+            android:name=".MediaAccessService"
+            android:exported="true"
+            android:label="Aithra"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
@@ -202,5 +238,51 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- Package visibility (Android 11+): which app would handle each intent a tool starts. -->
+        <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+        <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
+        <intent><action android:name="android.intent.action.SHOW_ALARMS" /></intent>
+        <intent><action android:name="android.intent.action.SHOW_TIMERS" /></intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:host="com.android.calendar" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSERT" />
+            <data android:scheme="content" android:host="com.android.calendar" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_CALENDAR" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_MESSAGING" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_CONTACTS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.CREATE_DOCUMENT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
     </queries>
 </manifest>

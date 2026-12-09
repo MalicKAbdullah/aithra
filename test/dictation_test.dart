@@ -205,6 +205,7 @@ void main() {
                   onSend: () {},
                   onStop: () {},
                   onFocus: () {},
+                  onBlur: () {},
                 ),
               ],
             ),

@@ -47,8 +47,15 @@ String? _value(
       if (options != null && !options.contains(v)) {
         return bad('one of ${options.join(', ')}');
       }
-      if (p['format'] == 'local-datetime' && _local(v) == null) {
-        return bad('a local time like 2026-03-14T09:30');
+      switch (p['format']) {
+        case 'local-datetime' when _local(v) == null:
+          return bad('a local date and time like 2026-03-14T09:30');
+        case 'local-date' when localDate(v) == null:
+          return bad('a date like 2026-03-14');
+        case 'local-time' when timeOfDay(v) == null:
+          return bad('a 24-hour time like 07:30 or 19:00');
+        case 'duration' when durationSeconds(v) == null:
+          return bad('an ISO 8601 duration like PT10M or PT1H30M');
       }
       out[name] = v;
     case 'integer':
@@ -66,11 +73,25 @@ String? _value(
       if (v is! bool) return bad('true or false');
       out[name] = v;
     case 'array':
+      final items = (p['items']! as Map).cast<String, Object?>();
+      if (items['type'] == 'object') {
+        if (v is! List || v.isEmpty || v.any((e) => e is! Map)) {
+          return bad('a non-empty list of objects');
+        }
+        final list = <Map<String, Object?>>[];
+        for (final (i, e) in v.indexed) {
+          final item = <String, Object?>{};
+          final error = checkArguments('$name[$i]', items, e, item);
+          if (error != null) return error;
+          list.add(item);
+        }
+        out[name] = list;
+        return null;
+      }
       if (v is! List || v.isEmpty || v.any((e) => e is! String)) {
         return bad('a non-empty list of strings');
       }
-      final itemOptions = ((p['items'] as Map?)?['enum'] as List?)
-          ?.cast<String>();
+      final itemOptions = (items['enum'] as List?)?.cast<String>();
       if (itemOptions != null && v.any((e) => !itemOptions.contains(e))) {
         return bad('a list of ${itemOptions.join(', ')}');
       }
@@ -95,4 +116,34 @@ DateTime? _local(String s) {
     return null;
   }
   return t;
+}
+
+/// A date as YYYY-MM-DD, at the start of that day locally.
+DateTime? localDate(String s) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(s.trim());
+  if (m == null) return null;
+  final (y, mo, d) = (int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+  final t = DateTime(y, mo, d);
+  return t.year == y && t.month == mo && t.day == d ? t : null;
+}
+
+/// A 24-hour time of day as HH:MM: (hour, minute).
+(int, int)? timeOfDay(String s) {
+  final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(s.trim());
+  if (m == null) return null;
+  final h = int.parse(m[1]!), min = int.parse(m[2]!);
+  return h < 24 && min < 60 ? (h, min) : null;
+}
+
+/// The seconds of an ISO 8601 duration of days, hours, minutes and seconds
+/// (P1DT2H, PT10M, PT1H30M, PT90S); null for any other form or a length of
+/// zero. Years and months are left out: their length depends on the date.
+int? durationSeconds(String s) {
+  final m = RegExp(
+    r'^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$',
+  ).firstMatch(s.trim().toUpperCase());
+  if (m == null || s.trim().toUpperCase().endsWith('T')) return null;
+  int part(int i) => m[i] == null ? 0 : int.parse(m[i]!);
+  final total = part(1) * 86400 + part(2) * 3600 + part(3) * 60 + part(4);
+  return total > 0 ? total : null;
 }

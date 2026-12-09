@@ -221,9 +221,12 @@ class _AssistSheetState extends State<AssistSheet> {
                 if (r.text.isNotEmpty) MarkdownView(r.text),
                 if (r.runs.isNotEmpty)
                   ActionCards(
-                    runs: r.runs,
-                    onResolve: (ord, run) =>
-                        unawaited(_c.resolve(r, ord, run: run)),
+                    runs: [
+                      for (final (i, _) in r.runs.indexed)
+                        (r.runs[i], _c.controls(r, i)),
+                    ],
+                    host: ActionsHost(_c.base.tools),
+                    compact: true,
                   ),
               ],
             ),

@@ -188,7 +188,7 @@ void main() {
           summary: 'Sam is planning a trip.',
         ),
       );
-      expect(p, contains('Today is 2026-03-04.'));
+      expect(p, contains('Today is Wednesday 2026-03-04.'));
       expect(p, contains('LaTeX'));
       expect(p, contains(customInstructionsIntro));
       expect(p, contains('know about them:\nI teach physics.'));
@@ -446,16 +446,10 @@ void main() {
   });
 
   group('tools in the prompt', () {
-    test(
-      '22 built-in tools fit an 8K context beside the full instructions',
-      () {
-        // About 7,500 characters of declarations, roughly 2,000 tokens.
-        expect(toolsFit(8192, toolTokens: 2000, overhead: 50), isTrue);
-      },
-    );
-
-    test('declarations that leave no room for a message are not offered', () {
-      expect(toolsFit(4096, toolTokens: 2048), isFalse);
+    test('tools take what the instructions, reply and message leave', () {
+      // 8192 - 2048 headroom - 2457 instructions - 50 overhead - 300 message.
+      expect(toolBudget(8192, overhead: 50, message: 300), 3337);
+      expect(toolBudget(4096, overhead: 0, message: 4096), isNegative);
     });
 
     test('the model is told whether it can act on the phone', () {

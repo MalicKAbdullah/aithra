@@ -21,13 +21,13 @@ import '../tools/tool_history.dart';
 import '../tools/tool_kit.dart';
 import '../tools/tool_protocol.dart';
 import '../tools/tool_registry.dart';
+import '../tools/tool.dart';
 import '../tools/tool_run.dart';
 import 'chat_export.dart';
 import 'chat_models.dart';
 import 'chat_titler.dart';
 import 'chat_store.dart';
 import 'context_builder.dart';
-import 'prompts.dart' show PromptTier;
 import 'reply_queue.dart';
 
 /// Reply text that grows while tokens stream in. Chunks are coalesced and
@@ -124,6 +124,11 @@ class ChatSession extends ChangeNotifier {
   final RecallIndex _recallIndex;
   final ReplyQueue _queue;
   final ToolKit? _tools;
+
+  /// The tools each conversation's last reply declared, so the next reply
+  /// declares the same ones while they fit and the engine keeps the
+  /// processed prefix (see selectTools).
+  final Map<String, Set<String>> _declared = {};
   bool _disposed = false;
 
   ConversationInfo? _conversation;
@@ -554,6 +559,13 @@ class ChatSession extends ChangeNotifier {
     }
     final clock = Stopwatch()..start();
     try {
+      // The chat is read and its question looked up (recall, memories)
+      // while the model loads: neither needs the model, and the lookups
+      // start the question's embedding at once.
+      final gathering = _gather(conv, recallQuery);
+      // A failure of the model wins, as it would had it run first; one of
+      // the reads surfaces at the await below.
+      unawaited(gathering.then((_) {}, onError: (_) {}));
       final prepared = await _assistant.prepare();
       if (prepared == null) {
         throw const ReplyFailure(
@@ -564,30 +576,14 @@ class ChatSession extends ChangeNotifier {
       final (spec, _) = prepared;
       logStage('aithra.reply', 'modelReadyMs=${clock.elapsedMilliseconds}');
       final contextSize = _assistant.engine.contextSize!;
-      final fresh = ConversationInfo.fromMap(
-        (await _native.dbConversation(conv.id))!,
-      );
+      final (:fresh, :history, :recall, :profile) = await gathering;
       _conversation = fresh;
-      final history = [
-        for (final r in await _native.dbMessageRange(
-          conv.id,
-          fresh.summarizedUpto,
-          1 << 30,
-        ))
-          ChatMessage.fromMap(r),
-      ];
-      final settings = _assistant.settings;
-      final remembering = _remembering;
-      final recall = remembering && recallQuery != null
-          ? await _recallIndex.recall(recallQuery, conv.id)
-          : const RecallOff();
       final recalled = switch (recall) {
         Recalled(:final messages) => messages,
         RecallOff() || RecallFailed() => const <RecalledMessage>[],
       };
-      final profile = remembering
-          ? await _keeper.forPrompt(_documentQuestion(history))
-          : (stable: const <String>[], related: const <String>[]);
+      logStage('aithra.reply', 'gatheredMs=${clock.elapsedMilliseconds}');
+      final settings = _assistant.settings;
       final draft = SystemContext(
         now: DateTime.now(),
         aboutUser: settings.aboutUser,
@@ -597,13 +593,30 @@ class ChatSession extends ChangeNotifier {
         spoken: spoken,
         direct: fresh.direct,
       );
-      var counted = await _countTokens(spec, buildSystemPrompt(draft), history);
+      // Everything the prompt is fitted with that is known now is counted
+      // in the same request as the history.
+      final known = [
+        ...tierPrompts(draft),
+        ...turnContextCandidates(related: profile.related, recalled: recalled),
+        nowNote(draft.now),
+      ];
+      var counted = await _countTokens(
+        spec,
+        buildSystemPrompt(draft),
+        history,
+        known,
+      );
       // A runtime without a tokenizer is measured once on the real system
       // message, so the first reply picks its tier from a real count (it
       // would otherwise flip on the second reply, discarding the kept state).
       if (counted.estimated && !_assistant.hasMeasuredRatio(spec)) {
         await _assistant.measureRatio(spec, buildSystemPrompt(draft));
-        counted = await _countTokens(spec, buildSystemPrompt(draft), history);
+        counted = await _countTokens(
+          spec,
+          buildSystemPrompt(draft),
+          history,
+          known,
+        );
       }
       // The richest built-in instruction the loaded model's real context
       // can afford, measured rather than assumed from a model name.
@@ -612,31 +625,33 @@ class ChatSession extends ChangeNotifier {
         budget: systemBudget(contextSize),
         cost: counted.cost,
       );
-      // Tools are offered on the full tier only, when they fit (toolsFit).
-      var toolMode = ToolMode.off;
-      var toolText = '';
-      var toolTokens = 0;
-      var toolTextTokens = 0;
-      final registry = tier == PromptTier.full
-          ? await _tools?.registry()
-          : null;
-      if (registry != null) {
-        final native = spec.runtime == Runtime.litertlm;
-        final text = native ? '' : toolInstructions(registry);
-        final tokens = await counted.cost(
-          native ? registry.declarationsJson() : text,
-        );
-        if (toolsFit(
+      // Tools are offered on every tier: as many declarations as fit the
+      // room the conversation leaves, the rest by name (ToolKit.offer).
+      final native = spec.runtime == Runtime.litertlm;
+      final offer = await _tools?.offer(
+        native: native,
+        budget: toolBudget(
           contextSize,
-          toolTokens: tokens,
           overhead: counted.overhead,
-        )) {
-          toolMode = native ? ToolMode.native : ToolMode.text;
-          toolText = text;
-          toolTokens = native ? tokens : 0;
-          toolTextTokens = native ? 0 : tokens;
-        }
+          message: counted.messages[history.last.id]!,
+        ),
+        modelId: spec.id,
+        request: _documentQuestion(history),
+        costs: counted.costs,
+        keep: _declared[conv.id] ?? const {},
+      );
+      if (offer != null) {
+        _declared[conv.id] = {for (final t in offer.registry.offered) t.name};
       }
+      final (toolMode, toolText, toolTokens, toolTextTokens) = switch (offer) {
+        null => (ToolMode.off, '', 0, 0),
+        final o => (
+          native ? ToolMode.native : ToolMode.text,
+          o.instructions,
+          o.declarationTokens,
+          o.instructionTokens,
+        ),
+      };
       logStage(
         'aithra.reply',
         'context=$contextSize sized=${_assistant.contextSizing} '
@@ -658,6 +673,10 @@ class ChatSession extends ChangeNotifier {
       final systemTokens = identical(system, full)
           ? fullTokens
           : await counted.cost(system);
+      // The tool turns of earlier replies are counted in one request.
+      await counted.costs([
+        for (final m in history) ..._runCostTexts(m, toolMode),
+      ]);
       final messages = [
         for (final m in history)
           ...await _promptTurns(m, history, spec, toolMode, counted),
@@ -727,19 +746,24 @@ class ChatSession extends ChangeNotifier {
         (null, final b) => b,
       };
       final docTokens = cited?.tokens ?? 0;
+      // The time of day goes with every message: tools take local times
+      // and "in 20 minutes" needs the clock.
+      final now = nowNote(draft.now);
+      final nowTokens = await counted.cost(now);
       final turnContext = await fitTurnContext(
         related: profile.related,
         recalled: recalled,
-        room: room - fitted.tokens - docTokens,
+        room: room - fitted.tokens - docTokens - nowTokens,
         cost: counted.cost,
       );
       final contextText = [
         ?cited?.text,
         turnContext.text,
+        now,
       ].where((t) => t.isNotEmpty).join('\n\n');
       final newest = fitted.withText(
         fitted.text,
-        fitted.tokens + docTokens + turnContext.tokens,
+        fitted.tokens + docTokens + turnContext.tokens + nowTokens,
       );
       messages.last = newest;
       final prompt = continuing == null
@@ -755,14 +779,9 @@ class ChatSession extends ChangeNotifier {
       );
       final turns = <EngineTurn>[EngineTurn('system', plan.system)];
       for (final p in plan.messages) {
-        final images = <Uint8List>[];
-        if (p.imageCount > 0) {
-          final m = history.firstWhere((h) => h.seq == p.seq);
-          for (final id in m.imageIds) {
-            final bytes = await _native.dbImage(id, thumb: false);
-            if (bytes != null) images.add(bytes);
-          }
-        }
+        final imageIds = p.imageCount > 0
+            ? history.firstWhere((h) => h.seq == p.seq).imageIds
+            : const <String>[];
         final isTool = p.results.isNotEmpty;
         turns.add(
           EngineTurn(
@@ -772,7 +791,7 @@ class ChatSession extends ChangeNotifier {
                 ? 'user'
                 : 'model',
             isTool ? '' : p.text,
-            images,
+            const [],
             identical(p, newest) ? contextText : '',
             [
               for (final c in p.calls)
@@ -785,6 +804,7 @@ class ChatSession extends ChangeNotifier {
                   (r.isError ? 'error' : 'result'): r.modelResult,
                 },
             ],
+            imageIds,
           ),
         );
       }
@@ -795,9 +815,7 @@ class ChatSession extends ChangeNotifier {
         turns,
         keepContext: true,
         thinking: thinking,
-        tools: toolMode == ToolMode.native
-            ? registry!.declarationsJson()
-            : null,
+        tools: offer?.declarations,
       );
       _generation = generation;
       final thought = StringBuffer();
@@ -849,6 +867,7 @@ class ChatSession extends ChangeNotifier {
           turns.every(
             (t) =>
                 t.images.isEmpty &&
+                t.imageIds.isEmpty &&
                 t.toolCalls.isEmpty &&
                 t.toolResults.isEmpty,
           )) {
@@ -937,7 +956,7 @@ class ChatSession extends ChangeNotifier {
       unawaited(HapticFeedback.selectionClick());
       unawaited(_store.upsert(conv.id));
       if (rawCalls.isNotEmpty) {
-        await _beginRuns(saved['id']! as int, registry!, rawCalls);
+        await _beginRuns(saved['id']! as int, offer!.registry, rawCalls);
         _followUp =
             !interrupted &&
             actions[saved['id']! as int]!.every((r) => r.resolved);
@@ -1049,22 +1068,70 @@ class ChatSession extends ChangeNotifier {
           seq: m.seq,
           isUser: t.role != 'model',
           text: t.role == 'tool' ? renderResults(t.results) : t.text,
-          tokens: await counted.cost(
-            t.role == 'tool'
-                ? renderResults(t.results)
-                : [
-                    if (t.text.isNotEmpty) t.text,
-                    for (final c in t.calls) renderCall(c.name, c.arguments),
-                  ].join('\n'),
-          ),
+          tokens: await counted.cost(_runCostText(t)),
           calls: t.calls,
           results: t.results,
         ),
     ];
   }
 
-  /// Checks the calls of reply [msgId] and runs the read-only ones; the
-  /// rest wait on cards. Stored with the reply.
+  /// The texts [_promptTurns] counts for [m]'s tool turns under [mode].
+  List<String> _runCostTexts(ChatMessage m, ToolMode mode) {
+    final runs = m.role == Role.model ? actions[m.id] : null;
+    if (runs == null || runs.isEmpty) return const [];
+    return [for (final t in expandRuns(m.content, runs, mode)) _runCostText(t)];
+  }
+
+  /// What a tool turn costs: its results, or its text with its calls.
+  static String _runCostText(ToolTurn t) => t.role == 'tool'
+      ? renderResults(t.results)
+      : [
+          if (t.text.isNotEmpty) t.text,
+          for (final c in t.calls) renderCall(c.name, c.arguments),
+        ].join('\n');
+
+  /// The chat as stored now, its unsummarized history, and what memory
+  /// brings to the question: messages recalled from other chats (for
+  /// [recallQuery]) and the profile lines. Recall starts before the reads,
+  /// since it needs only the question.
+  Future<
+    ({
+      ConversationInfo fresh,
+      List<ChatMessage> history,
+      RecallOutcome recall,
+      ({List<String> stable, List<String> related}) profile,
+    })
+  >
+  _gather(ConversationInfo conv, String? recallQuery) async {
+    final remembering = _remembering;
+    final recalling = remembering && recallQuery != null
+        ? _recallIndex.recall(recallQuery, conv.id)
+        : Future<RecallOutcome>.value(const RecallOff());
+    final fresh = ConversationInfo.fromMap(
+      (await _native.dbConversation(conv.id))!,
+    );
+    final history = [
+      for (final r in await _native.dbMessageRange(
+        conv.id,
+        fresh.summarizedUpto,
+        1 << 30,
+      ))
+        ChatMessage.fromMap(r),
+    ];
+    final profile = remembering
+        ? await _keeper.forPrompt(_documentQuestion(history))
+        : (stable: const <String>[], related: const <String>[]);
+    return (
+      fresh: fresh,
+      history: history,
+      recall: await recalling,
+      profile: profile,
+    );
+  }
+
+  /// Checks the calls of reply [msgId] and runs those that run on their
+  /// own (Auto, read-only), in order; the rest wait on cards. Stored with
+  /// the reply.
   Future<void> _beginRuns(
     int msgId,
     ToolRegistry registry,
@@ -1073,12 +1140,42 @@ class ChatSession extends ChangeNotifier {
     final runner = ToolRunner(registry, _tools!.env);
     final runs = <ToolRun>[
       for (final c in calls)
-        await runner.begin(c.name, c.arguments, error: c.error),
+        await runner.propose(c.name, c.arguments, error: c.error),
     ];
     actions[msgId] = runs;
     await _native.dbPutActions(msgId, [
       for (final r in runs) jsonEncode(r.toJson()),
     ]);
+    notifyListeners();
+    for (final (i, r) in runs.indexed) {
+      if (runner.runsOnItsOwn(r)) {
+        await _execute(runner, msgId, i, tapped: false);
+      }
+    }
+  }
+
+  /// Runs action [ord] of reply [msgId], showing it running. It is stored
+  /// as running first, so an app closed under it reads back as unfinished.
+  Future<void> _execute(
+    ToolRunner runner,
+    int msgId,
+    int ord, {
+    required bool tapped,
+  }) async {
+    final runs = actions[msgId]!;
+    final done = await runner.execute(
+      runs[ord],
+      tapped: tapped,
+      update: (r) {
+        if (runs[ord].state != RunState.running) {
+          unawaited(_native.dbUpdateAction(msgId, ord, jsonEncode(r.toJson())));
+        }
+        runs[ord] = r;
+        notifyListeners();
+      },
+    );
+    runs[ord] = done;
+    await _native.dbUpdateAction(msgId, ord, jsonEncode(done.toJson()));
     notifyListeners();
   }
 
@@ -1095,35 +1192,31 @@ class ChatSession extends ChangeNotifier {
 
   final Set<String> _resolving = {};
 
-  /// The user's tap on card [ord] of reply [m]: Do it ([run]) or Cancel.
-  /// When every card of the reply is answered, the model finishes its
-  /// answer with the results.
+  /// The user's tap on action [ord] of reply [m]: its verb ([run]) or
+  /// Cancel; Cancel on a running action stops a provider's call. When
+  /// every action of the reply is answered, the model finishes its answer
+  /// with the results.
   Future<void> resolveAction(
     ChatMessage m,
     int ord, {
     required bool run,
   }) async {
     final runs = actions[m.id];
-    if (runs == null || runs[ord].state != RunState.pending) return;
-    if (!_resolving.add('${m.id}/$ord')) {
-      // The action is already running: Cancel ends a provider's call that
-      // does not answer.
-      if (!run) await _tools?.cancelCalls();
+    if (runs == null) return;
+    if (runs[ord].state == RunState.running && !run) {
+      await _tools?.cancelCalls();
       return;
     }
+    if (runs[ord].state != RunState.pending) return;
+    if (!_resolving.add('${m.id}/$ord')) return;
     try {
-      var r = runs[ord];
       if (run) {
-        final registry = await _tools?.registry();
-        r = registry == null
-            ? r.withState(RunState.failed, 'Actions are switched off.')
-            : await ToolRunner(registry, _tools!.env).confirm(r);
+        await _runAgain(m, ord);
       } else {
-        r = r.withState(RunState.declined);
+        runs[ord] = runs[ord].withState(RunState.declined);
+        await _native.dbUpdateAction(m.id, ord, jsonEncode(runs[ord].toJson()));
+        notifyListeners();
       }
-      runs[ord] = r;
-      await _native.dbUpdateAction(m.id, ord, jsonEncode(r.toJson()));
-      notifyListeners();
     } finally {
       _resolving.remove('${m.id}/$ord');
     }
@@ -1133,6 +1226,89 @@ class ChatSession extends ChangeNotifier {
         identical(_messages.first, m)) {
       await _reply();
     }
+  }
+
+  /// Runs action [ord] of [m] on the user's tap: a proposal, or a failed
+  /// action tried again.
+  Future<void> _runAgain(ChatMessage m, int ord) async {
+    final runs = actions[m.id]!;
+    final registry = await _tools?.registry();
+    if (registry == null) {
+      runs[ord] = runs[ord].failedWith(
+        'Acting on the phone is switched off.',
+        const Failure('Aithra can’t act on your phone right now.'),
+      );
+      await _native.dbUpdateAction(m.id, ord, jsonEncode(runs[ord].toJson()));
+      notifyListeners();
+      return;
+    }
+    await _execute(ToolRunner(registry, _tools!.env), m.id, ord, tapped: true);
+  }
+
+  /// Runs failed action [ord] of [m] again, after the user fixed its cause.
+  Future<void> retryAction(ChatMessage m, int ord) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.failed) return;
+    if (!_resolving.add('${m.id}/$ord')) return;
+    try {
+      await _runAgain(m, ord);
+    } finally {
+      _resolving.remove('${m.id}/$ord');
+    }
+  }
+
+  /// Reverses done action [ord] of [m]; the reason it could not be, if so.
+  Future<String?> undoAction(ChatMessage m, int ord) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.done) return null;
+    final r = await ToolRunner.undo(_tools!.env, runs[ord]);
+    runs[ord] = r.run;
+    await _native.dbUpdateAction(m.id, ord, jsonEncode(r.run.toJson()));
+    notifyListeners();
+    return r.error;
+  }
+
+  /// Changes the arguments of proposal [ord] of [m] to [args]; the reason
+  /// they cannot run, if so.
+  Future<String?> editAction(
+    ChatMessage m,
+    int ord,
+    Map<String, Object?> args,
+  ) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.pending) return null;
+    final registry = await _tools?.registry();
+    if (registry == null) return 'Acting on the phone is switched off.';
+    final r = await ToolRunner(registry, _tools!.env).edit(runs[ord], args);
+    if (r.run case final edited?) {
+      runs[ord] = edited;
+      await _native.dbUpdateAction(m.id, ord, jsonEncode(edited.toJson()));
+      notifyListeners();
+    }
+    return r.error;
+  }
+
+  /// Settles action [ord] of [m], which waits on the user's pick, with
+  /// [choice], and runs it: the pick is the user's go-ahead.
+  Future<void> chooseAction(ChatMessage m, int ord, Choice choice) async {
+    final error = await editAction(m, ord, choice.args);
+    if (error != null) throw StateError('A choice did not settle: $error');
+    await resolveAction(m, ord, run: true);
+  }
+
+  /// The model's replies to one user message, oldest first, that [m] is
+  /// one of: a request's chain of actions and answers.
+  List<ChatMessage> chainOf(ChatMessage m) {
+    final i = _messages.indexWhere((x) => x.id == m.id);
+    var newest = i, oldest = i;
+    while (newest > 0 && _messages[newest - 1].role == Role.model) {
+      newest--;
+    }
+    while (oldest + 1 < _messages.length &&
+        _messages[oldest + 1].role == Role.model) {
+      oldest++;
+    }
+    return [for (var j = oldest; j >= newest; j--) _messages[j]];
   }
 
   /// What to look up in the documents for the newest question: it and the
@@ -1291,8 +1467,9 @@ class ChatSession extends ChangeNotifier {
   /// for re-measuring a shortened message. Exact with a tokenizer: messages
   /// keep their count in the database, so only those new since the last
   /// turn (or counted by another model) are tokenized, in one call with the
-  /// system prompt. Without one, every count is an [estimateTokens] and the
-  /// prompt's template markup is folded into the measured ratio.
+  /// system prompt and the [known] texts the prompt is fitted with. Without
+  /// one, every count is an [estimateTokens] and the prompt's template
+  /// markup is folded into the measured ratio.
   Future<
     ({
       Map<int, int> messages,
@@ -1303,7 +1480,12 @@ class ChatSession extends ChangeNotifier {
       Future<List<int>> Function(List<String> texts) costs,
     })
   >
-  _countTokens(ModelSpec spec, String system, List<ChatMessage> history) async {
+  _countTokens(
+    ModelSpec spec,
+    String system,
+    List<ChatMessage> history,
+    List<String> known,
+  ) async {
     final cached = {
       for (final m in history)
         if (m.tokens != null && m.tokensModel == spec.id) m.id: m.tokens!,
@@ -1317,6 +1499,7 @@ class ChatSession extends ChangeNotifier {
       EngineTurn('system', system),
       for (final m in missing)
         EngineTurn(m.role == Role.user ? 'user' : 'model', m.content),
+      for (final t in known) EngineTurn('user', t),
     ]);
     final counts = r.counts;
     if (counts == null) {
@@ -1338,16 +1521,35 @@ class ChatSession extends ChangeNotifier {
       for (var i = 0; i < missing.length; i++) missing[i].id: counts[i + 1],
     };
     if (fresh.isNotEmpty) await _native.dbSetTokens(fresh, spec.id);
+    // A text's count depends only on the text, so each is asked of the
+    // engine once per reply; every request is a round trip queued behind
+    // the engine.
+    final tokens = <String, int>{
+      for (final (i, t) in known.indexed) t: counts[1 + missing.length + i],
+    };
+    Future<List<int>> costs(List<String> texts) async {
+      final ask = {
+        for (final t in texts)
+          if (!tokens.containsKey(t)) t,
+      }.toList();
+      if (ask.isNotEmpty) {
+        final got = (await engine.countTokens([
+          for (final t in ask) EngineTurn('user', t),
+        ])).counts!;
+        for (final (i, t) in ask.indexed) {
+          tokens[t] = got[i];
+        }
+      }
+      return [for (final t in texts) tokens[t]!];
+    }
+
     return (
       messages: {...cached, ...fresh},
       system: counts.first,
       overhead: r.overhead!,
       estimated: false,
-      cost: (String text) async =>
-          (await engine.countTokens([EngineTurn('user', text)])).counts!.single,
-      costs: (List<String> texts) async => (await engine.countTokens([
-        for (final t in texts) EngineTurn('user', t),
-      ])).counts!,
+      cost: (String text) async => (await costs([text])).single,
+      costs: costs,
     );
   }
 

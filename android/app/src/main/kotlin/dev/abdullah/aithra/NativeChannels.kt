@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import dev.abdullah.aithra.engine.ChatTurn
 import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.Embedder
+import dev.abdullah.aithra.engine.TurnImage
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
 import dev.abdullah.aithra.engine.ProcessMemory
@@ -28,6 +29,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
@@ -152,7 +154,7 @@ class NativeChannels(
             val (result, text) = pendingNote ?: return@registerForActivityResult
             pendingNote = null
             if (uri == null) {
-                result.success(OpResult(false, "The user did not choose a place to save it.").toMap())
+                result.success(OpResult(false, "The user did not choose a place to save it.", problem = "cancelled").toMap())
             } else {
                 onIo(result) {
                     activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
@@ -303,7 +305,8 @@ class NativeChannels(
                     ChatTurn(
                         role = it["role"] as String,
                         text = it["text"] as String,
-                        images = (it["images"] as List<ByteArray>?) ?: emptyList(),
+                        images = (it["images"] as List<ByteArray>).map(TurnImage::of) +
+                            (it["imageIds"] as List<String>).map { id -> TurnImage.stored(id) { db.image(it, thumb = false) } },
                         context = it["context"] as String,
                         toolCalls = (it["toolCalls"] as List<Map<String, Any?>>).map { c ->
                             ToolCallData(c["name"] as String, c["arguments"] as Map<String, Any?>)
@@ -362,7 +365,16 @@ class NativeChannels(
                 activity.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
                 result.success(null)
             }
-            "tool.intent" -> result.success(ToolIntents.start(activity, call.argument<Map<String, Any?>>("spec")!!).toMap())
+            "tool.intent" -> result.success(ToolIntents.start(activity, call.argument<Map<String, Any?>>("spec")!!))
+            "tool.resolve" -> result.success(ToolIntents.resolve(activity, call.argument<Map<String, Any?>>("spec")!!))
+            "tool.icon" -> onIo(result) {
+                try {
+                    png(activity.packageManager.getApplicationIcon(call.argument<String>("package")!!))
+                } catch (e: PackageManager.NameNotFoundException) {
+                    null
+                }
+            }
+            "tool.granted" -> result.success(deviceOps.hasPermission(call.argument<String>("permission")!!))
             "tool.device" -> {
                 val op = call.argument<String>("op")!!
                 val args = call.argument<Map<String, Any?>>("args")!!
@@ -395,11 +407,23 @@ class NativeChannels(
                 result.success(null)
             }
             "tool.providerCall" -> onIo(result) {
+                val callId = call.argument<Int>("callId")!!
                 toolProviders.call(
                     call.argument<String>("package")!!,
                     call.argument<String>("tool")!!,
                     call.argument<String>("arguments")!!,
-                )
+                ) { json ->
+                    val progress = JSONObject(json)
+                    events.send(
+                        mapOf(
+                            "type" to "toolProgress",
+                            "callId" to callId,
+                            "progress" to progress.getDouble("progress"),
+                            "total" to if (progress.has("total")) progress.getDouble("total") else null,
+                            "message" to if (progress.has("message")) progress.getString("message") else null,
+                        ),
+                    )
+                }
             }
 
             "app.visible" -> result.success(app.replies.visible)
@@ -489,6 +513,7 @@ class NativeChannels(
                 db.updateAction(call.argument<Number>("msgId")!!.toLong(), call.argument<Int>("ord")!!, call.argument<String>("data")!!)
             }
             "db.actions" -> onDb(result) { db.actions(call.argument<String>("convId")!!) }
+            "db.recentActions" -> onDb(result) { db.recentActions() }
             "db.image" -> onDb(result) { db.image(call.argument<String>("id")!!, call.argument<Boolean>("thumb")!!) }
             "db.search" -> onDb(result) { db.search(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }
             "db.searchText" -> onDb(result) { db.searchText(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }
@@ -514,10 +539,18 @@ class NativeChannels(
             "db.vectorStatus" -> onDb(result) { db.vectorStatus() }
             "embed.texts" -> onEmbed(result) {
                 val query = call.argument<Boolean>("query")!!
-                embedder.embed(
-                    call.argument<String>("modelPath")!!,
-                    call.argument<List<String>>("texts")!!.map { if (query) Embedder.query(it) else Embedder.document(it) },
-                )
+                val modelPath = call.argument<String>("modelPath")!!
+                val texts = call.argument<List<String>>("texts")!!
+                if (query && texts.size == 1) {
+                    listOf(embedder.embedQuery(modelPath, texts.single()))
+                } else {
+                    embedder.embed(modelPath, texts.map { if (query) Embedder.query(it) else Embedder.document(it) })
+                }
+            }
+            "embed.hold" -> onEmbed(result) { embedder.hold(call.argument<String>("modelPath")!!) }
+            "embed.unhold" -> {
+                embedder.unhold()
+                result.success(null)
             }
             "db.indexVectors" -> onEmbed(result) {
                 db.indexVectors(embedder, call.argument<String>("modelPath")!!, call.argument<Int>("limit")!!)

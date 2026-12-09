@@ -102,9 +102,9 @@ class SystemContext {
 
   final DateTime now;
 
-  /// The instructions for calling tools (see toolInstructions), when the
-  /// runtime has no native tool calling and tools are offered; empty
-  /// otherwise.
+  /// What the system message says about tools (see ToolOffer.instructions):
+  /// the text protocol's instructions, or beside native declarations the
+  /// line naming tools not declared this turn; empty otherwise.
   final String tools;
 
   /// Tools are offered this turn (natively or as [tools]): the model may act
@@ -208,13 +208,36 @@ int taskHeadroom(int contextTokens) => contextTokens ~/ 8;
 /// instructions never crowd out the conversation itself.
 int systemBudget(int contextTokens) => (contextTokens * 0.3).floor();
 
-/// Whether tool declarations costing [toolTokens] can be offered. They take
-/// from the conversation's room, not the instructions' share: they fit when
-/// the instructions at their full share, the declarations and the template
-/// [overhead] still leave the reply its headroom and room for a message.
-bool toolsFit(int contextTokens, {required int toolTokens, int overhead = 0}) =>
-    systemBudget(contextTokens) + toolTokens + overhead <
-    contextTokens - replyHeadroom(contextTokens);
+/// The tokens tools may take in a turn. They take from the conversation's
+/// room, not the instructions' share: what the instructions at their full
+/// share, the template [overhead], the reply's headroom and the user's
+/// newest [message] leave. Older turns give way to them as to any part of
+/// the prompt.
+int toolBudget(
+  int contextTokens, {
+  required int overhead,
+  required int message,
+}) =>
+    contextTokens -
+    replyHeadroom(contextTokens) -
+    systemBudget(contextTokens) -
+    overhead -
+    message;
+
+/// The bare system messages (without the optional parts) [chooseTier]
+/// measures, richest first; the smallest tier needs no measuring.
+List<String> tierPrompts(SystemContext context) {
+  final bare = SystemContext(
+    now: context.now,
+    spoken: context.spoken,
+    direct: context.direct,
+  );
+  // PromptTier.values runs from richest to smallest.
+  return [
+    for (final tier in PromptTier.values.take(PromptTier.values.length - 1))
+      buildSystemPrompt(bare.withTier(tier)),
+  ];
+}
 
 /// The richest built-in instruction whose bare system message (without the
 /// optional parts) costs at most [budget] tokens by [cost]; the smallest
@@ -224,16 +247,8 @@ Future<PromptTier> chooseTier(
   required int budget,
   required Future<int> Function(String text) cost,
 }) async {
-  final bare = SystemContext(
-    now: context.now,
-    spoken: context.spoken,
-    direct: context.direct,
-  );
-  // PromptTier.values runs from richest to smallest.
-  for (final tier in PromptTier.values.take(PromptTier.values.length - 1)) {
-    if (await cost(buildSystemPrompt(bare.withTier(tier))) <= budget) {
-      return tier;
-    }
+  for (final (i, prompt) in tierPrompts(context).indexed) {
+    if (await cost(prompt) <= budget) return PromptTier.values[i];
   }
   return PromptTier.values.last;
 }
@@ -281,7 +296,7 @@ String buildSystemPrompt(SystemContext context) {
     ..writeln(
       spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
     )
-    ..writeln('Today is ${now.year}-${_two(now.month)}-${_two(now.day)}.');
+    ..writeln(dateLine(now));
   b.writeln(canAct ? canActNote : cannotActNote);
   if (tools.isNotEmpty) b.writeln('\n$tools');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
@@ -312,6 +327,40 @@ String buildSystemPrompt(SystemContext context) {
 }
 
 String _two(int v) => v.toString().padLeft(2, '0');
+
+const _weekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+String _isoDay(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
+
+/// Today with its weekday and the date of each of the next seven days, so
+/// the model reads "Friday" or "next Monday" off a list instead of counting
+/// days from a bare date, which small models get wrong. It changes once a
+/// day, so the system message stays the same from turn to turn.
+String dateLine(DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final ahead = [
+    for (var i = 1; i <= 7; i++)
+      DateTime(today.year, today.month, today.day + i),
+  ];
+  return 'Today is ${_weekdays[today.weekday - 1]} ${_isoDay(today)}. '
+      'The next days: '
+      '${ahead.map((d) => '${_weekdays[d.weekday - 1]} ${_isoDay(d)}').join(', ')}.';
+}
+
+/// The time of day for the newest message, which goes with that turn (see
+/// EngineTurn.context) rather than in the system message, so the system
+/// message stays the same while the clock moves.
+String nowNote(DateTime now) =>
+    '(Now: ${_weekdays[now.weekday - 1]} ${_isoDay(now)} '
+    '${_two(now.hour)}:${_two(now.minute)}.)';
 
 /// Material for the newest user turn only: the profile lines picked for
 /// this message ([related]) and messages [recalled] from other chats.
@@ -353,14 +402,7 @@ Future<({String text, int tokens})> fitTurnContext({
 }) async {
   // Dropping more never costs more, so the fewest drops that fit is found
   // by halving instead of measuring every smaller block in turn.
-  String build(int drops) {
-    final fromRecalled = drops < recalled.length ? drops : recalled.length;
-    final fromRelated = drops - fromRecalled;
-    return buildTurnContext(
-      related: related.sublist(0, related.length - fromRelated),
-      recalled: recalled.sublist(0, recalled.length - fromRecalled),
-    );
-  }
+  String build(int drops) => _turnContextDropping(related, recalled, drops);
 
   Future<int> tokensOf(String text) async => text.isEmpty ? 0 : cost(text);
 
@@ -376,6 +418,33 @@ Future<({String text, int tokens})> fitTurnContext({
   }
   final text = build(lo);
   return (text: text, tokens: await tokensOf(text));
+}
+
+/// Every block [fitTurnContext] may measure for [related] and [recalled],
+/// so a caller with a tokenizer can count them in one request.
+List<String> turnContextCandidates({
+  required List<String> related,
+  required List<RecalledMessage> recalled,
+}) => [
+  for (var drops = 0; drops <= related.length + recalled.length; drops++)
+    if (_turnContextDropping(related, recalled, drops) case final t
+        when t.isNotEmpty)
+      t,
+];
+
+/// The turn context with [drops] lines left out from the end: recalled
+/// messages first, then profile lines.
+String _turnContextDropping(
+  List<String> related,
+  List<RecalledMessage> recalled,
+  int drops,
+) {
+  final fromRecalled = drops < recalled.length ? drops : recalled.length;
+  final fromRelated = drops - fromRecalled;
+  return buildTurnContext(
+    related: related.sublist(0, related.length - fromRelated),
+    recalled: recalled.sublist(0, recalled.length - fromRecalled),
+  );
 }
 
 /// Prompt tokens per UTF-8 byte when nothing has been measured: tokenizers

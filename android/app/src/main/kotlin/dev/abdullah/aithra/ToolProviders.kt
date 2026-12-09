@@ -36,6 +36,14 @@ object ProviderProtocol {
     /** Request with [KEY_NAME] and [KEY_ARGUMENTS] (a JSON object); the reply's [KEY_JSON] is `{"content":[{"type":"text","text":...}],"isError":false}`. */
     const val MSG_CALL_TOOL = 2
 
+    /**
+     * Protocol v2, sent by the provider while a [MSG_CALL_TOOL] is in flight and
+     * any number of times before its reply; it never completes the request.
+     * [KEY_JSON] is `{"progress": number, "total"?: number, "message"?: string}`
+     * (MCP's `notifications/progress`).
+     */
+    const val MSG_PROGRESS = 3
+
     const val KEY_JSON = "json"
     const val KEY_NAME = "name"
     const val KEY_ARGUMENTS = "arguments"
@@ -67,15 +75,17 @@ class ToolProviders(private val context: Context) {
     /** The installed provider apps as `package|updated`; what [discover] lists, without the icons. */
     fun packages(): List<String> = services().map { "${it.serviceInfo.packageName}|${updated(it.serviceInfo.packageName)}" }
 
-    fun listTools(pkg: String): String = request(pkg, ProviderProtocol.MSG_LIST_TOOLS, Bundle())
+    fun listTools(pkg: String): String = request(pkg, ProviderProtocol.MSG_LIST_TOOLS, Bundle(), null)
 
-    fun call(pkg: String, tool: String, argumentsJson: String): String = request(
+    /** [onProgress] gets each progress notification's JSON while the call runs; it runs on the provider thread. */
+    fun call(pkg: String, tool: String, argumentsJson: String, onProgress: (String) -> Unit): String = request(
         pkg,
         ProviderProtocol.MSG_CALL_TOOL,
         Bundle().apply {
             putString(ProviderProtocol.KEY_NAME, tool)
             putString(ProviderProtocol.KEY_ARGUMENTS, argumentsJson)
         },
+        onProgress,
     )
 
     private val inFlight = ConcurrentHashMap.newKeySet<CompletableFuture<String>>()
@@ -87,10 +97,11 @@ class ToolProviders(private val context: Context) {
 
     /**
      * One request over a fresh binding. It ends with the reply, or when the
-     * provider's process dies or refuses the binding, or on [cancelAll]; a
-     * provider that stays alive and silent is the user's to stop.
+     * provider's process dies or refuses the binding, or on [cancelAll]; progress
+     * messages do not end it. A provider that stays alive and silent is the
+     * user's to stop.
      */
-    private fun request(pkg: String, what: Int, data: Bundle): String {
+    private fun request(pkg: String, what: Int, data: Bundle, onProgress: ((String) -> Unit)?): String {
         val service = context.packageManager.queryIntentServices(Intent(ProviderProtocol.ACTION).setPackage(pkg), 0)
             .firstOrNull { it.serviceInfo.exported && it.serviceInfo.permission == ProviderProtocol.PERMISSION }
             ?: throw IllegalStateException("$pkg offers no tool service")
@@ -98,7 +109,9 @@ class ToolProviders(private val context: Context) {
         val result = CompletableFuture<String>()
         val handler = Handler(thread.looper) { message ->
             val json = message.data?.getString(ProviderProtocol.KEY_JSON)
-            if (json != null) {
+            if (json != null && message.what == ProviderProtocol.MSG_PROGRESS) {
+                onProgress?.invoke(json)
+            } else if (json != null) {
                 result.complete(json)
             } else {
                 result.completeExceptionally(IllegalStateException("$pkg answered without ${ProviderProtocol.KEY_JSON}"))
@@ -153,15 +166,16 @@ class ToolProviders(private val context: Context) {
             thread.quitSafely()
         }
     }
+}
 
-    private fun png(icon: android.graphics.drawable.Drawable): ByteArray {
-        val size = 96
-        val bitmap = (icon as? BitmapDrawable)?.bitmap?.let { Bitmap.createScaledBitmap(it, size, size, true) }
-            ?: Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also {
-                val canvas = android.graphics.Canvas(it)
-                icon.setBounds(0, 0, size, size)
-                icon.draw(canvas)
-            }
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-    }
+/** [icon] as a 96 px square PNG, the size the Dart side shows app icons at. */
+fun png(icon: android.graphics.drawable.Drawable): ByteArray {
+    val size = 96
+    val bitmap = (icon as? BitmapDrawable)?.bitmap?.let { Bitmap.createScaledBitmap(it, size, size, true) }
+        ?: Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also {
+            val canvas = android.graphics.Canvas(it)
+            icon.setBounds(0, 0, size, size)
+            icon.draw(canvas)
+        }
+    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 }

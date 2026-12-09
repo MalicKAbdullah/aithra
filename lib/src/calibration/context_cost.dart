@@ -12,7 +12,7 @@ class ContextCost {
     required this.modelId,
     required this.fileSize,
     required this.backendId,
-    required this.appBuild,
+    required this.runtimeVersion,
     required this.measuredAt,
     required this.lowTokens,
     required this.lowPeakBytes,
@@ -25,7 +25,7 @@ class ContextCost {
     modelId: j['modelId']! as String,
     fileSize: j['fileSize']! as int,
     backendId: j['backend']! as String,
-    appBuild: j['appBuild']! as int,
+    runtimeVersion: j['runtime']! as String,
     measuredAt: DateTime.fromMillisecondsSinceEpoch(j['measuredAt']! as int),
     lowTokens: j['lowTokens']! as int,
     lowPeakBytes: j['lowPeakBytes']! as int,
@@ -36,11 +36,12 @@ class ContextCost {
 
   final String modelId;
 
-  /// The model file, backend and app build it was measured with: a change
-  /// of any changes what a context costs.
+  /// The model file, backend and engine runtime version it was measured
+  /// with: a change of any changes what a context costs. An app update that
+  /// keeps all three keeps the measurement.
   final int fileSize;
   final String backendId;
-  final int appBuild;
+  final String runtimeVersion;
   final DateTime measuredAt;
 
   final int lowTokens;
@@ -74,17 +75,17 @@ class ContextCost {
   bool measures({
     required int fileSize,
     required String backendId,
-    required int appBuild,
+    required String runtimeVersion,
   }) =>
       this.fileSize == fileSize &&
       this.backendId == backendId &&
-      this.appBuild == appBuild;
+      this.runtimeVersion == runtimeVersion;
 
   Map<String, Object?> toJson() => {
     'modelId': modelId,
     'fileSize': fileSize,
     'backend': backendId,
-    'appBuild': appBuild,
+    'runtime': runtimeVersion,
     'measuredAt': measuredAt.millisecondsSinceEpoch,
     'lowTokens': lowTokens,
     'lowPeakBytes': lowPeakBytes,

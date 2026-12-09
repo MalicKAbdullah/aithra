@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'tool.dart';
 import 'tool_registry.dart';
 import 'tool_run.dart';
+import 'tool_selector.dart';
 
 /// The text protocol for runtimes without native tool calling (llama.cpp):
 /// a call is a fenced block, one per call, ending the reply:
@@ -14,8 +16,9 @@ import 'tool_run.dart';
 const String _open = '```tool';
 const String _close = '```';
 
-/// What the system prompt says about tools, from the registry.
-String toolInstructions(ToolRegistry registry) {
+/// What the system prompt says about tools: how to call one, the [offered]
+/// tools' signatures, and the [named] ones by name only.
+String toolInstructions(List<Tool> offered, List<String> named) {
   final b = StringBuffer()
     ..writeln('Tools')
     ..writeln(
@@ -27,16 +30,20 @@ String toolInstructions(ToolRegistry registry) {
     ..writeln('{"name":"set_timer","arguments":{"seconds":600}}')
     ..writeln(_close)
     ..writeln(
-      'The app runs the call (the user confirms actions on their phone) and '
+      'The app runs the call (some wait for the user to confirm) and '
       'answers in the next message as a "tool_result" block; then finish '
       'your answer in plain words. If it reports an error, fix the call '
       'or tell the user. Tools:',
     );
-  for (final t in registry.tools) {
-    b.writeln('- ${registry.signature(t)}: ${t.description}');
+  for (final t in offered) {
+    b.writeln(toolLine(t));
   }
+  if (named.isNotEmpty) b.writeln(catalogLine(named));
   return b.toString().trimRight();
 }
+
+/// One tool as the text protocol lists it.
+String toolLine(Tool t) => '- ${ToolRegistry.signature(t)}: ${t.description}';
 
 /// A tool call as written in a model reply.
 class RawCall {

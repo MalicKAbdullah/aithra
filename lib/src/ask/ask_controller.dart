@@ -17,6 +17,7 @@ import '../data/settings_store.dart';
 import '../data/vault.dart';
 import '../engine/engine_service.dart';
 import '../engine/run_metrics.dart';
+import '../models/catalog.dart';
 import '../models/model_manager.dart';
 import '../platform/native.dart';
 import '../services.dart';
@@ -136,7 +137,11 @@ class AskController extends ChangeNotifier {
     notifyListeners();
   }
 
-  late final ToolKit tools = ToolKit(native, _settings);
+  late final ToolKit tools = ToolKit(
+    native,
+    _settings,
+    embedder: () => _assistant.models.pathOf(embeddingModel),
+  );
 
   /// The settings, engine and assistant are loaded ([settings], [engine]
   /// and [assistant] can be read).

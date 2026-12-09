@@ -140,6 +140,15 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         buildList { while (c.moveToNext()) add(mapOf("msgId" to c.getLong(0), "ord" to c.getInt(1), "data" to openText(c.getBlob(2)))) }
     }
 
+    /** Every tool call of every conversation's live messages, newest message first: `data`, `created` (the message's, in ms), `convId`. */
+    fun recentActions(): List<Map<String, Any?>> = readableDatabase.rawQuery(
+        "SELECT a.data, m.created, m.conv_id FROM actions a JOIN messages m ON m.id = a.msg_id " +
+            "WHERE m.arch = 0 ORDER BY m.created DESC, a.msg_id DESC, a.ord",
+        null,
+    ).use { c ->
+        buildList { while (c.moveToNext()) add(mapOf("data" to openText(c.getBlob(0)), "created" to c.getLong(1), "convId" to c.getString(2))) }
+    }
+
     /**
      * Version 8: library folders, and per chat whether its replies also
      * search the library (off for existing chats).
@@ -937,14 +946,14 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
      */
     fun recall(embedder: TextEmbedder, modelPath: String, query: String, excludeConv: String?): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        val q = embedder.embedQuery(modelPath, query.trim())
         return rankAndLoad(embedder, modelPath, q, excludeConv)
     }
 
     /** Messages related to [query], best first, one per conversation. */
     fun searchMessages(embedder: TextEmbedder, modelPath: String, query: String): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        val q = embedder.embedQuery(modelPath, query.trim())
         return rankAndLoad(embedder, modelPath, q, null).distinctBy { it["convId"] }
     }
 

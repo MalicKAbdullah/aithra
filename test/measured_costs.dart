@@ -28,7 +28,7 @@ ContextCost emulatorCpu({int budgetBytes = emulatorBudgetBytes}) => ContextCost(
   modelId: 'gemma4-e2b',
   fileSize: 2588147712,
   backendId: 'cpu',
-  appBuild: 11,
+  runtimeVersion: '0.19.1',
   measuredAt: DateTime(2026, 12, 9),
   lowTokens: 4096,
   lowPeakBytes: emulatorLowPeakBytes,

@@ -61,19 +61,109 @@ bool _isIdent(int c) => _isIdentStart(c) || (c >= 0x30 && c <= 0x39);
 
 bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
 
-List<CodeToken> highlight(String code, String language) {
+List<CodeToken> highlight(String code, String language) =>
+    _highlight(code, language, from: 0, tokens: [], plain: '');
+
+/// Highlights code that grows by appending: a fence still streaming. Each
+/// call scans from the last line start the scan reached between tokens,
+/// since nothing before it can change, so a frame costs about the last
+/// line rather than the whole block. Equal to [highlight] of the same code.
+class IncrementalHighlight {
+  String _language = '';
+
+  /// The code up to [_resume], a line start reached between tokens.
+  String _settled = '';
+  int _resume = 0;
+
+  /// The tokens before [_resume], and the plain text right before it that
+  /// a following plain run joins.
+  List<CodeToken> _done = const [];
+  String _plain = '';
+
+  /// The settled part of the last [of]: the tokens of the whole lines
+  /// before the line still being written, without the line break that ends
+  /// them. The same list object until another line settles.
+  List<CodeToken> get settledLines => _settledLines;
+  List<CodeToken> _settledLines = const [];
+
+  /// The tokens after [settledLines] in the last [of]: the line being
+  /// written.
+  List<CodeToken> get lastLine => _lastLine;
+  List<CodeToken> _lastLine = const [];
+
+  List<CodeToken> of(String code, String language) {
+    if (language != _language || !code.startsWith(_settled)) {
+      _language = language;
+      _settled = '';
+      _resume = 0;
+      _done = const [];
+      _plain = '';
+      _settledLines = const [];
+    }
+    final tokens = [..._done];
+    var mark = (at: _resume, count: _done.length, plain: _plain);
+    _highlight(
+      code,
+      language,
+      from: _resume,
+      tokens: tokens,
+      plain: _plain,
+      lineStart: (at, count, plain) =>
+          mark = (at: at, count: count, plain: plain),
+    );
+    if (mark.at > _resume) {
+      _resume = mark.at;
+      _settled = code.substring(0, mark.at);
+      _done = tokens.sublist(0, mark.count);
+      _plain = mark.plain;
+      // A line start follows a line break, which is always plain text and
+      // so still pending there.
+      final rest = _plain.substring(0, _plain.length - 1);
+      _settledLines = [
+        ..._done,
+        if (rest.isNotEmpty) CodeToken(rest, TokenKind.plain),
+      ];
+    }
+    // The first token after the settled ones is the pending plain text,
+    // joined by any plain text that follows it.
+    final after = tokens.sublist(_done.length);
+    if (_plain.isNotEmpty) {
+      final first = after.first.text.substring(_plain.length);
+      if (first.isEmpty) {
+        after.removeAt(0);
+      } else {
+        after[0] = CodeToken(first, TokenKind.plain);
+      }
+    }
+    _lastLine = after;
+    return tokens;
+  }
+}
+
+/// Scans [code] from [from], which must be a position the scan reaches
+/// between tokens, adding to [tokens] with [plain] as the plain text
+/// pending before [from]. [lineStart] hears of every line start after
+/// [from] that the scan reaches between tokens: the position, how many
+/// tokens are final there and the plain text still pending.
+List<CodeToken> _highlight(
+  String code,
+  String language, {
+  required int from,
+  required List<CodeToken> tokens,
+  required String plain,
+  void Function(int at, int count, String plain)? lineStart,
+}) {
   final lang = language.toLowerCase();
   final known = lang.isNotEmpty;
   final hash = _hashComment.contains(lang) || !known;
   final slash = !_hashComment.contains(lang) && !_dashComment.contains(lang);
   final dash = _dashComment.contains(lang);
 
-  final tokens = <CodeToken>[];
-  final plain = StringBuffer();
+  final pending = StringBuffer(plain);
   void flushPlain() {
-    if (plain.isNotEmpty) {
-      tokens.add(CodeToken(plain.toString(), TokenKind.plain));
-      plain.clear();
+    if (pending.isNotEmpty) {
+      tokens.add(CodeToken(pending.toString(), TokenKind.plain));
+      pending.clear();
     }
   }
 
@@ -87,9 +177,12 @@ List<CodeToken> highlight(String code, String language) {
     return n < 0 ? code.length : n;
   }
 
-  var i = 0;
+  var i = from;
   final n = code.length;
   while (i < n) {
+    if (lineStart != null && i > from && code.codeUnitAt(i - 1) == 0x0A) {
+      lineStart(i, tokens.length, pending.toString());
+    }
     final c = code.codeUnitAt(i);
     final next = i + 1 < n ? code.codeUnitAt(i + 1) : 0;
     // Comments. An unknown language treats `#` as a comment only where a
@@ -158,12 +251,12 @@ List<CodeToken> highlight(String code, String language) {
       if (_keywords.contains(word)) {
         add(i, j, TokenKind.keyword);
       } else {
-        plain.write(word);
+        pending.write(word);
       }
       i = j;
       continue;
     }
-    plain.writeCharCode(c);
+    pending.writeCharCode(c);
     i++;
   }
   flushPlain();

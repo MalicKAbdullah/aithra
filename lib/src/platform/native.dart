@@ -14,6 +14,7 @@ class EngineTurn {
     this.context = '',
     this.toolCalls = const [],
     this.toolResults = const [],
+    this.imageIds = const [],
   ]);
 
   /// `system`, `user`, `model`, or `tool` (the results of a native model
@@ -21,6 +22,11 @@ class EngineTurn {
   final String role;
   final String text;
   final List<Uint8List> images;
+
+  /// Stored chat images (`db.image` ids), shown after [images]. Native code
+  /// reads and decrypts one only when the engine encodes this turn, which a
+  /// kept conversation does not do for turns it already holds.
+  final List<String> imageIds;
 
   /// Material retrieved for this turn only (recalled snippets), read in
   /// front of [text]. Per-turn material goes here rather than into the
@@ -39,6 +45,7 @@ class EngineTurn {
     'role': role,
     'text': text,
     'images': images,
+    'imageIds': imageIds,
     'context': context,
     'toolCalls': toolCalls,
     'toolResults': toolResults,
@@ -197,11 +204,28 @@ class NativeBridge {
 
   // -- Tools (see lib/src/tools and ToolIntents.kt, DeviceOps.kt) ----------
 
-  /// Starts the activity [spec] describes; `{ok, text}`.
+  /// Starts the activity [spec] describes: `launched` is `ok` (with the
+  /// `handler` app, `{package, label}`, unless Android asked the user to
+  /// choose), `none` (no app takes it) or `refused` (with `message`).
   Future<Map<String, Object?>> toolIntent(Map<String, Object?> spec) =>
       _map('tool.intent', {'spec': spec});
 
-  /// Runs device operation [op]; `{ok, text}`.
+  /// The app that would take [spec], `{package, label}`, or null when none
+  /// would or Android would ask the user to choose.
+  Future<Map<String, Object?>?> toolResolve(Map<String, Object?> spec) async =>
+      _optMap(
+        await _channel.invokeMethod<Object?>('tool.resolve', {'spec': spec}),
+      );
+
+  /// An installed app's launcher icon as PNG, or null when it has none.
+  Future<Uint8List?> toolIcon(String package) =>
+      _channel.invokeMethod<Uint8List>('tool.icon', {'package': package});
+
+  /// Whether [permission] is granted, without asking.
+  Future<bool> toolGranted(String permission) =>
+      _call<bool>('tool.granted', {'permission': permission});
+
+  /// Runs device operation [op]; `{ok, text, data, problem?}`.
   Future<Map<String, Object?>> toolDevice(
     String op,
     Map<String, Object?> args,
@@ -236,14 +260,17 @@ class NativeBridge {
       _call<String>('tool.providerTools', {'package': package});
 
   /// Calls [tool] of a provider with JSON [arguments]; the JSON result.
+  /// Its progress arrives as `toolProgress` events tagged [callId].
   Future<String> toolProviderCall(
     String package,
     String tool,
-    String arguments,
-  ) => _call<String>('tool.providerCall', {
+    String arguments, {
+    required int callId,
+  }) => _call<String>('tool.providerCall', {
     'package': package,
     'tool': tool,
     'arguments': arguments,
+    'callId': callId,
   });
 
   // -- Encrypted chat store (Android SQLite, see ChatDb.kt) ----------------
@@ -303,6 +330,11 @@ class NativeBridge {
   /// Every tool call of [convId]: `msgId`, `ord`, `data` (JSON).
   Future<List<Map<String, Object?>>> dbActions(String convId) =>
       _rows('db.actions', {'convId': convId});
+
+  /// Every tool call stored, newest first: `data` (JSON), `created` (ms)
+  /// and `convId`.
+  Future<List<Map<String, Object?>>> dbRecentActions() =>
+      _rows('db.recentActions', const {});
 
   Future<void> dbUpdateConversation(String id, Map<String, Object?> fields) =>
       _channel.invokeMethod('db.updateConversation', {
@@ -460,8 +492,19 @@ class NativeBridge {
     return m == null ? null : Calibration.fromMap(m);
   }
 
+  /// Loads the embedding model at [modelPath] and keeps it past its idle
+  /// release until [unholdEmbedder]; Android reclaiming memory still frees
+  /// it.
+  Future<void> holdEmbedder(String modelPath) =>
+      _channel.invokeMethod('embed.hold', {'modelPath': modelPath});
+
+  /// Lets the embedding model's idle release free it again.
+  Future<void> unholdEmbedder() => _channel.invokeMethod('embed.unhold');
+
   /// Unit vectors for [texts] from the embedding model at [modelPath],
-  /// embedded as search queries or as documents to be found.
+  /// embedded as search queries or as documents to be found. The latest
+  /// single query's vector is kept natively, so looking the same question
+  /// up again does not embed it again.
   Future<List<Float32List>> embed(
     String modelPath,
     List<String> texts, {

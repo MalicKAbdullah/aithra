@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../calibration/calibration.dart';
 import '../calibration/context_cost.dart';
+import '../tools/modes.dart';
 import 'prompt_shortcut.dart';
 import 'vault.dart';
 
@@ -43,16 +44,30 @@ class SettingsStore extends ChangeNotifier {
   /// call besides model downloads.
   bool checkForUpdates = true;
 
-  /// Whether the model is offered tools (Settings → Actions).
+  /// Whether the model is offered tools (Linked apps).
   bool actionsEnabled = true;
 
-  /// Names of tools the user switched off. Built-in tools are on until
-  /// listed here.
-  Set<String> disabledTools = {};
+  /// Built-in apps' actions run as soon as the model calls them, without a
+  /// tap on the card (see ModeChoices). Handing over to another app stays
+  /// honest: a call opens the dialer and a text opens Messages, where the
+  /// user still presses call or send.
+  bool autoRun = true;
 
-  /// Ids of third-party tool providers the user switched on; they are off
-  /// until listed here.
-  Set<String> enabledProviders = {};
+  /// The mode the user chose per linked app (ToolProvider.id); an app not
+  /// listed has its default.
+  Map<String, ActionMode> appModes = {};
+
+  /// The mode the user chose per action (Tool.name), over its app's.
+  Map<String, ActionMode> toolModes = {};
+
+  ModeChoices get modes =>
+      ModeChoices(autoRun: autoRun, apps: appModes, tools: toolModes);
+
+  /// The third-party apps the user switched on.
+  Set<String> get linkedProviders => {
+    for (final e in appModes.entries)
+      if (e.key.startsWith('ext:') && e.value != ActionMode.off) e.key,
+  };
 
   /// Voice mode shows what was heard and the reply; off, only the orb.
   bool voiceTranscript = true;
@@ -100,12 +115,10 @@ class SettingsStore extends ChangeNotifier {
     showSpeed = j['showSpeed'] as bool? ?? true;
     actionsEnabled = j['actionsEnabled'] as bool? ?? true;
     checkForUpdates = j['checkForUpdates'] as bool? ?? true;
-    disabledTools = {
-      ...(j['disabledTools'] as List? ?? const []).cast<String>(),
-    };
-    enabledProviders = {
-      ...(j['enabledProviders'] as List? ?? const []).cast<String>(),
-    };
+    autoRun = j['autoRun'] as bool? ?? true;
+    final (apps, tools) = readModes(j);
+    appModes = apps;
+    toolModes = tools;
     ttsLanguage = j['ttsLanguage'] as String?;
     ttsVoice = j['ttsVoice'] as String?;
     ttsRate = (j['ttsRate'] as num? ?? 1).toDouble();
@@ -120,7 +133,11 @@ class SettingsStore extends ChangeNotifier {
       calibrations[cal.modelId] = cal;
     }
     for (final c in (j['contextCosts'] as List? ?? const [])) {
-      final cost = ContextCost.fromJson(Map<String, Object?>.from(c as Map));
+      final stored = Map<String, Object?>.from(c as Map);
+      // A cost stored without its engine runtime version cannot be matched
+      // to the runtime that loads the model, so it is measured again.
+      if (!stored.containsKey('runtime')) continue;
+      final cost = ContextCost.fromJson(stored);
       contextCosts[cost.modelId] = cost;
     }
     for (final e in (j[_tokensPerByteKey] as Map? ?? const {}).entries) {
@@ -146,8 +163,9 @@ class SettingsStore extends ChangeNotifier {
       'showSpeed': showSpeed,
       'actionsEnabled': actionsEnabled,
       'checkForUpdates': checkForUpdates,
-      'disabledTools': disabledTools.toList(),
-      'enabledProviders': enabledProviders.toList(),
+      'autoRun': autoRun,
+      'appModes': {for (final e in appModes.entries) e.key: e.value.name},
+      'toolModes': {for (final e in toolModes.entries) e.key: e.value.name},
       'ttsLanguage': ttsLanguage,
       'ttsVoice': ttsVoice,
       'ttsRate': ttsRate,
@@ -182,4 +200,35 @@ class SettingsStore extends ChangeNotifier {
     calibrations[c.modelId] = c;
     return _save();
   }
+}
+
+/// The per-app and per-action modes stored in [j]. A store written as a
+/// per-tool off list (`disabledTools`) and a list of switched-on provider
+/// apps (`enabledProviders`) reads as the same choices: each listed tool
+/// Off, each listed app on and asking first.
+(Map<String, ActionMode>, Map<String, ActionMode>) readModes(
+  Map<String, Object?> j,
+) {
+  if (j['appModes'] case final Map apps) {
+    return (
+      {
+        for (final e in apps.entries)
+          e.key as String: ActionMode.values.byName(e.value as String),
+      },
+      {
+        for (final e in (j['toolModes']! as Map).entries)
+          e.key as String: ActionMode.values.byName(e.value as String),
+      },
+    );
+  }
+  return (
+    {
+      for (final id in (j['enabledProviders'] as List? ?? const []))
+        id as String: ActionMode.ask,
+    },
+    {
+      for (final name in (j['disabledTools'] as List? ?? const []))
+        name as String: ActionMode.off,
+    },
+  );
 }
