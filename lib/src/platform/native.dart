@@ -14,6 +14,7 @@ class EngineTurn {
     this.context = '',
     this.toolCalls = const [],
     this.toolResults = const [],
+    this.imageIds = const [],
   ]);
 
   /// `system`, `user`, `model`, or `tool` (the results of a native model
@@ -21,6 +22,11 @@ class EngineTurn {
   final String role;
   final String text;
   final List<Uint8List> images;
+
+  /// Stored chat images (`db.image` ids), shown after [images]. Native code
+  /// reads and decrypts one only when the engine encodes this turn, which a
+  /// kept conversation does not do for turns it already holds.
+  final List<String> imageIds;
 
   /// Material retrieved for this turn only (recalled snippets), read in
   /// front of [text]. Per-turn material goes here rather than into the
@@ -39,6 +45,7 @@ class EngineTurn {
     'role': role,
     'text': text,
     'images': images,
+    'imageIds': imageIds,
     'context': context,
     'toolCalls': toolCalls,
     'toolResults': toolResults,

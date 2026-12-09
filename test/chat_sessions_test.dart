@@ -390,6 +390,19 @@ class FakeNative extends NativeBridge with FakeReplies {
     messages.remove(id);
   }
 
+  /// Images stored by id, and every full image read back.
+  final Map<String, Uint8List> images = {};
+  final List<String> imageReads = [];
+
+  @override
+  Future<void> dbPutImage(String id, Uint8List jpeg) async => images[id] = jpeg;
+
+  @override
+  Future<Uint8List?> dbImage(String id, {required bool thumb}) async {
+    imageReads.add(id);
+    return images[id];
+  }
+
   @override
   Future<Map<String, Object?>> dbAddMessage({
     required String convId,
@@ -826,6 +839,41 @@ void main() {
       );
       expect(h.native.keptContext, [true, true]);
     });
+  });
+
+  group('photos', () {
+    test(
+      'the prompt names stored photos by id; their bytes stay native',
+      () async {
+        final h = await Harness.start();
+        final a = h.sessions.current;
+        unawaited(
+          a.send('What is this?', [
+            PendingImage(Uint8List.fromList([1, 2, 3])),
+          ]),
+        );
+        await h.settle();
+        h.native.finish('A cat.');
+        await h.settle();
+        unawaited(a.send('And its name?', const []));
+        await h.settle();
+        final turns = h.native.replies.single.$2;
+        final photo = h.native.images.keys.single;
+        expect(
+          [for (final t in turns) t.imageIds],
+          [
+            const <String>[],
+            [photo],
+            const <String>[],
+            const <String>[],
+          ],
+        );
+        expect(turns.every((t) => t.images.isEmpty), isTrue);
+        expect(h.native.imageReads, isEmpty);
+        h.native.finish('Tom.');
+        await h.settle();
+      },
+    );
   });
 
   group('token counts', () {

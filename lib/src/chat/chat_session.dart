@@ -764,14 +764,9 @@ class ChatSession extends ChangeNotifier {
       );
       final turns = <EngineTurn>[EngineTurn('system', plan.system)];
       for (final p in plan.messages) {
-        final images = <Uint8List>[];
-        if (p.imageCount > 0) {
-          final m = history.firstWhere((h) => h.seq == p.seq);
-          for (final id in m.imageIds) {
-            final bytes = await _native.dbImage(id, thumb: false);
-            if (bytes != null) images.add(bytes);
-          }
-        }
+        final imageIds = p.imageCount > 0
+            ? history.firstWhere((h) => h.seq == p.seq).imageIds
+            : const <String>[];
         final isTool = p.results.isNotEmpty;
         turns.add(
           EngineTurn(
@@ -781,7 +776,7 @@ class ChatSession extends ChangeNotifier {
                 ? 'user'
                 : 'model',
             isTool ? '' : p.text,
-            images,
+            const [],
             identical(p, newest) ? contextText : '',
             [
               for (final c in p.calls)
@@ -794,6 +789,7 @@ class ChatSession extends ChangeNotifier {
                   (r.isError ? 'error' : 'result'): r.modelResult,
                 },
             ],
+            imageIds,
           ),
         );
       }
@@ -856,6 +852,7 @@ class ChatSession extends ChangeNotifier {
           turns.every(
             (t) =>
                 t.images.isEmpty &&
+                t.imageIds.isEmpty &&
                 t.toolCalls.isEmpty &&
                 t.toolResults.isEmpty,
           )) {

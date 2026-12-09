@@ -10,7 +10,7 @@ package dev.abdullah.aithra.engine
 data class ChatTurn(
     val role: String,
     val text: String,
-    val images: List<ByteArray>,
+    val images: List<TurnImage>,
     val context: String = "",
     /** Calls a `model` turn made through native tool calling. */
     val toolCalls: List<ToolCallData> = emptyList(),
@@ -19,6 +19,27 @@ data class ChatTurn(
 ) {
     /** What the model reads for this turn. */
     val prompt: String get() = if (context.isEmpty()) text else "$context\n\n$text"
+}
+
+/**
+ * An image a turn shows the model. A stored chat image is named by [id]
+ * and read from the database only when an engine encodes the turn, which a
+ * kept conversation never does for turns it already processed; a stored
+ * image never changes under its id, so two of them match by id. Bytes sent
+ * with the request itself (a scanned page, a shared picture) match by
+ * content.
+ */
+class TurnImage private constructor(val id: String?, read: () -> ByteArray?) {
+    /** The image, or null when it is no longer stored. */
+    val bytes: ByteArray? by lazy(read)
+
+    fun sameAs(other: TurnImage): Boolean =
+        if (id != null || other.id != null) id == other.id else bytes.contentEquals(other.bytes)
+
+    companion object {
+        fun of(bytes: ByteArray) = TurnImage(null) { bytes }
+        fun stored(id: String, read: (String) -> ByteArray?) = TurnImage(id) { read(id) }
+    }
 }
 
 /**

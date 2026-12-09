@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import dev.abdullah.aithra.engine.ChatTurn
 import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.Embedder
+import dev.abdullah.aithra.engine.TurnImage
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
 import dev.abdullah.aithra.engine.ProcessMemory
@@ -304,7 +305,8 @@ class NativeChannels(
                     ChatTurn(
                         role = it["role"] as String,
                         text = it["text"] as String,
-                        images = (it["images"] as List<ByteArray>?) ?: emptyList(),
+                        images = (it["images"] as List<ByteArray>).map(TurnImage::of) +
+                            (it["imageIds"] as List<String>).map { id -> TurnImage.stored(id) { db.image(it, thumb = false) } },
                         context = it["context"] as String,
                         toolCalls = (it["toolCalls"] as List<Map<String, Any?>>).map { c ->
                             ToolCallData(c["name"] as String, c["arguments"] as Map<String, Any?>)
