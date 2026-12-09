@@ -291,10 +291,24 @@ class FakeNative extends NativeBridge with FakeReplies {
     });
   }
 
+  /// Whether the model has a tokenizer (llama.cpp): counts are about 0.3 a
+  /// byte, and every count request is recorded.
+  bool tokenizer = false;
+  final List<List<EngineTurn>> countRequests = [];
+
   @override
   Future<({List<int>? counts, int? overhead})> countTokens(
     List<EngineTurn> turns,
-  ) async => (counts: null, overhead: null);
+  ) async {
+    if (!tokenizer) return (counts: null, overhead: null);
+    countRequests.add(turns);
+    return (
+      counts: [
+        for (final t in turns) (utf8.encode(t.text).length * 0.3).ceil(),
+      ],
+      overhead: 12,
+    );
+  }
 
   @override
   Future<List<Map<String, Object?>>> listModelFiles() async => [
@@ -811,6 +825,41 @@ void main() {
         [firstSystem, 'First', 'One.', 'Second'],
       );
       expect(h.native.keptContext, [true, true]);
+    });
+  });
+
+  group('token counts', () {
+    test('a reply on a model with a tokenizer counts its prompt in one '
+        'engine request', () async {
+      final h = await Harness.start();
+      h.native.tokenizer = true;
+      final a = h.sessions.current;
+      for (final (ask, answer) in [
+        ('First question', 'First answer.'),
+        ('Second question', 'Second answer.'),
+      ]) {
+        unawaited(a.send(ask, const []));
+        await h.settle();
+        h.native.finish(answer);
+        await h.settle();
+      }
+      h.native.countRequests.clear();
+      unawaited(a.send('Third question', const []));
+      await h.settle();
+      final turns = h.native.replies.single.$2;
+      expect(h.native.countRequests, hasLength(1));
+      expect(
+        [for (final t in turns.skip(1)) t.text],
+        [
+          'First question',
+          'First answer.',
+          'Second question',
+          'Second answer.',
+          'Third question',
+        ],
+      );
+      h.native.finish('Third answer.');
+      await h.settle();
     });
   });
 

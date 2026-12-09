@@ -224,6 +224,21 @@ int toolBudget(
     overhead -
     message;
 
+/// The bare system messages (without the optional parts) [chooseTier]
+/// measures, richest first; the smallest tier needs no measuring.
+List<String> tierPrompts(SystemContext context) {
+  final bare = SystemContext(
+    now: context.now,
+    spoken: context.spoken,
+    direct: context.direct,
+  );
+  // PromptTier.values runs from richest to smallest.
+  return [
+    for (final tier in PromptTier.values.take(PromptTier.values.length - 1))
+      buildSystemPrompt(bare.withTier(tier)),
+  ];
+}
+
 /// The richest built-in instruction whose bare system message (without the
 /// optional parts) costs at most [budget] tokens by [cost]; the smallest
 /// tier when none does, since there is nothing smaller to give.
@@ -232,16 +247,8 @@ Future<PromptTier> chooseTier(
   required int budget,
   required Future<int> Function(String text) cost,
 }) async {
-  final bare = SystemContext(
-    now: context.now,
-    spoken: context.spoken,
-    direct: context.direct,
-  );
-  // PromptTier.values runs from richest to smallest.
-  for (final tier in PromptTier.values.take(PromptTier.values.length - 1)) {
-    if (await cost(buildSystemPrompt(bare.withTier(tier))) <= budget) {
-      return tier;
-    }
+  for (final (i, prompt) in tierPrompts(context).indexed) {
+    if (await cost(prompt) <= budget) return PromptTier.values[i];
   }
   return PromptTier.values.last;
 }
@@ -361,14 +368,7 @@ Future<({String text, int tokens})> fitTurnContext({
 }) async {
   // Dropping more never costs more, so the fewest drops that fit is found
   // by halving instead of measuring every smaller block in turn.
-  String build(int drops) {
-    final fromRecalled = drops < recalled.length ? drops : recalled.length;
-    final fromRelated = drops - fromRecalled;
-    return buildTurnContext(
-      related: related.sublist(0, related.length - fromRelated),
-      recalled: recalled.sublist(0, recalled.length - fromRecalled),
-    );
-  }
+  String build(int drops) => _turnContextDropping(related, recalled, drops);
 
   Future<int> tokensOf(String text) async => text.isEmpty ? 0 : cost(text);
 
@@ -384,6 +384,33 @@ Future<({String text, int tokens})> fitTurnContext({
   }
   final text = build(lo);
   return (text: text, tokens: await tokensOf(text));
+}
+
+/// Every block [fitTurnContext] may measure for [related] and [recalled],
+/// so a caller with a tokenizer can count them in one request.
+List<String> turnContextCandidates({
+  required List<String> related,
+  required List<RecalledMessage> recalled,
+}) => [
+  for (var drops = 0; drops <= related.length + recalled.length; drops++)
+    if (_turnContextDropping(related, recalled, drops) case final t
+        when t.isNotEmpty)
+      t,
+];
+
+/// The turn context with [drops] lines left out from the end: recalled
+/// messages first, then profile lines.
+String _turnContextDropping(
+  List<String> related,
+  List<RecalledMessage> recalled,
+  int drops,
+) {
+  final fromRecalled = drops < recalled.length ? drops : recalled.length;
+  final fromRelated = drops - fromRecalled;
+  return buildTurnContext(
+    related: related.sublist(0, related.length - fromRelated),
+    recalled: recalled.sublist(0, recalled.length - fromRecalled),
+  );
 }
 
 /// Prompt tokens per UTF-8 byte when nothing has been measured: tokenizers
