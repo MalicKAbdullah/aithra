@@ -36,6 +36,17 @@ class _Engine extends NativeBridge with FakeReplies {
     : super(channel: const MethodChannel('fake'), events: const Stream.empty());
 
   final List<int> loads = [];
+  final List<String> embedderHolds = [];
+
+  /// Whether the embedding model is on the phone.
+  bool embedder = false;
+
+  @override
+  Future<void> holdEmbedder(String modelPath) async =>
+      embedderHolds.add('hold $modelPath');
+
+  @override
+  Future<void> unholdEmbedder() async => embedderHolds.add('unhold');
   final List<(int, Completer<Map<String, Object?>>)> probes = [];
   DateTime? killedAt;
 
@@ -56,6 +67,12 @@ class _Engine extends NativeBridge with FakeReplies {
 
   @override
   Future<List<Map<String, Object?>>> listModelFiles() async => [
+    if (embedder)
+      {
+        'path': '/models/${embeddingModel.fileName}',
+        'name': embeddingModel.fileName,
+        'size': embeddingModel.sizeBytes,
+      },
     {
       'path': '/models/${_e2b.fileName}',
       'name': _e2b.fileName,
@@ -145,8 +162,10 @@ Future<void> _settle() async {
   }
 }
 
-Future<(Assistant, _Engine, SettingsStore)> _start() async {
-  final native = _Engine();
+Future<(Assistant, _Engine, SettingsStore)> _start({
+  bool embedder = false,
+}) async {
+  final native = _Engine()..embedder = embedder;
   final settings = SettingsStore(_MemVault())
     ..selectedModelId = _e2b.id
     ..calibrations[_e2b.id] = Calibration(
@@ -257,6 +276,31 @@ void main() {
       expect(native.probes, hasLength(1));
     },
   );
+
+  group('the embedding model while a message is written', () {
+    test('is held once and let go once', () async {
+      final (assistant, native, _) = await _start(embedder: true);
+      assistant
+        ..holdEmbedder()
+        ..holdEmbedder()
+        ..unholdEmbedder()
+        ..unholdEmbedder();
+      await _settle();
+      expect(native.embedderHolds, [
+        'hold /models/${embeddingModel.fileName}',
+        'unhold',
+      ]);
+    });
+
+    test('is not asked for when it is not on the phone', () async {
+      final (assistant, native, _) = await _start();
+      assistant
+        ..holdEmbedder()
+        ..unholdEmbedder();
+      await _settle();
+      expect(native.embedderHolds, isEmpty);
+    });
+  });
 
   test('a stored cost without its runtime version is not loaded', () async {
     final vault = _MemVault();

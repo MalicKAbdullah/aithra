@@ -74,6 +74,7 @@ class Composer extends StatefulWidget {
     required this.onSend,
     required this.onStop,
     required this.onFocus,
+    required this.onBlur,
     super.key,
   });
 
@@ -89,6 +90,9 @@ class Composer extends StatefulWidget {
   final VoidCallback onSend;
   final VoidCallback onStop;
   final VoidCallback onFocus;
+
+  /// The message box lost focus, or left the screen while it had it.
+  final VoidCallback onBlur;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -125,12 +129,17 @@ class _ComposerState extends State<Composer>
   }
 
   void _onFocusChange() {
-    if (_c.focus.hasFocus) widget.onFocus();
+    if (_c.focus.hasFocus) {
+      widget.onFocus();
+    } else {
+      widget.onBlur();
+    }
   }
 
   @override
   void dispose() {
     _c.focus.removeListener(_onFocusChange);
+    if (_c.focus.hasFocus) widget.onBlur();
     _dictation.dispose();
     _mode.dispose();
     super.dispose();

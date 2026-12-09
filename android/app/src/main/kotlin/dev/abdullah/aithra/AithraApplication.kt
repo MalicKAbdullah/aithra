@@ -132,6 +132,9 @@ class AithraApplication : Application() {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             engineHost.release()
+            // A model held for the composer would otherwise stay loaded
+            // while the app is in the background.
+            embedder.releaseNow()
         }
     }
 

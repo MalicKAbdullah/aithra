@@ -485,8 +485,19 @@ class NativeBridge {
     return m == null ? null : Calibration.fromMap(m);
   }
 
+  /// Loads the embedding model at [modelPath] and keeps it past its idle
+  /// release until [unholdEmbedder]; Android reclaiming memory still frees
+  /// it.
+  Future<void> holdEmbedder(String modelPath) =>
+      _channel.invokeMethod('embed.hold', {'modelPath': modelPath});
+
+  /// Lets the embedding model's idle release free it again.
+  Future<void> unholdEmbedder() => _channel.invokeMethod('embed.unhold');
+
   /// Unit vectors for [texts] from the embedding model at [modelPath],
-  /// embedded as search queries or as documents to be found.
+  /// embedded as search queries or as documents to be found. The latest
+  /// single query's vector is kept natively, so looking the same question
+  /// up again does not embed it again.
   Future<List<Float32List>> embed(
     String modelPath,
     List<String> texts, {

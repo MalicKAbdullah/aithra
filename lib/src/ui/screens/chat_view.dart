@@ -278,7 +278,11 @@ class _ChatViewState extends State<ChatView> {
                     }
                   },
                   onStop: _session.stop,
-                  onFocus: s.assistant.warmUp,
+                  onFocus: () {
+                    s.assistant.warmUp();
+                    s.assistant.holdEmbedder();
+                  },
+                  onBlur: s.assistant.unholdEmbedder,
                 ),
               ),
             ),

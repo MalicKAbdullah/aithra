@@ -360,6 +360,27 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  bool _embedderHeld = false;
+
+  /// Keeps the embedding model loaded while the user writes a message, so
+  /// the reply's lookups (recall, memories, tools, documents) do not wait
+  /// for it to load. Without the model on the phone there is nothing to
+  /// hold.
+  void holdEmbedder() {
+    final path = models.pathOf(embeddingModel);
+    if (path == null || _embedderHeld) return;
+    _embedderHeld = true;
+    // A model that cannot load reports it when a lookup uses it.
+    unawaited(engine.native.holdEmbedder(path).then((_) {}, onError: (_) {}));
+  }
+
+  /// Ends [holdEmbedder]: the model is freed after its idle time.
+  void unholdEmbedder() {
+    if (!_embedderHeld) return;
+    _embedderHeld = false;
+    unawaited(engine.native.unholdEmbedder());
+  }
+
   Future<void> select(ModelSpec spec) async {
     await settings.update((s) => s.selectedModelId = spec.id);
     if (calibrationFor(spec) == null) {

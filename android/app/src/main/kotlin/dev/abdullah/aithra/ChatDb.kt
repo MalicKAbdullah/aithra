@@ -946,14 +946,14 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
      */
     fun recall(embedder: TextEmbedder, modelPath: String, query: String, excludeConv: String?): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        val q = embedder.embedQuery(modelPath, query.trim())
         return rankAndLoad(embedder, modelPath, q, excludeConv)
     }
 
     /** Messages related to [query], best first, one per conversation. */
     fun searchMessages(embedder: TextEmbedder, modelPath: String, query: String): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        val q = embedder.embedQuery(modelPath, query.trim())
         return rankAndLoad(embedder, modelPath, q, null).distinctBy { it["convId"] }
     }
 

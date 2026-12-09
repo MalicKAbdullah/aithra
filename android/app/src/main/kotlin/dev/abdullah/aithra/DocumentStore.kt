@@ -465,7 +465,7 @@ class DocumentStore(private val chat: ChatDb) {
 
     /** Passage keys (`doc#ord`) by cosine similarity to [query], best first. */
     private fun semanticRank(embedder: TextEmbedder, modelPath: String, scope: Scope, query: String): List<String> {
-        val q = embedder.embed(modelPath, listOf(Embedder.query(query.trim()))).single()
+        val q = embedder.embedQuery(modelPath, query.trim())
         return readable.rawQuery(
             "SELECT doc_id, ord, vec FROM doc_chunks WHERE doc_id ${scope.clause} AND vec IS NOT NULL",
             scope.args.toTypedArray(),

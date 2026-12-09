@@ -537,10 +537,18 @@ class NativeChannels(
             "db.vectorStatus" -> onDb(result) { db.vectorStatus() }
             "embed.texts" -> onEmbed(result) {
                 val query = call.argument<Boolean>("query")!!
-                embedder.embed(
-                    call.argument<String>("modelPath")!!,
-                    call.argument<List<String>>("texts")!!.map { if (query) Embedder.query(it) else Embedder.document(it) },
-                )
+                val modelPath = call.argument<String>("modelPath")!!
+                val texts = call.argument<List<String>>("texts")!!
+                if (query && texts.size == 1) {
+                    listOf(embedder.embedQuery(modelPath, texts.single()))
+                } else {
+                    embedder.embed(modelPath, texts.map { if (query) Embedder.query(it) else Embedder.document(it) })
+                }
+            }
+            "embed.hold" -> onEmbed(result) { embedder.hold(call.argument<String>("modelPath")!!) }
+            "embed.unhold" -> {
+                embedder.unhold()
+                result.success(null)
             }
             "db.indexVectors" -> onEmbed(result) {
                 db.indexVectors(embedder, call.argument<String>("modelPath")!!, call.argument<Int>("limit")!!)
