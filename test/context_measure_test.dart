@@ -29,11 +29,15 @@ class _MemVault extends Vault {
 
 ModelSpec get _e2b => catalog.firstWhere((m) => m.id == 'gemma4-e2b');
 
-/// An engine whose context probes (one-token runs) end only when the test
-/// says so, and that records every load's context.
+/// An engine whose context probes end only when the test says so, with the
+/// answer it gives, and that records every load's context.
 class _Engine extends NativeBridge with FakeReplies {
-  _Engine()
-    : super(channel: const MethodChannel('fake'), events: const Stream.empty());
+  _Engine() : this._(StreamController<Object?>.broadcast(sync: true));
+
+  _Engine._(this._events)
+    : super(channel: const MethodChannel('fake'), events: _events.stream);
+
+  final StreamController<Object?> _events;
 
   final List<int> loads = [];
   final List<String> embedderHolds = [];
@@ -136,13 +140,18 @@ class _Engine extends NativeBridge with FakeReplies {
     return done.future;
   }
 
-  /// Ends the oldest running probe.
-  void finishProbe() => probes.removeAt(0).$2.complete({
-    'toolCalls': const <Object?>[],
-    'cancelled': false,
-    'stopped': false,
-    'peakOwnedMb': 1100.0,
-  });
+  /// Ends the oldest running probe with [answer].
+  void finishProbe([String answer = '1874']) {
+    final (id, done) = probes.removeAt(0);
+    _events.add({'type': 'token', 'requestId': id, 'text': answer});
+    done.complete({
+      'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
+      'cancelled': false,
+      'stopped': false,
+      'peakOwnedMb': 1100.0,
+    });
+  }
 
   @override
   Future<void> cancel(int requestId) async {
@@ -150,6 +159,7 @@ class _Engine extends NativeBridge with FakeReplies {
     if (i < 0) return;
     probes.removeAt(i).$2.complete({
       'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
       'cancelled': true,
       'stopped': false,
     });
@@ -196,6 +206,7 @@ ContextCost _cost({required String runtime, DateTime? at}) => ContextCost(
   highTokens: 16384,
   highPeakBytes: 1500 * 1024 * 1024,
   budgetBytes: 3000 * 1024 * 1024,
+  checkedLimit: 32768,
 );
 
 void main() {
@@ -213,7 +224,8 @@ void main() {
     },
   );
 
-  test('warm-up measures, then loads at the measured size', () async {
+  test('warm-up measures, checks the answer at the chosen size and keeps '
+      'it loaded', () async {
     final (assistant, native, settings) = await _start();
     assistant.warmUp();
     await _settle();
@@ -221,9 +233,44 @@ void main() {
     await _settle();
     native.finishProbe();
     await _settle();
+    native.finishProbe();
+    await _settle();
     final cost = settings.contextCosts[_e2b.id]!;
     expect(cost.runtimeVersion, '0.19.1');
-    expect(native.loads.last, cost.contextTokens(limit: 32768));
+    final chosen = cost.contextTokens(limit: 32768);
+    // The size checked stays loaded for the first reply.
+    expect(native.loads.last, chosen);
+    expect(native.probes, isEmpty);
+  });
+
+  test('a backend that answers wrongly at the chosen size is not used: '
+      'another is picked and measured', () async {
+    final (assistant, native, settings) = await _start();
+    BackendResult tried(String id) => BackendResult(
+      backendId: id,
+      answers: const ['42', 'Paris', '72'],
+      lengthAnswer: '1874',
+    );
+    settings.calibrations[_e2b.id] = Calibration(
+      modelId: _e2b.id,
+      fileSize: _e2b.sizeBytes,
+      chosenBackend: 'gpu',
+      finishedAt: DateTime(2026),
+      results: [tried('gpu'), tried('cpu')],
+    );
+    assistant.warmUp();
+    await _settle();
+    native.finishProbe();
+    await _settle();
+    native.finishProbe();
+    await _settle();
+    native.finishProbe('You reveling 2-19-09');
+    await _settle();
+    expect(settings.contextCosts, isEmpty);
+    final calibration = settings.calibrations[_e2b.id]!;
+    expect(calibration.chosenBackend, 'cpu');
+    expect(assistant.backendFor(_e2b)!.id, calibration.chosenBackend);
+    expect(native.probes, hasLength(1));
   });
 
   test('a reply cancels a measurement in progress and keeps nothing', () async {

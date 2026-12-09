@@ -351,6 +351,18 @@ class NativeChannels(
                 }
                 onEngine(result) { engineHost.countTokens(turns) }
             }
+            "engine.prepareOpening" -> onEngine(result) {
+                engineHost.prepareOpening(
+                    ChatTurn(role = "system", text = call.argument<String>("system")!!, images = emptyList()),
+                    Sampling(
+                        temperature = call.argument<Double>("temperature")!!.toFloat(),
+                        topK = call.argument<Int>("topK")!!,
+                        topP = call.argument<Double>("topP")!!.toFloat(),
+                    ),
+                    call.argument<String>("tools"),
+                )
+                null
+            }
             "engine.cancel" -> {
                 engineHost.cancel(nativeId(call.argument<Int>("requestId")!!))
                 result.success(null)

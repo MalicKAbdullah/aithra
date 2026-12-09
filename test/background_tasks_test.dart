@@ -63,6 +63,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
 
   void finish({bool cancelled = false}) => _running?.complete({
     'toolCalls': const <Object?>[],
+    'unreadableCalls': const <Object?>[],
     'cancelled': cancelled,
     'stopped': false,
   });

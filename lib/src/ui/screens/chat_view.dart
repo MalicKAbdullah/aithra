@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../assistant.dart';
 
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/foundation.dart';
@@ -58,6 +59,10 @@ class _ChatViewState extends State<ChatView> {
 
   ChatSession get _session => widget.session;
 
+  late final Assistant _assistant;
+
+  void _prepareOpening() => unawaited(_session.prepareOpening());
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +80,10 @@ class _ChatViewState extends State<ChatView> {
       if (_scroll.position.extentAfter < 800) _session.loadMore();
     });
     _quickActions = context.services.quickActions..addListener(_onQuickAction);
+    // A new chat's opening is processed while the user writes its first
+    // message (ChatSession.prepareOpening).
+    _assistant = context.services.assistant..warm.addListener(_prepareOpening);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _prepareOpening());
     WidgetsBinding.instance.addPostFrameCallback((_) => _onQuickAction());
     // A session still held for its reply already has its messages and the
     // reader's place in them is the newest end.
@@ -185,6 +194,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _assistant.warm.removeListener(_prepareOpening);
     _quickActions.removeListener(_onQuickAction);
     _session.removeListener(_takeReveal);
     _session.finding.removeListener(_findToggled);

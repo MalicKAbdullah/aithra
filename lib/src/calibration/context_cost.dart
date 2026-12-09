@@ -19,6 +19,7 @@ class ContextCost {
     required this.highTokens,
     required this.highPeakBytes,
     required this.budgetBytes,
+    required this.checkedLimit,
   });
 
   factory ContextCost.fromJson(Map<String, Object?> j) => ContextCost(
@@ -32,6 +33,7 @@ class ContextCost {
     highTokens: j['highTokens']! as int,
     highPeakBytes: j['highPeakBytes']! as int,
     budgetBytes: j['budgetBytes']! as int,
+    checkedLimit: j['checkedLimit']! as int,
   );
 
   final String modelId;
@@ -55,6 +57,11 @@ class ContextCost {
   /// ProcessMemory.budget).
   final int budgetBytes;
 
+  /// The file's context limit when it was measured: the model's output was
+  /// checked at the context chosen under it, and a larger limit would
+  /// choose a size whose output nobody checked.
+  final int checkedLimit;
+
   /// What one more token of context costs; null when only one size could be
   /// tried.
   double? get bytesPerToken => highTokens == lowTokens
@@ -62,14 +69,15 @@ class ContextCost {
       : (highPeakBytes - lowPeakBytes) / (highTokens - lowTokens);
 
   /// The context the model loads with on this phone: the largest whose
-  /// predicted peak fits [budgetBytes], held to the file's [limit].
+  /// predicted peak fits [budgetBytes], held to the file's [limit] and to
+  /// [checkedLimit].
   int contextTokens({required int limit}) => chooseContext(
     lowTokens: lowTokens,
     lowPeakBytes: lowPeakBytes,
     highTokens: highTokens,
     highPeakBytes: highPeakBytes,
     budgetBytes: budgetBytes,
-    limit: limit,
+    limit: limit < checkedLimit ? limit : checkedLimit,
   );
 
   bool measures({
@@ -92,6 +100,7 @@ class ContextCost {
     'highTokens': highTokens,
     'highPeakBytes': highPeakBytes,
     'budgetBytes': budgetBytes,
+    'checkedLimit': checkedLimit,
   };
 }
 

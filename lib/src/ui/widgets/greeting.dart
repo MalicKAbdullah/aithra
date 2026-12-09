@@ -61,6 +61,19 @@ class _GreetingState extends State<Greeting>
   @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
+    // With the keyboard up the space left can be shorter than the greeting
+    // and its shortcuts; it then scrolls instead of overflowing.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: _placed(c),
+        ),
+      ),
+    );
+  }
+
+  Widget _placed(SuiteColors c) {
     return Align(
       alignment: const Alignment(0, -0.2),
       child: FadeTransition(

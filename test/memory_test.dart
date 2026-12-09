@@ -112,6 +112,7 @@ class FakeModel extends NativeBridge with FakeReplies {
     });
     return {
       'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
       'cancelled': false,
       'stopped': false,
     };

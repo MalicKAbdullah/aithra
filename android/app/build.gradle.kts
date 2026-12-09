@@ -23,7 +23,7 @@ val appAbi = providers.gradleProperty("aithraAbi").orElse("arm64-v8a").get()
 // The engine runtimes, named once: the dependency and the llama.cpp source
 // use them, and the app reports them so a context measured on one runtime
 // version is measured again on another.
-val liteRtLmVersion = "0.19.1"
+val liteRtLmVersion = "0.20.1"
 val llamaCppTag = "b11935"
 
 android {

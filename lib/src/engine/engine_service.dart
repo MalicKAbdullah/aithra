@@ -32,6 +32,10 @@ class Generation {
   /// set when [done] completes.
   List<Map<String, Object?>> toolCalls = const [];
 
+  /// Calls the model wrote that the engine could not parse, as written;
+  /// they are not in the reply's text.
+  List<String> unreadableCalls = const [];
+
   /// Stops this reply whether it is still queued, in prefill or decoding.
   Future<void> cancel() {
     _cancelRequested = true;
@@ -349,6 +353,9 @@ class EngineService extends ChangeNotifier {
           for (final c in m['toolCalls']! as List)
             Map<String, Object?>.from(c! as Map),
         ];
+        generation.unreadableCalls = [
+          for (final c in m['unreadableCalls']! as List) c! as String,
+        ];
 
         return lastRun.value = RunMetrics.fromMap(m);
       } finally {
@@ -370,6 +377,21 @@ class EngineService extends ChangeNotifier {
   Future<({List<int>? counts, int? overhead})> countTokens(
     List<EngineTurn> turns,
   ) => _exclusive(() => _native.countTokens(turns));
+
+  /// Processes [system] and the declared [tools] as a new chat's first
+  /// reply will send them, under the sampling replies use, so that reply
+  /// prefills only its message. It takes the engine as long as the prompt
+  /// takes to prefill, and cannot be stopped: call it only while idle.
+  Future<void> prepareOpening(String system, {required String? tools}) =>
+      _exclusive(
+        () => _native.prepareOpening(
+          system: system,
+          temperature: _sampling.temperature,
+          topK: _sampling.topK,
+          topP: _sampling.topP,
+          tools: tools,
+        ),
+      );
 
   /// Gives way to foreground work: queued background generations are
   /// dropped and a running one is cancelled, so the user never waits on

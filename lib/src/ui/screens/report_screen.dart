@@ -34,14 +34,15 @@ class ReportScreen extends StatelessWidget {
     super.key,
   });
 
-  /// Shown on launch when the previous run ended in a crash.
+  /// Shown on launch when the previous run recorded an error: a crash, or
+  /// one the app carried on through.
   factory ReportScreen.lastCrash({
     required NativeBridge native,
     required String report,
     required VoidCallback onContinue,
   }) => ReportScreen(
     native: native,
-    title: 'Aithra closed unexpectedly last time',
+    title: 'Aithra ran into a problem last time',
     message:
         'This report stays on your phone. Copy or share it to help fix the '
         'problem; it holds technical details, not your chats.',
@@ -91,53 +92,67 @@ class ReportScreen extends StatelessWidget {
             AppSpacing.gutter,
             AppSpacing.lg,
           ),
+          // The report scrolls with the heading, and the buttons stay below
+          // it, so the screen fits any height: landscape, split screen or
+          // large text.
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.accentContainer,
-                    borderRadius: BorderRadius.circular(64 * 0.28),
-                  ),
-                  child: SizedBox.square(
-                    dimension: 64,
-                    child: Icon(
-                      Icons.report_gmailerrorred_rounded,
-                      size: 30,
-                      color: c.accent,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              Text(
-                title,
-                style: AithraType.display.copyWith(color: c.textPrimary),
-              ),
-              const SizedBox(height: AppSpacing.smd),
-              Text(
-                message,
-                style: AithraType.body.copyWith(color: c.textSecondary),
-              ),
-              const SizedBox(height: AppSpacing.lg),
               Expanded(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-                    border: Border.all(color: c.border),
-                  ),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    child: SelectableText(
-                      report,
-                      style: AithraType.code.copyWith(
-                        color: c.textPrimary,
-                        fontSize: 11.5,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: c.accentContainer,
+                            borderRadius: BorderRadius.circular(64 * 0.28),
+                          ),
+                          child: SizedBox.square(
+                            dimension: 64,
+                            child: Icon(
+                              Icons.report_gmailerrorred_rounded,
+                              size: 30,
+                              color: c.accent,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: AppSpacing.lg),
+                      Text(
+                        title,
+                        style: AithraType.display.copyWith(
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.smd),
+                      Text(
+                        message,
+                        style: AithraType.body.copyWith(color: c.textSecondary),
+                      ),
+                      const SizedBox(height: AppSpacing.lg),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusLg,
+                          ),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          child: SelectableText(
+                            report,
+                            style: AithraType.code.copyWith(
+                              color: c.textPrimary,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

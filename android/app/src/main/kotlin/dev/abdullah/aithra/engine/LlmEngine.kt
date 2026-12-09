@@ -105,6 +105,12 @@ data class GenerateStats(
     val reusedTokens: Int? = null,
     /** Calls the model made instead of, or after, its text (native tool calling). */
     val toolCalls: List<ToolCallData> = emptyList(),
+    /**
+     * Calls the model wrote that the engine could not parse, as written:
+     * the engine hands such a call back as reply text, which is not the
+     * reply's.
+     */
+    val unreadableCalls: List<String> = emptyList(),
 ) {
     companion object {
         /** A request cancelled before the engine started on it. */
@@ -123,6 +129,7 @@ data class GenerateStats(
         "contextFull" to contextFull,
         "reusedTokens" to reusedTokens,
         "toolCalls" to toolCalls.map { mapOf("name" to it.name, "arguments" to it.arguments) },
+        "unreadableCalls" to unreadableCalls,
     )
 }
 
@@ -155,4 +162,12 @@ interface LlmEngine : AutoCloseable {
 
     /** Tokens a prompt costs beyond its turns; null when [countTurns] is. */
     val promptOverhead: Int?
+
+    /**
+     * Processes the opening a new chat's first reply will send, its
+     * [system] turn and declared [tools] under [sampling], ahead of that
+     * reply, so the reply prefills only its own message. A runtime that
+     * cannot hold a processed opening does nothing.
+     */
+    fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {}
 }

@@ -56,6 +56,25 @@ class RawCall {
   final String? error;
 }
 
+/// A call the engine could not parse, [written] as the model wrote it
+/// (`<|tool_call>call:name{…}`), whose error tells the model to write it
+/// again.
+RawCall unreadableCall(String written) {
+  const head = '<|tool_call>call:';
+  final open = written.indexOf('{');
+  final name = written.startsWith(head) && open > head.length
+      ? written.substring(head.length, open)
+      : '';
+  return RawCall(
+    name,
+    null,
+    error:
+        'This call could not be read: $written\n'
+        'Call the tool again, with every string argument a complete quoted '
+        'value.',
+  );
+}
+
 class ParsedReply {
   const ParsedReply(this.text, this.calls);
 

@@ -51,6 +51,17 @@ class LiteRtEngine(
     @Volatile private var active: Conversation? = null
     private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val kept = ConversationCache<Conversation>()
+
+    /**
+     * A new chat's opening, processed ahead of its first reply
+     * ([prepareOpening]). One chat takes it: its sampler's seed is fixed
+     * when it opens, so a copy would give every chat the same seed. The
+     * engine holds either this or [kept], never both: each is a full
+     * processed state, and the context was measured for one.
+     */
+    private var opening: Opening? = null
+
+    private class Opening(val system: ChatTurn, val openedWith: Any, val conversation: Conversation)
     private val random = java.security.SecureRandom()
 
     override val contextSize: Int
@@ -89,18 +100,10 @@ class LiteRtEngine(
         val keep = request.keepContext && !request.thinking
         // The declared tools are part of how a conversation was opened.
         val openedWith = request.sampling to request.tools
-        val reused = if (keep) kept.take(prefix, openedWith) else null
+        val reused = if (keep) kept.take(prefix, openedWith) ?: takeOpening(prefix, openedWith) else null
         if (keep && reused == null) kept.lastMiss?.let { android.util.Log.i("aithra.reuse", "not reused: $it") }
         val conversation = reused ?: engine.createConversation(
-            ConversationConfig(
-                initialMessages = prefix.map(::toMessage),
-                tools = declared(request.tools),
-                samplerConfig = sampler(request.sampling),
-                // The app runs the calls (the user confirms them) and sends
-                // the results back as the next turn.
-                automaticToolCalling = false,
-                channels = if (request.thinking) listOf(THOUGHT_CHANNEL) else null,
-            ),
+            conversationConfig(prefix, request.tools, request.sampling, request.thinking, prefillOnInit = false),
         )
         val reusedTokens = reused?.getTokenCount() ?: 0
         active = conversation
@@ -116,6 +119,9 @@ class LiteRtEngine(
         var stoppedEarly = false
         val reply = StringBuilder()
         val calls = mutableListOf<ToolCallData>()
+        // From the call marker on, the text is a call the engine could not
+        // parse; it never reaches the reply.
+        var unreadable: StringBuilder? = null
         var complete = false
         val done = CountDownLatch(1)
         try {
@@ -125,9 +131,24 @@ class LiteRtEngine(
                     override fun onMessage(message: Message) {
                         if (firstTokenNs == 0L) firstTokenNs = System.nanoTime()
                         message.channels[THOUGHT_CHANNEL.channelName]?.let { if (it.isNotEmpty()) onThought(it) }
-                        val text = message.contents.contents
+                        val all = message.contents.contents
                             .filterIsInstance<Content.Text>()
                             .joinToString("") { it.text }
+                        val text = when (val held = unreadable) {
+                            null -> {
+                                val at = all.indexOf(TOOL_CALL_OPEN)
+                                if (at < 0) {
+                                    all
+                                } else {
+                                    unreadable = StringBuilder(all.substring(at))
+                                    all.substring(0, at)
+                                }
+                            }
+                            else -> {
+                                held.append(all)
+                                ""
+                            }
+                        }
                         reply.append(text)
                         message.toolCalls.forEach { calls += ToolCallData(it.name, it.arguments.mapValues { (_, v) -> plain(v) }) }
                         if (text.isNotEmpty() && !onText(text)) {
@@ -148,9 +169,11 @@ class LiteRtEngine(
             )
             done.await()
             failure?.let { if (it !is java.util.concurrent.CancellationException) throw it }
-            // A cut-off reply leaves the Conversation's history in a state
-            // the stored chat does not describe.
-            complete = failure == null && !stoppedEarly && !cancelled.get()
+            // A cut-off reply, or one holding a call the engine could not
+            // parse, leaves the Conversation's history in a state the stored
+            // chat does not describe.
+            complete = failure == null && !stoppedEarly && !cancelled.get() && unreadable == null
+            val unreadableCalls = listOfNotNull(unreadable?.toString())
 
             val ttftMs = if (firstTokenNs == 0L) null else (firstTokenNs - start) / 1e6
             return try {
@@ -168,19 +191,72 @@ class LiteRtEngine(
                     contextFull = complete && info.lastDecodeTokenCount > 0 && conversation.getTokenCount() >= contextSize - 1,
                     reusedTokens = reusedTokens,
                     toolCalls = calls,
+                    unreadableCalls = unreadableCalls,
                 )
             } catch (e: Exception) {
-                GenerateStats(null, null, ttftMs, null, null, null, "benchmark info: ${e.message}", cancelled.get(), reusedTokens = reusedTokens, toolCalls = calls)
+                GenerateStats(null, null, ttftMs, null, null, null, "benchmark info: ${e.message}", cancelled.get(), reusedTokens = reusedTokens, toolCalls = calls, unreadableCalls = unreadableCalls)
             }
         } finally {
             active = null
             if (keep && complete) {
+                // One processed state at a time (see [opening]).
+                opening?.conversation?.close()
+                opening = null
                 kept.keep(conversation, request.turns + ChatTurn("model", reply.toString(), emptyList(), toolCalls = calls), openedWith)
             } else {
                 conversation.close()
             }
         }
     }
+
+    override fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {
+        val openedWith = sampling to tools
+        opening?.let {
+            if (ConversationCache.sameTurn(it.system, system) && it.openedWith == openedWith) return
+            it.conversation.close()
+        }
+        opening = null
+        // The user moved to a new chat; its opening takes the place of the
+        // state held for the chat they left.
+        kept.clear()
+        val start = System.nanoTime()
+        val conversation = engine.createConversation(
+            conversationConfig(listOf(system), tools, sampling, thinking = false, prefillOnInit = true),
+        )
+        opening = Opening(system, openedWith, conversation)
+        android.util.Log.i(
+            "aithra.reuse",
+            "opening prepared: ${conversation.getTokenCount()} tokens in ${(System.nanoTime() - start) / 1_000_000} ms",
+        )
+    }
+
+    /** The prepared opening when [prefix] is exactly it: a new chat's first reply. */
+    private fun takeOpening(prefix: List<ChatTurn>, openedWith: Any): Conversation? {
+        val ready = opening ?: return null
+        if (prefix.size != 1 || !ConversationCache.sameTurn(ready.system, prefix[0]) || ready.openedWith != openedWith) {
+            return null
+        }
+        opening = null
+        android.util.Log.i("aithra.reuse", "new chat starts from the prepared opening")
+        return ready.conversation
+    }
+
+    private fun conversationConfig(
+        prefix: List<ChatTurn>,
+        tools: String?,
+        sampling: Sampling,
+        thinking: Boolean,
+        prefillOnInit: Boolean,
+    ) = ConversationConfig(
+        initialMessages = prefix.map(::toMessage),
+        tools = declared(tools),
+        samplerConfig = sampler(sampling),
+        // The app runs the calls (the user confirms them) and sends the
+        // results back as the next turn.
+        automaticToolCalling = false,
+        channels = if (thinking) listOf(THOUGHT_CHANNEL) else null,
+        prefillPrefaceOnInit = prefillOnInit,
+    )
 
     /** A fresh seed per conversation, so regenerating a reply gives a new one. */
     private fun sampler(sampling: Sampling) = if (sampling.greedy) {
@@ -201,7 +277,7 @@ class LiteRtEngine(
 
     override fun resetCancel() = cancelled.set(false)
 
-    // LiteRT-LM 0.19.1 has no tokenizer API; usage comes from each
+    // LiteRT-LM has no tokenizer API; usage comes from each
     // conversation's reported token count instead.
     override fun countTurns(turns: List<ChatTurn>): IntArray? = null
 
@@ -209,6 +285,8 @@ class LiteRtEngine(
 
     override fun close() {
         kept.clear()
+        opening?.conversation?.close()
+        opening = null
         engine.close()
     }
 
@@ -267,5 +345,8 @@ class LiteRtEngine(
     private companion object {
         /** Gemma 4 writes its reasoning between these markers. */
         val THOUGHT_CHANNEL = Channel("thought", "<|channel>thought\n", "<channel|>")
+
+        /** Gemma 4 opens a tool call with this token. */
+        const val TOOL_CALL_OPEN = "<|tool_call>"
     }
 }
