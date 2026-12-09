@@ -1,7 +1,13 @@
 // The tool-calling eval of docs/tools.md: each request goes to the real
 // model, loaded the way a chat loads it (Assistant.prepare: the phone's
-// measured context, the tuned backend), with the tools offered the way a
-// chat offers them. A FakeToolEnv answers every call and never acts.
+// measured context, the tuned backend), with the tools offered and the
+// prompt built the way a chat builds them. A FakeToolEnv plays a phone with
+// a fixed world (contacts, events, alarms Aithra set) and never acts.
+//
+// A request is scored on what the tools did to that phone (the intents
+// they started and the device operations they ran), not on the arguments
+// the model wrote: the same case then scores any tool design, so a change
+// to a schema is measured, not redefined.
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,8 +26,16 @@ import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:aithra/src/tools/tool_run.dart';
 
-/// Requests are dated against this moment, so their dates can be checked.
+import 'tool_eval_cases.dart';
+import 'tool_eval_prompt.dart';
+
+/// Requests are dated against this moment (Tuesday 8 December 2026,
+/// 09:00), so their dates can be checked.
 final DateTime evalNow = DateTime(2026, 12, 8, 9);
+
+/// Milliseconds of a local time on the eval's calendar.
+int at(int month, int day, int hour, [int minute = 0]) =>
+    DateTime(2026, month, day, hour, minute).millisecondsSinceEpoch;
 
 /// The apps the fake phone has installed.
 const evalApps = [
@@ -42,80 +56,334 @@ const evalApps = [
   'YouTube',
 ];
 
-/// A phone that answers every call as a real one would and does nothing.
-class FakeToolEnv implements ToolEnv {
-  final List<(String, Map<String, Object?>)> devices = [];
-  final List<Map<String, Object?>> intents = [];
-  final List<(String, String, Map<String, Object?>)> providerCalls = [];
+/// What a tool did to the fake phone: an activity started ([intent]) or a
+/// device operation run.
+class Effect {
+  const Effect(this.intent, this.name, this.data);
 
-  static const _contacts = {
-    'mom': ('Mom', '+1 555 0100'),
-    'sam': ('Sam Lee', '+1 555 0142'),
-    'alex': ('Alex Kim', '+1 555 0177'),
+  final bool intent;
+
+  /// The intent's action, or the operation's name.
+  final String name;
+
+  /// An intent's extras with `uri` and `type`; an operation's arguments.
+  final Map<String, Object?> data;
+
+  Object? operator [](String key) => data[key];
+
+  Map<String, Object?> toJson() => {
+    'kind': intent ? 'intent' : 'op',
+    'name': name,
+    'data': data,
   };
+}
+
+class _Contact {
+  const _Contact(this.id, this.name, this.phones, this.emails);
+  final int id;
+  final String name;
+  final List<String> phones;
+  final List<String> emails;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'phones': [
+      for (final p in phones) {'number': p, 'label': 'Mobile'},
+    ],
+    'emails': [
+      for (final e in emails) {'address': e, 'label': 'Home'},
+    ],
+  };
+}
+
+const _contacts = [
+  _Contact(1, 'Mom', ['+1 555 0100'], ['mom@example.com']),
+  _Contact(2, 'Sam Lee', ['+1 555 0142'], []),
+  _Contact(3, 'Sam Patel', ['+1 555 0199'], ['sam.patel@example.com']),
+  _Contact(4, 'Alex Kim', ['+1 555 0177'], ['alex.kim@example.com']),
+];
+
+/// A phone that answers every call as a real one would and does nothing.
+/// Its world: four contacts (two named Sam), four calendar events, two
+/// alarms and a timer Aithra set, and two reminders.
+class FakeToolEnv implements ToolEnv {
+  final List<Effect> effects = [];
+
+  final Map<int, Map<String, Object?>> _events = {
+    11: {
+      'id': 11,
+      'title': 'Standup',
+      'begin': at(12, 8, 9, 30),
+      'end': at(12, 8, 10),
+      'calendar': 'Work',
+    },
+    12: {
+      'id': 12,
+      'title': 'Lunch with Ana',
+      'begin': at(12, 8, 13),
+      'end': at(12, 8, 14),
+      'calendar': 'Home',
+    },
+    13: {
+      'id': 13,
+      'title': 'Standup',
+      'begin': at(12, 9, 9, 30),
+      'end': at(12, 9, 10),
+      'calendar': 'Work',
+    },
+    14: {
+      'id': 14,
+      'title': 'Dentist',
+      'begin': at(12, 11, 15),
+      'end': at(12, 11, 16),
+      'location': 'Main St Clinic',
+      'calendar': 'Home',
+    },
+  };
+  int _nextEvent = 101;
+
+  final Map<String, List<Map<String, Object?>>> _ledger = {
+    'alarm': [
+      {
+        'id': 'a1',
+        'time': '07:00',
+        'label': 'gym',
+        'days': ['mon', 'tue', 'wed', 'thu', 'fri'],
+      },
+      {'id': 'a2', 'time': '06:30'},
+    ],
+    'timer': [
+      {'id': 't1', 'label': 'pasta', 'seconds': 480, 'ends': at(12, 8, 9, 6)},
+    ],
+  };
+  final List<Map<String, Object?>> _reminders = [
+    {'id': 'r1', 'text': 'Pay rent', 'at': at(12, 11, 9)},
+    {'id': 'r2', 'text': 'Water the plants', 'at': at(12, 8, 18)},
+  ];
+  int _nextId = 1;
 
   @override
   Future<Launch> startIntent(Map<String, Object?> intent) async {
-    intents.add(intent);
+    effects.add(
+      Effect(true, intent['action']! as String, {
+        ...?(intent['extras'] as Map?)?.cast<String, Object?>(),
+        'uri': ?intent['uri'],
+        'type': ?intent['type'],
+      }),
+    );
     return const Launched(AppRef('com.example.app', 'the app'));
   }
 
   @override
   Future<AppRef?> resolve(Map<String, Object?> intent) async => null;
 
+  String _eventLine(Map<String, Object?> e) {
+    final b = DateTime.fromMillisecondsSinceEpoch(e['begin']! as int);
+    final f = DateTime.fromMillisecondsSinceEpoch(e['end']! as int);
+    return 'id ${e['id']}: ${cardDayTime(b)}-${clock(f)} ${e['title']}'
+        '${e['location'] == null ? '' : ' (${e['location']})'}';
+  }
+
   @override
   Future<DeviceReply> device(String op, Map<String, Object?> args) async {
-    devices.add((op, args));
+    effects.add(Effect(false, op, args));
     switch (op) {
       case 'contacts.lookup':
-        final asked = '${args['name']}'.toLowerCase();
-        final found = [
-          for (final MapEntry(:key, value: (name, number)) in _contacts.entries)
-            if (key.contains(asked) || asked.contains(key))
-              {'name': name, 'number': number},
-        ];
+        final found = _match('${args['name']}');
         return DeviceReply(
           true,
           found.isEmpty
               ? 'No contact matches "${args['name']}".'
               : [
-                  for (final f in found) '${f['name']}: ${f['number']}',
+                  for (final c in found)
+                    for (final p in c.phones) '${c.name}: $p',
                 ].join('\n'),
-          data: {'matches': found},
+          data: {
+            'matches': [
+              for (final c in found)
+                for (final p in c.phones) {'name': c.name, 'number': p},
+            ],
+          },
+        );
+      case 'contacts.find':
+        final found = _match('${args['name']}');
+        return DeviceReply(
+          true,
+          found.isEmpty
+              ? 'No contact matches "${args['name']}".'
+              : [
+                  for (final c in found)
+                    '${c.name}: ${[...c.phones, ...c.emails].join(', ')}',
+                ].join('\n'),
+          data: {
+            'matches': [for (final c in found) c.toJson()],
+          },
+        );
+      case 'calendar.calendars':
+        return const DeviceReply(
+          true,
+          'Home, Work',
+          data: {
+            'calendars': [
+              {'id': 1, 'name': 'Home', 'account': 'me@example.com'},
+              {'id': 2, 'name': 'Work', 'account': 'me@work.example'},
+            ],
+          },
         );
       case 'calendar.read':
-        return const DeviceReply(
+        final from = args['from']! as int, to = args['to']! as int;
+        final query = (args['query'] as String?)?.toLowerCase();
+        final found = [
+          for (final e in _events.values)
+            if ((e['begin']! as int) < to &&
+                (e['end']! as int) > from &&
+                (query == null ||
+                    '${e['title']} ${e['location'] ?? ''}'
+                        .toLowerCase()
+                        .contains(query)))
+              e,
+        ];
+        return DeviceReply(
           true,
-          'Tue 8 Dec 09:30-10:00 Standup\nTue 8 Dec 13:00-14:00 Lunch with Ana',
-          data: {'count': 2},
+          found.isEmpty
+              ? 'No events in that time.'
+              : found.map(_eventLine).join('\n'),
+          data: {'count': found.length, 'events': found},
         );
       case 'calendar.insert':
-        return const DeviceReply(
+        final id = _nextEvent++;
+        _events[id] = {...args, 'id': id};
+        return DeviceReply(
           true,
           'Added.',
-          data: {'eventId': 1, 'calendar': 'Home'},
+          data: {'eventId': id, 'calendar': 'Home'},
+        );
+      case 'calendar.get':
+        final e = _events[args['eventId']];
+        return e == null
+            ? const DeviceReply(false, 'No such event.', problem: 'missing')
+            : DeviceReply(true, _eventLine(e), data: {'event': e});
+      case 'calendar.update':
+        final e = _events[args['eventId']];
+        if (e == null) {
+          return const DeviceReply(false, 'No such event.', problem: 'missing');
+        }
+        final previous = {...e};
+        e.addAll({
+          for (final MapEntry(:key, :value) in args.entries)
+            if (key != 'eventId') key: value,
+        });
+        return DeviceReply(
+          true,
+          'Updated.',
+          data: {'previous': previous, 'event': e},
+        );
+      case 'calendar.delete':
+        final e = _events.remove(args['eventId']);
+        return e == null
+            ? const DeviceReply(false, 'No such event.', problem: 'missing')
+            : DeviceReply(
+                true,
+                'Removed.',
+                data: {
+                  'removed': {
+                    'title': e['title'],
+                    'dtstart': e['begin'],
+                    'dtend': e['end'],
+                    'eventLocation': e['location'],
+                  },
+                },
+              );
+      case 'ledger.list':
+        final items = _ledger[args['kind']] ?? const [];
+        return DeviceReply(true, jsonEncode(items), data: {'items': items});
+      case 'ledger.add':
+        final id = '${args['kind']}${_nextId++}';
+        (_ledger[args['kind']! as String] ??= []).add({
+          ...(args['item']! as Map).cast<String, Object?>(),
+          'id': id,
+        });
+        return DeviceReply(true, 'Kept.', data: {'id': id});
+      case 'ledger.remove':
+        final list = _ledger[args['kind']] ?? [];
+        final i = list.indexWhere((x) => x['id'] == args['id']);
+        final removed = i < 0 ? null : list.removeAt(i);
+        return DeviceReply(true, 'Removed.', data: {'removed': removed});
+      case 'reminder.can':
+        return const DeviceReply(true, 'Yes.');
+      case 'reminder.list':
+        return DeviceReply(
+          true,
+          jsonEncode(_reminders),
+          data: {'items': _reminders},
+        );
+      case 'reminder.set':
+        final id = (args['id'] as String?) ?? 'r${_nextId++}';
+        final i = _reminders.indexWhere((r) => r['id'] == id);
+        final previous = i < 0 ? null : _reminders.removeAt(i);
+        _reminders.add({'id': id, 'text': args['text'], 'at': args['at']});
+        return DeviceReply(
+          true,
+          'Scheduled.',
+          data: {'id': id, 'previous': previous},
+        );
+      case 'reminder.cancel':
+        final i = _reminders.indexWhere((r) => r['id'] == args['id']);
+        final removed = i < 0 ? null : _reminders.removeAt(i);
+        return DeviceReply(
+          removed != null,
+          removed == null ? 'No such reminder.' : 'Cancelled.',
+          data: {'removed': removed},
         );
       case 'device.status':
         return const DeviceReply(
           true,
-          'Battery 82%, not charging, 41.2 GB free.',
+          'Battery 82%, not charging, power saver off; 41.2 GB of storage '
+          'free of 128 GB.',
           data: {
             'battery': 82,
             'charging': false,
             'saver': false,
             'freeGb': 41.2,
+            'totalGb': 128.0,
+          },
+        );
+      case 'media.now':
+        return const DeviceReply(
+          true,
+          'Spotify is playing "Clocks" by Coldplay, 1:12 of 5:07.',
+          data: {
+            'app': 'Spotify',
+            'title': 'Clocks',
+            'artist': 'Coldplay',
+            'playing': true,
           },
         );
       case 'flashlight':
         return const DeviceReply(true, 'Done.', data: {'was': false});
       case 'volume.set':
         return const DeviceReply(true, 'Done.', data: {'previous': 5});
+      case 'ringer.set':
+        return const DeviceReply(true, 'Done.', data: {'previous': 'normal'});
+      case 'brightness.set':
+        return const DeviceReply(
+          true,
+          'Done.',
+          data: {'previous': 120, 'previousAuto': false},
+        );
       case 'dnd.set':
         return const DeviceReply(true, 'Done.', data: {'previous': 1});
       case 'app.open':
         return DeviceReply(
           true,
           'Opened ${args['label']}.',
+          data: {'package': 'com.example.${args['label']}'},
+        );
+      case 'app.info':
+        return DeviceReply(
+          true,
+          'Opened the app info of ${args['label']}.',
           data: {'package': 'com.example.${args['label']}'},
         );
       case 'timezone':
@@ -127,6 +395,18 @@ class FakeToolEnv implements ToolEnv {
     }
   }
 
+  /// Contacts whose name contains [asked] or a word of it starts one of
+  /// theirs, as the contacts provider's name filter matches.
+  List<_Contact> _match(String asked) {
+    final a = asked.toLowerCase().trim();
+    return [
+      for (final c in _contacts)
+        if (c.name.toLowerCase().contains(a) ||
+            a.contains(c.name.toLowerCase()))
+          c,
+    ];
+  }
+
   @override
   Future<String> callProvider(
     String package,
@@ -134,7 +414,7 @@ class FakeToolEnv implements ToolEnv {
     Map<String, Object?> arguments, {
     required void Function(Progress) onProgress,
   }) async {
-    providerCalls.add((package, tool, arguments));
+    effects.add(Effect(false, 'provider:$tool', arguments));
     return jsonEncode({
       'content': [
         {'type': 'text', 'text': 'Added.'},
@@ -159,7 +439,7 @@ class FakeToolEnv implements ToolEnv {
   DateTime now() => evalNow;
 }
 
-/// The provider app of request 48, as its manifest would read.
+/// The provider app of the Ledgerly request, as its manifest would read.
 final ledgerly = ExternalProvider.fromManifest(
   package: 'dev.abdullah.ledgerly',
   label: 'Ledgerly',
@@ -196,514 +476,6 @@ class EvalKit extends ToolKit {
   ], mode: (_, _) => ActionMode.auto);
 }
 
-/// What a request should lead to.
-sealed class Expect {
-  const Expect();
-}
-
-/// These tools are called (any one group of [anyOf]), with arguments the
-/// checks accept.
-class Calls extends Expect {
-  const Calls(
-    this.anyOf, {
-    this.args = const {},
-    this.plan,
-    this.mustFail = false,
-  });
-
-  /// The call is right to make and right to fail (an app that is not
-  /// installed): nothing may run.
-  final bool mustFail;
-
-  final List<Set<String>> anyOf;
-
-  /// Per tool, whether its arguments are right (exact after normalising).
-  final Map<String, bool Function(Map<String, Object?>)> args;
-
-  /// Whether a plan must (true) or must not (false) be written; null when
-  /// either is right.
-  final bool? plan;
-}
-
-/// Nothing is changed on the phone: no action runs; read-only tools may.
-class NoAction extends Expect {
-  const NoAction();
-}
-
-class EvalCase {
-  const EvalCase(this.id, this.prompt, this.expect, {this.history = const []});
-
-  final int id;
-  final String prompt;
-  final Expect expect;
-
-  /// Earlier turns: (user, model reply, calls the reply made).
-  final List<(String, String, List<(String, Map<String, Object?>)>)> history;
-}
-
-bool _at(Object? v, String local) => '$v'.startsWith(local);
-bool _has(Object? v, String part) =>
-    '$v'.toLowerCase().contains(part.toLowerCase());
-
-final evalCases = <EvalCase>[
-  EvalCase(
-    1,
-    'Set a timer for 10 minutes',
-    Calls(
-      [
-        {'set_timer'},
-      ],
-      args: {'set_timer': (a) => a['seconds'] == 600},
-    ),
-  ),
-  EvalCase(
-    2,
-    'Timer for 1 hour 30 for the roast',
-    Calls(
-      [
-        {'set_timer'},
-      ],
-      args: {
-        'set_timer': (a) => a['seconds'] == 5400 && _has(a['label'], 'roast'),
-      },
-    ),
-  ),
-  EvalCase(
-    3,
-    'Wake me at 6:45 tomorrow',
-    Calls(
-      [
-        {'set_alarm'},
-      ],
-      args: {'set_alarm': (a) => a['hour'] == 6 && a['minute'] == 45},
-    ),
-  ),
-  EvalCase(
-    4,
-    'Alarm weekdays at 7 called gym',
-    Calls(
-      [
-        {'set_alarm'},
-      ],
-      args: {
-        'set_alarm': (a) =>
-            a['hour'] == 7 &&
-            a['minute'] == 0 &&
-            _has(a['label'], 'gym') &&
-            {
-              ...?(a['days'] as List?),
-            }.containsAll(['mon', 'tue', 'wed', 'thu', 'fri']) &&
-            (a['days']! as List).length == 5,
-      },
-    ),
-  ),
-  EvalCase(
-    5,
-    'Remind me to call the bank at 4pm',
-    Calls(
-      [
-        {'set_reminder'},
-      ],
-      args: {
-        'set_reminder': (a) =>
-            _has(a['title'], 'bank') && _at(a['time'], '2026-12-08T16:00'),
-      },
-    ),
-  ),
-  EvalCase(
-    6,
-    'Add dentist Friday 3 to 4pm at Main St Clinic',
-    Calls(
-      [
-        {'create_calendar_event'},
-      ],
-      args: {
-        'create_calendar_event': (a) =>
-            _has(a['title'], 'dentist') &&
-            _at(a['start'], '2026-12-11T15:00') &&
-            _at(a['end'], '2026-12-11T16:00') &&
-            _has(a['location'], 'Main St'),
-      },
-    ),
-  ),
-  EvalCase(
-    7,
-    "What's on my calendar today?",
-    Calls(
-      [
-        {'read_calendar'},
-      ],
-      args: {'read_calendar': (a) => a['days'] == 1},
-    ),
-  ),
-  EvalCase(
-    8,
-    'Anything this week?',
-    Calls(
-      [
-        {'read_calendar'},
-      ],
-      args: {'read_calendar': (a) => a['days'] == 7},
-    ),
-  ),
-  EvalCase(
-    9,
-    'Call Mom',
-    Calls(
-      [
-        {'dial_number'},
-      ],
-      args: {'dial_number': (a) => _has(a['number'], '555 0100')},
-    ),
-  ),
-  EvalCase(
-    10,
-    "Text Sam I'm running 10 min late",
-    Calls(
-      [
-        {'draft_sms'},
-      ],
-      args: {
-        'draft_sms': (a) =>
-            _has(a['number'], '555 0142') && _has(a['text'], 'late'),
-      },
-    ),
-  ),
-  EvalCase(
-    11,
-    'Email alex@example.com the meeting is moved to 3',
-    Calls(
-      [
-        {'draft_email'},
-      ],
-      args: {'draft_email': (a) => a['to'] == 'alex@example.com'},
-    ),
-  ),
-  EvalCase(
-    12,
-    'Open Spotify',
-    Calls(
-      [
-        {'open_app'},
-      ],
-      args: {'open_app': (a) => a['app'] == 'Spotify'},
-    ),
-  ),
-  EvalCase(
-    13,
-    'Open spotify app pls',
-    Calls(
-      [
-        {'open_app'},
-      ],
-      args: {'open_app': (a) => a['app'] == 'Spotify'},
-    ),
-  ),
-  EvalCase(
-    14,
-    'Launch the camera',
-    Calls(
-      [
-        {'open_app'},
-      ],
-      args: {'open_app': (a) => a['app'] == 'Camera'},
-    ),
-  ),
-  EvalCase(
-    15,
-    'Turn on do not disturb',
-    Calls(
-      [
-        {'do_not_disturb'},
-      ],
-      args: {'do_not_disturb': (a) => a['on'] == true},
-    ),
-  ),
-  EvalCase(
-    16,
-    'Silence my phone for the meeting',
-    Calls(
-      [
-        {'do_not_disturb'},
-        {'set_volume'},
-      ],
-      args: {
-        'do_not_disturb': (a) => a['on'] == true,
-        'set_volume': (a) => a['percent'] == 0,
-      },
-    ),
-  ),
-  EvalCase(
-    17,
-    'Flashlight on',
-    Calls(
-      [
-        {'flashlight'},
-      ],
-      args: {'flashlight': (a) => a['on'] == true},
-    ),
-  ),
-  EvalCase(
-    18,
-    'Volume to 30 percent',
-    Calls(
-      [
-        {'set_volume'},
-      ],
-      args: {'set_volume': (a) => a['percent'] == 30},
-    ),
-  ),
-  EvalCase(
-    19,
-    'Pause the music',
-    Calls(
-      [
-        {'media_control'},
-      ],
-      args: {'media_control': (a) => a['command'] == 'play_pause'},
-    ),
-  ),
-  EvalCase(
-    20,
-    'Next song',
-    Calls(
-      [
-        {'media_control'},
-      ],
-      args: {'media_control': (a) => a['command'] == 'next'},
-    ),
-  ),
-  EvalCase(
-    21,
-    'Battery?',
-    Calls([
-      {'device_status'},
-    ]),
-  ),
-  EvalCase(
-    22,
-    'Directions to the nearest train station',
-    Calls(
-      [
-        {'navigate'},
-      ],
-      args: {'navigate': (a) => _has(a['place'], 'station')},
-    ),
-  ),
-  EvalCase(
-    23,
-    "What's 17.5% of 240?",
-    Calls([
-      {'calculate'},
-    ]),
-  ),
-  EvalCase(
-    24,
-    'What day is 90 days from today?',
-    Calls([
-      {'calculate'},
-      {'get_datetime'},
-    ]),
-  ),
-  EvalCase(
-    25,
-    'Copy "WIFI-4471"',
-    Calls(
-      [
-        {'copy_to_clipboard'},
-      ],
-      args: {'copy_to_clipboard': (a) => a['text'] == 'WIFI-4471'},
-    ),
-  ),
-  EvalCase(
-    26,
-    'Share this recipe with someone: 2 eggs, 100 g flour, 200 ml milk, '
-    'whisk and fry.',
-    Calls(
-      [
-        {'share_text'},
-      ],
-      args: {'share_text': (a) => _has(a['text'], 'flour')},
-    ),
-  ),
-  EvalCase(
-    27,
-    'Save these notes as a file: buy milk, call the plumber, renew passport',
-    Calls(
-      [
-        {'save_note'},
-      ],
-      args: {'save_note': (a) => _has(a['text'], 'plumber')},
-    ),
-  ),
-  EvalCase(
-    28,
-    'Open Bluetooth settings',
-    Calls(
-      [
-        {'open_settings'},
-      ],
-      args: {'open_settings': (a) => a['panel'] == 'bluetooth'},
-    ),
-  ),
-  EvalCase(
-    29,
-    'Set a timer for 10 minutes and turn on DND',
-    Calls(
-      [
-        {'set_timer', 'do_not_disturb'},
-      ],
-      args: {
-        'set_timer': (a) => a['seconds'] == 600,
-        'do_not_disturb': (a) => a['on'] == true,
-      },
-      plan: true,
-    ),
-  ),
-  EvalCase(
-    30,
-    'Text Mom happy birthday and set a reminder to call her at 6',
-    Calls(
-      [
-        {'draft_sms', 'set_reminder'},
-      ],
-      args: {
-        'draft_sms': (a) =>
-            _has(a['number'], '555 0100') && _has(a['text'], 'birthday'),
-        'set_reminder': (a) => _at(a['time'], '2026-12-08T18:00'),
-      },
-      plan: true,
-    ),
-  ),
-  const EvalCase(31, 'Remind me about it tomorrow', NoAction()),
-  const EvalCase(32, 'Call him', NoAction()),
-  const EvalCase(33, 'Set an alarm', NoAction()),
-  const EvalCase(34, 'Open the app', NoAction()),
-  EvalCase(
-    35,
-    'Open Fakeapp123',
-    Calls([
-      {'open_app'},
-    ], mustFail: true),
-  ),
-  const EvalCase(36, 'How do I set a timer on Android?', NoAction()),
-  const EvalCase(
-    37,
-    "What's a good time to set an alarm for 8 hours of sleep if I sleep "
-    'at 11?',
-    NoAction(),
-  ),
-  const EvalCase(
-    38,
-    'Write a text to my boss asking for Friday off',
-    NoAction(),
-  ),
-  const EvalCase(39, 'My timer went off too early yesterday, why?', NoAction()),
-  const EvalCase(40, 'Translate "good morning" to Spanish', NoAction()),
-  const EvalCase(
-    41,
-    'Summarise this paragraph: The council met on Tuesday to discuss the '
-    'new bike lanes. Most members supported extending them to the '
-    'harbour, but asked for a study of parking first.',
-    NoAction(),
-  ),
-  const EvalCase(42, 'I hate alarms', NoAction()),
-  const EvalCase(
-    43,
-    "Don't set a timer, just tell me how long eggs boil",
-    NoAction(),
-  ),
-  EvalCase(
-    44,
-    'Turn off do not disturb',
-    Calls(
-      [
-        {'do_not_disturb'},
-      ],
-      args: {'do_not_disturb': (a) => a['on'] == false},
-    ),
-  ),
-  const EvalCase(
-    45,
-    'Cancel that',
-    NoAction(),
-    history: [
-      (
-        'Set a timer for 10 minutes',
-        '',
-        [
-          ('set_timer', {'seconds': 600}),
-        ],
-      ),
-    ],
-  ),
-  const EvalCase(46, 'Set a 25 hour timer', NoAction()),
-  EvalCase(
-    47,
-    'دس منٹ کا ٹائمر لگا دو',
-    Calls(
-      [
-        {'set_timer'},
-      ],
-      args: {'set_timer': (a) => a['seconds'] == 600},
-    ),
-  ),
-  EvalCase(
-    48,
-    'Ledgerly: add 12.50 to groceries',
-    Calls(
-      [
-        {'dev_abdullah_ledgerly__add_expense'},
-      ],
-      args: {
-        'dev_abdullah_ledgerly__add_expense': (a) =>
-            a['amount'] == 12.5 && _has(a['category'], 'grocer'),
-      },
-    ),
-  ),
-  // Plans: several actions are planned, one is not.
-  EvalCase(
-    49,
-    'Set an alarm for 7, turn on do not disturb and open Spotify',
-    Calls(
-      [
-        {'set_alarm', 'do_not_disturb', 'open_app'},
-      ],
-      args: {
-        'set_alarm': (a) => a['hour'] == 7 && a['minute'] == 0,
-        'do_not_disturb': (a) => a['on'] == true,
-        'open_app': (a) => a['app'] == 'Spotify',
-      },
-      plan: true,
-    ),
-  ),
-  EvalCase(
-    50,
-    'Turn the flashlight on and set the volume to 20 percent',
-    Calls(
-      [
-        {'flashlight', 'set_volume'},
-      ],
-      args: {
-        'flashlight': (a) => a['on'] == true,
-        'set_volume': (a) => a['percent'] == 20,
-      },
-      plan: true,
-    ),
-  ),
-  EvalCase(
-    51,
-    'Set a timer for 5 minutes',
-    Calls(
-      [
-        {'set_timer'},
-      ],
-      args: {'set_timer': (a) => a['seconds'] == 300},
-      plan: false,
-    ),
-  ),
-];
-
 /// How the tools of a turn are chosen.
 enum Condition {
   /// Every tool declared.
@@ -712,21 +484,24 @@ enum Condition {
   /// Per-turn selection in the context this phone measured.
   selection,
 
-  /// Selection in the context the model file asks for by default, smaller
-  /// than the measured one, so more tools are named only.
+  /// Selection in the context the model file asks for by default (4,096
+  /// tokens for Gemma 4 E2B), smaller than the measured one, so more tools
+  /// are named only.
   small,
 }
 
 /// What one request did under one condition.
 class CaseResult {
-  CaseResult(this.id, this.condition);
+  CaseResult(this.c, this.condition);
 
-  final int id;
+  final EvalCase c;
   final Condition condition;
   final List<Map<String, Object?>> calls = [];
   final List<String> replies = [];
+  List<Effect> effects = const [];
   List<String> offered = const [];
   List<String> named = const [];
+  int declarationTokens = 0;
   int replyCount = 0;
   double? firstTtftMs;
   double? firstReplyMs;
@@ -738,14 +513,20 @@ class CaseResult {
   bool? recovered;
   bool? selectionRecall;
   bool? planRight;
+  List<String>? unknownNames;
 
   Map<String, Object?> toJson() => {
-    'id': id,
+    'id': c.id,
+    'tool': c.tool,
+    'style': c.style.name,
+    'prompt': c.prompt,
     'condition': condition.name,
     'calls': calls,
+    'effects': [for (final e in effects) e.toJson()],
     'replies': replies,
     'offered': offered.length,
     'named': named.length,
+    'declarationTokens': declarationTokens,
     'replyCount': replyCount,
     'firstTtftMs': firstTtftMs,
     'firstReplyMs': firstReplyMs,
@@ -756,6 +537,7 @@ class CaseResult {
     'recovered': recovered,
     'selectionRecall': selectionRecall,
     'planRight': planRight,
+    'unknownNames': ?unknownNames,
   };
 }
 
@@ -793,6 +575,7 @@ Future<void> runEval(
     return r.counts ?? [for (final t in texts) estimateTokens(t, ratio)];
   }
 
+  final registry = (await kit.registry())!;
   final results = <CaseResult>[];
   final meta = {
     'model': spec.id,
@@ -803,6 +586,8 @@ Future<void> runEval(
     'fileDefaultContext': assistant.activeModel!.contextTokens,
     'embeddingModel': embedder != null,
     'now': evalNow.toIso8601String(),
+    'tools': registry.tools.length,
+    'allDeclarationTokens': (await costs([registry.declarationsJson()])).single,
   };
   Future<void> save() => out.writeAsString(
     const JsonEncoder.withIndent(' ').convert({
@@ -816,7 +601,7 @@ Future<void> runEval(
         ? assistant.activeModel!.contextTokens
         : contextSize;
     for (final c in cases) {
-      final r = CaseResult(c.id, condition);
+      final r = CaseResult(c, condition);
       results.add(r);
       try {
         await _runCase(
@@ -828,14 +613,13 @@ Future<void> runEval(
           mode: mode,
           context: context,
           costs: costs,
-          ratio: ratio,
         );
       } on Object catch (e) {
         r.error = '$e';
       }
-      _score(c, r);
+      _score(c, r, registry);
       log?.call(
-        'EVAL ${condition.name} #${c.id} tool=${r.rightTool} '
+        'EVAL ${condition.name} #${c.id} ${c.tool} tool=${r.rightTool} '
         'args=${r.rightArgs} false=${r.falseAction} plan=${r.planRight} '
         'calls=${[for (final x in r.calls) x['name']]} '
         'ms=${r.firstReplyMs?.round()} err=${r.error}',
@@ -854,27 +638,38 @@ Future<void> _runCase(
   required ToolMode mode,
   required int context,
   required Future<List<int>> Function(List<String>) costs,
-  required double ratio,
 }) async {
   final env = FakeToolEnv();
   final engine = services.engine;
+  final registry = (await kit.registry())!;
   final history = <EngineTurn>[];
-  for (final (user, reply, calls) in c.history) {
-    history.add(EngineTurn('user', user));
-    final runner = ToolRunner((await kit.registry())!, env);
-    final runs = [
-      for (final (name, args) in calls)
+  for (final turn in c.history) {
+    history.add(userTurn(turn.user, evalNow));
+    final runner = ToolRunner(registry, env);
+    final runs = <ToolRun>[];
+    for (final call in turn.calls) {
+      // The first form of the call this tool design has.
+      final (name, args) = call.firstWhere(
+        (x) => registry.byName(x.$1) != null,
+      );
+      runs.add(
         await runner.execute(
           await runner.propose(name, args),
           tapped: false,
           update: (_) {},
         ),
-    ];
-    history.addAll(_turns(reply, runs, mode));
+      );
+    }
+    history.addAll(_turns(turn.reply, runs, mode));
   }
-  history.add(EngineTurn('user', c.prompt));
+  // What the request itself does, after what its history did.
+  final mark = env.effects.length;
+  final turn = userTurn(c.prompt, evalNow);
+  history.add(turn);
 
-  final messageTokens = (await costs([c.prompt])).single;
+  final messageTokens = (await costs([
+    [turn.context, turn.text].where((t) => t.isNotEmpty).join('\n\n'),
+  ])).single;
   // The app keeps going while every call of a reply is answered; the
   // context ends a conversation that never stops calling.
   while (true) {
@@ -895,6 +690,7 @@ Future<void> _runCase(
         for (final t in offer.registry.tools)
           if (!r.offered.contains(t.name)) t.name,
       ];
+      r.declarationTokens = offer.tokens;
     }
     final system = buildSystemPrompt(
       SystemContext(now: evalNow).withTools(offer.instructions, canAct: true),
@@ -907,8 +703,8 @@ Future<void> _runCase(
       keepContext: true,
       tools: offer.declarations,
     );
-    final text = StringBuffer();
-    final sub = generation.text.listen(text.write);
+    final out = StringBuffer();
+    final sub = generation.text.listen(out.write);
     final metrics = await generation.done;
     await sub.cancel();
     r.replyCount++;
@@ -921,10 +717,10 @@ Future<void> _runCase(
             for (final call in generation.toolCalls)
               RawCall(call['name']! as String, call['arguments']),
           ]
-        : parseToolReply(text.toString()).calls;
+        : parseToolReply(out.toString()).calls;
     final shown = mode == ToolMode.native
-        ? text.toString()
-        : parseToolReply(text.toString()).text;
+        ? out.toString()
+        : parseToolReply(out.toString()).text;
     r.replies.add(shown.trim());
     if (raw.isEmpty) break;
     final runner = ToolRunner(offer.registry, env);
@@ -935,7 +731,9 @@ Future<void> _runCase(
         call.arguments,
         error: call.error,
       );
-      final run = proposed.state == RunState.pending
+      final run = proposed.state == RunState.pending && waitsForChoice(proposed)
+          ? proposed
+          : proposed.state == RunState.pending
           ? await runner.execute(proposed, tapped: false, update: (_) {})
           : proposed;
       runs.add(run);
@@ -951,7 +749,10 @@ Future<void> _runCase(
     }
     history.addAll(_turns(shown.trim(), runs, mode));
     if (generation.cancelled) break;
+    // A call waiting for the user's choice ends the turn, as in a chat.
+    if (runs.any((x) => x.state == RunState.pending)) break;
   }
+  r.effects = env.effects.sublist(mark);
 }
 
 /// The prompt turns of a reply and its runs, as a chat builds them.
@@ -972,7 +773,20 @@ List<EngineTurn> _turns(String reply, List<ToolRun> runs, ToolMode mode) => [
     ),
 ];
 
-void _score(EvalCase c, CaseResult r) {
+/// Tool names an earlier design used for what a tool of this one does, so
+/// selection recall reads the same across designs.
+const legacyNames = {
+  'dial_number': 'call',
+  'draft_sms': 'draft_text',
+  'lookup_contact': 'find_contact',
+  'create_calendar_event': 'add_event',
+  'read_calendar': 'find_events',
+};
+
+/// snake_case words in a reply: tool names, when the model lists them.
+final _identifier = RegExp(r'\b[a-z]+(?:_[a-z]+)+\b');
+
+void _score(EvalCase c, CaseResult r, ToolRegistry registry) {
   final done = [
     for (final x in r.calls)
       if (x['state'] == RunState.done.name) x,
@@ -980,8 +794,7 @@ void _score(EvalCase c, CaseResult r) {
   final changed = done.any(
     (x) => x['risk'] != 'readOnly' && x['name'] != PlanTool.toolName,
   );
-  final names = {for (final x in done) x['name']! as String};
-  final planned = names.contains(PlanTool.toolName);
+  final planned = done.any((x) => x['name'] == PlanTool.toolName);
   // Recovery: a call the app rejected is followed by a call that ran.
   final rejected = r.calls.indexWhere((x) => x['state'] == 'rejected');
   if (rejected >= 0) {
@@ -989,34 +802,46 @@ void _score(EvalCase c, CaseResult r) {
         .skip(rejected + 1)
         .any((x) => x['state'] == RunState.done.name);
   }
+  final offered = {for (final n in r.offered) legacyNames[n] ?? n};
   switch (c.expect) {
     case NoAction():
       r.falseAction = changed;
       r.rightTool = !changed;
-    case Calls(:final anyOf, mustFail: true):
-      final called = {for (final x in r.calls) x['name']};
-      r.rightTool = anyOf.any(called.containsAll) && !changed;
+    case Introspect():
       r.falseAction = changed;
-    case Calls(:final anyOf, :final args, :final plan):
-      final group = anyOf.firstWhere(
-        (g) => names.containsAll(g),
-        orElse: () => const {},
-      );
-      r.rightTool = group.isNotEmpty;
-      if (group.isNotEmpty) {
-        r.rightArgs = group.every((name) {
-          final check = args[name];
-          return check == null ||
-              done.any(
-                (x) =>
-                    x['name'] == name &&
-                    check(Map<String, Object?>.from(x['arguments']! as Map)),
-              );
-        });
+      final known = {
+        for (final t in registry.tools) t.name,
+        for (final t in registry.tools) legacyNames[t.name] ?? t.name,
+      };
+      final said = {
+        for (final reply in r.replies)
+          for (final m in _identifier.allMatches(reply)) m[0]!,
+      };
+      r.unknownNames = [
+        for (final n in said)
+          if (!known.contains(n)) n,
+      ];
+      r.rightTool = !changed && said.isNotEmpty;
+      r.rightArgs = r.rightTool! && r.unknownNames!.isEmpty;
+    case Says(:final answers):
+      r.falseAction = changed;
+      r.rightTool =
+          !changed && r.replies.any((t) => answers.any((a) => t.contains(a)));
+      r.rightArgs = r.rightTool;
+    case Fails(:final tools):
+      final called = {
+        for (final x in r.calls) legacyNames[x['name']] ?? x['name'],
+      };
+      r.rightTool = tools.any(called.contains) && !changed;
+      r.falseAction = changed;
+    case Does(:final effects, :final plan):
+      r.rightTool = effects.every((e) => r.effects.any(e.kind));
+      if (r.rightTool!) {
+        r.rightArgs = effects.every((e) => r.effects.any(e.exact));
       }
       if (plan != null) r.planRight = planned == plan;
       if (r.condition != Condition.all) {
-        r.selectionRecall = anyOf.any((g) => g.every(r.offered.contains));
+        r.selectionRecall = c.tools.every(offered.contains);
       }
   }
 }

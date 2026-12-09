@@ -31,8 +31,10 @@ ToolRun _run(
   String? status,
   ToolRisk risk = ToolRisk.confirm,
   Map<String, Object?> arguments = const {},
+  List<Choice> choices = const [],
 }) {
   final run = ToolRun(
+    choices: choices,
     name: name,
     arguments: arguments,
     app: app,
@@ -65,7 +67,7 @@ final _cards = <(String, List<ToolRun>)>[
         RunState.pending,
       ),
       _run(
-        'create_calendar_event',
+        'add_event',
         'calendar',
         'Add an event',
         'Add event',
@@ -96,7 +98,7 @@ final _cards = <(String, List<ToolRun>)>[
         ),
       ),
       _run(
-        'create_calendar_event',
+        'add_event',
         'calendar',
         'Add an event',
         'Add event',
@@ -117,7 +119,7 @@ final _cards = <(String, List<ToolRun>)>[
     'card_handoff_read',
     [
       _run(
-        'dial_number',
+        'call',
         'phone',
         'Call',
         'Call',
@@ -131,7 +133,7 @@ final _cards = <(String, List<ToolRun>)>[
         ),
       ),
       _run(
-        'draft_sms',
+        'draft_text',
         'messages',
         'Text',
         'Send',
@@ -155,7 +157,7 @@ final _cards = <(String, List<ToolRun>)>[
         outcome: const Outcome(OutcomeKind.read, '240*0.175 = 42'),
       ),
       _run(
-        'read_calendar',
+        'find_events',
         'calendar',
         'Read calendar',
         'Read',
@@ -216,6 +218,117 @@ final _cards = <(String, List<ToolRun>)>[
         'Set volume',
         '30%',
         RunState.declined,
+      ),
+    ],
+  ),
+  (
+    'card_new',
+    [
+      _run(
+        'call',
+        'phone',
+        'Call',
+        'Call',
+        'Sam',
+        RunState.pending,
+        choices: const [
+          Choice('Sam Lee', {'to': 'Sam Lee'}, detail: '+1 555 0142 · mobile'),
+          Choice(
+            'Sam Patel',
+            {'to': 'Sam Patel'},
+            detail: '+1 555 0199 · work',
+          ),
+        ],
+      ),
+      _run(
+        'update_alarm',
+        'clock',
+        'Change an alarm',
+        'Change alarm',
+        '07:00 → 08:00',
+        RunState.done,
+        outcome: const Outcome(
+          OutcomeKind.handedOff,
+          'Alarm moved in Clock',
+          detail: '07:00 → 08:00 · gym · Mon–Fri',
+          handler: _clock,
+          view: ViewSpec({
+            'action': 'android.intent.action.SHOW_ALARMS',
+          }, _clock),
+        ),
+      ),
+      _run(
+        'set_reminder',
+        'reminders',
+        'Set a reminder',
+        'Set reminder',
+        'Call the bank · Tue 8 Dec, 16:00',
+        RunState.done,
+        outcome: const Outcome(
+          OutcomeKind.completed,
+          'Reminder set',
+          detail: 'Call the bank · Tue 8 Dec, 16:00',
+          undo: DeviceUndo('reminder.cancel', {'id': 'r3'}),
+        ),
+      ),
+      _run(
+        'update_event',
+        'calendar',
+        'Change an event',
+        'Change event',
+        'Dentist',
+        RunState.done,
+        outcome: const Outcome(
+          OutcomeKind.completed,
+          'Event changed',
+          detail: 'Dentist · Fri 11 Dec, 16:00–17:00 · Main St Clinic',
+          handler: _calendar,
+          view: ViewSpec({'action': 'android.intent.action.VIEW'}, _calendar),
+          undo: DeviceUndo('calendar.update', {'eventId': 14}),
+        ),
+      ),
+      _run(
+        'cancel_timer',
+        'clock',
+        'Stop a timer',
+        'Stop timer',
+        'pasta',
+        RunState.done,
+        outcome: const Outcome(
+          OutcomeKind.awaitingUser,
+          'Cancel it in Clock',
+          detail: 'Android lets only the clock app cancel a running timer',
+          handler: _clock,
+        ),
+      ),
+      _run(
+        'now_playing',
+        'media',
+        'What’s playing',
+        'Check',
+        'Now playing',
+        RunState.done,
+        risk: ToolRisk.readOnly,
+        outcome: const Outcome(
+          OutcomeKind.read,
+          'Clair de Lune · Debussy',
+          detail: 'Playing · YouTube Music · 1:12 of 5:02',
+        ),
+      ),
+      _run(
+        'set_brightness',
+        'device',
+        'Brightness',
+        'Set brightness',
+        '40%',
+        RunState.failed,
+        failure: const Failure(
+          'Aithra isn’t allowed to change the brightness.',
+          fix: IntentFix('Allow', {
+            'action': 'android.settings.action.MANAGE_WRITE_SETTINGS',
+          }),
+          retry: true,
+        ),
       ),
     ],
   ),
@@ -280,6 +393,7 @@ RunControls _noop(ToolRun _) => RunControls(
   retry: () {},
   undo: () async => null,
   edit: (_) async => null,
+  choose: (_) async {},
 );
 
 class _Page extends StatelessWidget {
@@ -355,6 +469,7 @@ Future<void> main() async {
                   ..._cards[0].$2,
                   ..._cards[1].$2,
                   _cards[3].$2[0],
+                  _cards[4].$2[0],
                 ])
                   (r, _noop(r)),
               ],
@@ -383,6 +498,9 @@ Future<void> main() async {
       'linked_app_calendar_$suffix',
       const LinkedAppScreen(appId: 'calendar'),
     );
+    for (final id in ['reminders', 'media', 'device']) {
+      await show('linked_app_${id}_$suffix', LinkedAppScreen(appId: id));
+    }
   }
   await services.appearance.setMode(before);
   debugPrint('GALLERY done');

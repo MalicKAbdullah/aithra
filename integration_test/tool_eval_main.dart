@@ -13,6 +13,7 @@ import 'package:aithra/src/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'tool_eval.dart';
+import 'tool_eval_cases.dart';
 
 const _conditions = String.fromEnvironment(
   'EVAL_CONDITIONS',
