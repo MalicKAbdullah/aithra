@@ -391,9 +391,11 @@ class ToolKit {
       return (await cost(texts)).fold<int>(0, (a, b) => a + b);
     }
 
+    // Ranking embeds the request; when every tool fits it decides nothing.
+    final fits = await measure(registry.tools, const []) <= budget;
     final selection = await selectTools(
       canonical: registry.tools,
-      ranked: await _rank(registry.tools, request),
+      ranked: fits ? registry.tools : await _rank(registry.tools, request),
       budget: budget,
       measure: measure,
       unit: (tools) => cost([for (final t in tools) unitText(t)]),
