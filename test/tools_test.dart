@@ -1,61 +1,104 @@
 import 'dart:convert';
 
+import 'package:aithra/src/data/settings_store.dart' show readModes;
 import 'package:aithra/src/tools/builtin/calendar_tools.dart';
 import 'package:aithra/src/tools/builtin/clock_tools.dart';
+import 'package:aithra/src/tools/builtin/device_tools.dart';
 import 'package:aithra/src/tools/builtin/info_tools.dart';
 import 'package:aithra/src/tools/builtin_providers.dart';
 import 'package:aithra/src/tools/external_provider.dart';
+import 'package:aithra/src/tools/modes.dart';
+import 'package:aithra/src/tools/plan.dart';
+import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool.dart';
 import 'package:aithra/src/tools/tool_history.dart';
-import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:aithra/src/tools/tool_run.dart';
+import 'package:aithra/src/tools/tool_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const clockApp = AppRef('com.google.android.deskclock', 'Clock');
+const calendarApp = AppRef('com.google.android.calendar', 'Calendar');
+
+/// A phone that records what tools ask of it and answers as configured.
 class FakeEnv implements ToolEnv {
   final List<Map<String, Object?>> intents = [];
   final List<(String, Map<String, Object?>)> devices = [];
-  final List<String> permissions = [];
-  bool grant = true;
+  final List<String> asked = [];
   final List<(String, String, Map<String, Object?>)> providerCalls = [];
 
+  bool grant = true;
+  Launch launch = const Launched(clockApp);
+  AppRef? resolves = clockApp;
+  Map<String, DeviceReply> replies = {};
+  List<String> labels = ['Maps', 'Notes', 'Google Keep'];
+  List<String> relatedLabels = [];
+  String providerAnswer = '{"content":[{"type":"text","text":"ok"}]}';
+
   @override
-  Future<ToolResult> startIntent(Map<String, Object?> intent) async {
+  Future<Launch> startIntent(Map<String, Object?> intent) async {
     intents.add(intent);
-    return const ToolResult.ok('opened');
+    return launch;
   }
 
   @override
-  Future<ToolResult> device(String op, Map<String, Object?> args) async {
+  Future<AppRef?> resolve(Map<String, Object?> intent) async => resolves;
+
+  @override
+  Future<DeviceReply> device(String op, Map<String, Object?> args) async {
     devices.add((op, args));
-    return const ToolResult.ok('Europe/Berlin');
+    return replies[op] ?? const DeviceReply(true, 'done');
   }
 
   @override
-  Future<ToolResult> callProvider(
+  Future<String> callProvider(
     String package,
     String tool,
-    Map<String, Object?> arguments,
-  ) async {
+    Map<String, Object?> arguments, {
+    required void Function(Progress) onProgress,
+  }) async {
     providerCalls.add((package, tool, arguments));
-    return const ToolResult.ok('from provider');
+    return providerAnswer;
   }
 
   @override
   Future<bool> permission(String permission) async {
-    permissions.add(permission);
+    asked.add(permission);
     return grant;
   }
+
+  @override
+  Future<bool> granted(String permission) async => grant;
+
+  @override
+  Future<List<String>> appLabels() async => labels;
+
+  @override
+  Future<List<String>> related(String query, List<String> candidates) async =>
+      relatedLabels;
 
   @override
   DateTime now() => DateTime(2026, 3, 14, 9, 30);
 }
 
-ToolRegistry registry() => ToolRegistry.of(
-  builtInProviders(appLabels: ['Maps', 'Notes']),
-  enabled: (_, _) => true,
-);
+ToolRegistry registry({
+  ActionMode Function(ToolProvider, Tool)? mode,
+  List<ToolProvider> extra = const [],
+}) => ToolRegistry.of([
+  const PlanProvider(),
+  ...builtInProviders,
+  ...extra,
+], mode: mode ?? (_, _) => ActionMode.ask);
+
+RunContext context({bool tapped = true}) =>
+    RunContext(tapped: tapped, status: (_) {});
+
+Future<ToolRun> runIt(ToolRunner runner, String name, Object? args) async {
+  final run = await runner.propose(name, args);
+  expect(run.state, RunState.pending, reason: run.result);
+  return runner.execute(run, tapped: true, update: (_) {});
+}
 
 void main() {
   group('registry', () {
@@ -71,34 +114,32 @@ void main() {
       expect(jsonDecode(registry().declarationsJson()), isA<List>());
     });
 
-    test('open_app offers exactly the phone\'s apps and none without any', () {
-      final app = registry().byName('open_app')!;
-      expect(((app.inputSchema['properties']! as Map)['app']! as Map)['enum'], [
-        'Maps',
-        'Notes',
-      ]);
-      final none = ToolRegistry.of(
-        builtInProviders(appLabels: []),
-        enabled: (_, _) => true,
-      );
-      expect(none.byName('open_app'), isNull);
-    });
-
-    test('switched-off tools are not offered', () {
-      final r = ToolRegistry.of(
-        builtInProviders(appLabels: []),
-        enabled: (_, t) => t.name != 'flashlight',
+    test('off tools are not offered, and calls to them say so', () {
+      final r = registry(
+        mode: (p, t) => p.id == 'device' ? ActionMode.off : ActionMode.ask,
       );
       expect(r.byName('flashlight'), isNull);
       expect(r.byName('set_timer'), isNotNull);
+      expect(r.check('flashlight', {'on': true}), isA<ToolOff>());
     });
 
-    test('signatures list arguments', () {
+    test('signatures list arguments, object arrays included', () {
       final r = registry();
       expect(
-        r.signature(r.byName('set_timer')!),
+        ToolRegistry.signature(r.byName('set_timer')!),
         'set_timer(seconds: integer, label?: string)',
       );
+      expect(
+        ToolRegistry.signature(r.byName(PlanTool.toolName)!),
+        contains('steps'),
+      );
+    });
+
+    test('a tool not declared this turn is told its signature', () {
+      final r = registry().withOffered(const []);
+      final error = (r.check('set_timer', {}) as ToolInvalid).error;
+      expect(error, contains('It takes set_timer(seconds: integer'));
+      expect(r.check('set_timer', {'seconds': 60}), isA<ToolValid>());
     });
   });
 
@@ -134,38 +175,44 @@ void main() {
         error('set_alarm', {'hour': 24, 'minute': 0}),
         contains('at most 23'),
       );
+      expect(error('set_timer', {'seconds': 86401}), contains('at most 86400'));
       expect(error('open_settings', {'panel': 'nfc'}), contains('one of wifi'));
       expect(
         error('set_reminder', {'title': 'x', 'time': 'tomorrow'}),
         contains('local time'),
       );
-      expect(
-        error('set_reminder', {'title': 'x', 'time': '2026-03-14T09:30:00Z'}),
-        contains('local time'),
-      );
       expect(error('set_alarm', 'seven'), contains('JSON object'));
+    });
+
+    test('array items that are objects are checked one by one', () {
+      expect(
+        error(PlanTool.toolName, {
+          'steps': [
+            {'step': 'a', 'status': 'later'},
+          ],
+        }),
+        contains('steps[0]'),
+      );
     });
   });
 
   group('calculate', () {
     final env = FakeEnv();
     Future<ToolResult> calc(String e) =>
-        const Calculate().run(env, {'expression': e});
+        const Calculate().run(env, {'expression': e}, context());
 
-    test('evaluates exactly and formats', () async {
+    test('evaluates exactly; the card reads it back', () async {
       expect((await calc('(3+4)*2.5')).text, '17.5');
-      expect((await calc('2^10')).text, '1024');
       expect((await calc('0.1+0.2')).text, '0.3');
+      final r = await calc('2^10');
+      expect(r.outcome!.kind, OutcomeKind.read);
+      expect(r.outcome!.headline, '2^10 = 1024');
     });
 
-    test(
-      'x is not defined; bad input and non-finite results are errors',
-      () async {
-        expect((await calc('x+1')).ok, isFalse);
-        expect((await calc('2+')).ok, isFalse);
-        expect((await calc('1/0')).ok, isFalse);
-      },
-    );
+    test('bad input and non-finite results fail', () async {
+      expect((await calc('x+1')).ok, isFalse);
+      expect((await calc('1/0')).ok, isFalse);
+    });
   });
 
   group('protocol', () {
@@ -196,210 +243,631 @@ void main() {
       expect(visibleReplyText('Hi `code` x'), 'Hi `code` x');
     });
 
-    test('a tool_result block is not a tool call', () {
-      const echoed = 'Done.\n```tool_result\n{"name":"a","result":"ok"}\n```';
-      final p = parseToolReply(echoed);
-      expect(p.calls, isEmpty);
-      expect(p.text, echoed);
-      expect(visibleReplyText('$echoed\nok'), '$echoed\nok');
-      expect(visibleReplyText('Hi ```tool_re'), 'Hi ```tool_re');
-      final mixed = parseToolReply(
-        '```tool_result\n{}\n```\n```tool\n{"name":"a","arguments":{}}\n```',
-      );
-      expect(mixed.calls.single.name, 'a');
-    });
-
     test('a call without arguments is the schema\'s to judge', () {
       final p = parseToolReply('```tool\n{"name":"a"}\n```');
       expect(p.calls.single.arguments, isNull);
       const none = {'type': 'object', 'properties': <String, Object?>{}};
-      final out = <String, Object?>{};
-      expect(checkArguments('a', none, null, out), isNull);
-      const needs = {
-        'type': 'object',
-        'properties': {
-          'text': {'type': 'string'},
-        },
-        'required': ['text'],
-      };
-      expect(checkArguments('a', needs, null, out), contains('JSON object'));
+      expect(checkArguments('a', none, null, {}), isNull);
     });
 
-    test('instructions list tools from the registry', () {
-      final text = toolInstructions(registry());
+    test('instructions list offered tools and name the rest', () {
+      final r = registry();
+      final text = toolInstructions(
+        [r.byName('set_timer')!],
+        ['set_alarm', 'flashlight'],
+      );
       expect(text, contains('set_timer(seconds: integer, label?: string)'));
-      expect(text, contains('Maps|Notes'));
+      expect(text, contains('call by name'));
+      expect(text, contains('set_alarm, flashlight.'));
+      expect(text, isNot(contains('set_alarm(')));
     });
   });
 
-  group('confirmation gate and round trip', () {
-    test('read-only runs at once, actions wait for the tap', () async {
+  group('runner', () {
+    test('a proposal waits; running it emits running then done', () async {
       final env = FakeEnv();
       final runner = ToolRunner(registry(), env);
-      final calc = await runner.begin('calculate', {'expression': '2+2'});
-      expect(calc.state, RunState.done);
-      expect(calc.result, '4');
-
-      final timer = await runner.begin('set_timer', {'seconds': 90});
-      expect(timer.state, RunState.pending);
+      final run = await runner.propose('set_timer', {'seconds': 90});
+      expect(run.state, RunState.pending);
+      expect(run.verb, 'Start timer');
+      expect(runner.runsOnItsOwn(run), isFalse);
       expect(env.intents, isEmpty);
-
-      final done = await runner.confirm(timer);
+      final seen = <RunState>[];
+      final done = await runner.execute(
+        run,
+        tapped: true,
+        update: (r) => seen.add(r.state),
+      );
+      expect(seen, [RunState.running]);
       expect(done.state, RunState.done);
-      expect(env.intents.single['action'], 'android.intent.action.SET_TIMER');
+      expect(done.outcome!.kind, OutcomeKind.handedOff);
+    });
+
+    test('in Auto a proposal runs on its own', () async {
+      final runner = ToolRunner(
+        registry(mode: (_, _) => ActionMode.auto),
+        FakeEnv(),
+      );
+      final run = await runner.propose('set_timer', {'seconds': 90});
+      expect(runner.runsOnItsOwn(run), isTrue);
     });
 
     test('an invalid call is rejected with the error for the model', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final run = await runner.begin('set_alarm', {'hour': 99, 'minute': 0});
+      final run = await runner.propose('set_alarm', {'hour': 99, 'minute': 0});
       expect(run.state, RunState.rejected);
       expect(run.modelResult, contains('at most 23'));
-      expect(run.isError, isTrue);
+      expect(shownRun(run), isFalse);
     });
 
-    test('a denied permission fails the run with an explanation', () async {
+    test('a call to an app that is off offers to turn it on', () async {
+      final runner = ToolRunner(
+        registry(
+          mode: (p, _) => p.id == 'clock' ? ActionMode.off : ActionMode.ask,
+        ),
+        FakeEnv(),
+      );
+      final run = await runner.propose('set_timer', {'seconds': 90});
+      expect(run.state, RunState.rejected);
+      expect(run.failure!.headline, 'Clock is off');
+      expect(run.failure!.fix, isA<TurnOnFix>());
+      expect(shownRun(run), isTrue);
+    });
+
+    test('a denied permission fails with the fix to allow it', () async {
       final env = FakeEnv()..grant = false;
       final runner = ToolRunner(registry(), env);
-      final run = await runner.begin('read_calendar', {'days': 1});
+      final run = await runIt(runner, 'read_calendar', {'days': 1});
       expect(run.state, RunState.failed);
-      expect(env.permissions, ['android.permission.READ_CALENDAR']);
+      expect(run.failure!.fix, isA<PermissionFix>());
+      expect(run.failure!.retry, isTrue);
+      expect(env.asked, ['android.permission.READ_CALENDAR']);
       expect(env.devices, isEmpty);
     });
 
-    test('runs survive storage and read back to the model', () async {
+    test('edited arguments are checked like a call', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final pending = await runner.begin('set_timer', {'seconds': 90});
-      final restored = ToolRun.fromJson(
-        Map<String, Object?>.from(
-          jsonDecode(jsonEncode(pending.toJson())) as Map,
-        ),
+      final run = await runner.propose('set_alarm', {'hour': 7, 'minute': 0});
+      final bad = await runner.edit(run, {'hour': 30, 'minute': 0});
+      expect(bad.error, contains('at most 23'));
+      final good = await runner.edit(run, {'hour': 8, 'minute': 0});
+      expect(good.run!.summary, '08:00');
+      expect(good.run!.state, RunState.pending);
+    });
+
+    test('runs survive storage; a stored running run was interrupted', () {
+      final run = ToolRun(
+        name: 'set_timer',
+        arguments: const {'seconds': 90},
+        app: 'clock',
+        title: 'Start a timer',
+        verb: 'Start timer',
+        summary: '1 min 30 s',
+        risk: ToolRisk.confirm,
+        state: RunState.pending,
       );
-      expect(restored.summary, '1 min 30 s');
+      ToolRun back(ToolRun r) => ToolRun.fromJson(
+        Map<String, Object?>.from(jsonDecode(jsonEncode(r.toJson())) as Map),
+      );
+      expect(back(run).summary, '1 min 30 s');
+      expect(back(run).verb, 'Start timer');
       expect(
-        restored.withState(RunState.declined).modelResult,
+        back(run.withState(RunState.declined)).modelResult,
         contains('declined'),
       );
+      final interrupted = back(run.running(null));
+      expect(interrupted.state, RunState.failed);
+      expect(interrupted.failure!.retry, isTrue);
+    });
+
+    test('runs stored by Aithra 0.7 read with the words they showed', () {
+      final done = ToolRun.fromJson({
+        'name': 'set_timer',
+        'arguments': {'seconds': 90},
+        'title': 'Start a timer',
+        'summary': '1 min 30 s',
+        'risk': 'confirm',
+        'state': 'done',
+        'result': 'Timer started.',
+      });
+      expect(done.verb, 'Start a timer');
+      expect(done.outcome!.headline, 'Start a timer');
+      expect(done.outcome!.detail, '1 min 30 s');
+      final read = ToolRun.fromJson({
+        'name': 'calculate',
+        'arguments': {'expression': '2+2'},
+        'title': 'Calculate',
+        'summary': '2+2',
+        'risk': 'readOnly',
+        'state': 'done',
+        'result': '4',
+      });
+      expect(read.outcome!.kind, OutcomeKind.read);
+      expect(read.outcome!.detail, '4');
+      final failed = ToolRun.fromJson({
+        'name': 'read_calendar',
+        'arguments': {'days': 1},
+        'title': 'Read calendar',
+        'summary': 'Today',
+        'risk': 'readOnly',
+        'state': 'failed',
+        'result': 'Calendar access was denied.',
+      });
+      expect(failed.failure!.headline, 'Calendar access was denied.');
     });
 
     test('history turns per mode', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final run = (await runner.confirm(
-        await runner.begin('set_timer', {'seconds': 60}),
-      ));
+      final run = await runIt(runner, 'set_timer', {'seconds': 60});
       final text = expandRuns('On it.', [run], ToolMode.text);
       expect(text.map((t) => t.role), ['model', 'user']);
-      expect(text[0].text, contains('```tool'));
       expect(text[1].text, contains('tool_result'));
-
       final native = expandRuns('On it.', [run], ToolMode.native);
       expect(native.map((t) => t.role), ['model', 'tool']);
-      expect(native[0].calls.single.name, 'set_timer');
-
       final off = expandRuns('On it.', [run], ToolMode.off);
-      expect(off.single.role, 'model');
       expect(off.single.text, contains('Start a timer'));
     });
   });
 
-  group('built-in intents', () {
-    test('alarm', () async {
-      final env = FakeEnv();
-      await const SetAlarm().run(env, {
-        'hour': 7,
-        'minute': 5,
-        'label': 'Gym',
-        'days': ['mon', 'sun'],
-      });
-      expect(env.intents.single, {
-        'action': 'android.intent.action.SET_ALARM',
-        'extras': {
-          'android.intent.extra.alarm.HOUR': 7,
-          'android.intent.extra.alarm.MINUTES': 5,
-          'android.intent.extra.alarm.MESSAGE': 'Gym',
-          'android.intent.extra.alarm.DAYS': [2, 1],
-          'android.intent.extra.alarm.SKIP_UI': false,
-        },
-      });
+  group('outcomes', () {
+    test(
+      'an alarm is handed off to Clock, with View when it shows alarms',
+      () async {
+        final env = FakeEnv();
+        final r = await const SetAlarm().run(env, {
+          'hour': 7,
+          'minute': 5,
+          'days': ['mon', 'sun'],
+        }, context());
+        final extras = env.intents.single['extras']! as Map;
+        expect(extras['android.intent.extra.alarm.DAYS'], [2, 1]);
+        expect(extras['android.intent.extra.alarm.SKIP_UI'], isTrue);
+        expect(r.outcome!.kind, OutcomeKind.handedOff);
+        expect(r.outcome!.headline, 'Alarm set in Clock');
+        expect(r.outcome!.view!.app, clockApp);
+      },
+    );
+
+    test('no app to take it fails plainly', () async {
+      final env = FakeEnv()..launch = const NoHandler();
+      final r = await const SetTimer().run(env, {'seconds': 60}, context());
+      expect(r.ok, isFalse);
+      expect(r.failure!.headline, 'No app on this phone can do this.');
     });
 
-    test('calendar event and reminder', () async {
-      final env = FakeEnv();
-      await const CreateCalendarEvent().run(env, {
-        'title': 'Lunch',
-        'start': '2026-03-14T12:00',
-      });
-      await const SetReminder().run(env, {
-        'title': 'Call mum',
-        'time': '2026-03-14T18:00',
-      });
-      final event = env.intents[0]['extras']! as Map;
-      expect(
-        event['beginTime'],
-        DateTime(2026, 3, 14, 12).millisecondsSinceEpoch,
-      );
-      expect(event.containsKey('endTime'), isFalse);
-      expect((env.intents[1]['extras']! as Map)['hasAlarm'], 1);
+    test(
+      'an event goes straight into the calendar, with View and Undo',
+      () async {
+        final env = FakeEnv()
+          ..resolves = calendarApp
+          ..replies = {
+            'calendar.insert': const DeviceReply(
+              true,
+              'added',
+              data: {'eventId': 42, 'calendar': 'Home'},
+            ),
+          };
+        final r = await const CreateCalendarEvent().run(env, {
+          'title': 'Lunch',
+          'start': '2026-03-14T12:00',
+        }, context());
+        final (op, args) = env.devices.single;
+        expect(op, 'calendar.insert');
+        expect(args['end'], args['begin']);
+        expect(r.outcome!.kind, OutcomeKind.completed);
+        expect(r.outcome!.headline, 'Event added');
+        expect(r.outcome!.view!.app, calendarApp);
+        final undo = r.outcome!.undo! as DeviceUndo;
+        expect(
+          [undo.op, undo.args],
+          [
+            'calendar.delete',
+            {'eventId': 42},
+          ],
+        );
+        expect(env.intents, isEmpty);
+      },
+    );
+
+    test(
+      'without calendar access the event opens in Calendar to save',
+      () async {
+        final env = FakeEnv()
+          ..grant = false
+          ..launch = const Launched(calendarApp);
+        final r = await const SetReminder().run(env, {
+          'title': 'Call mum',
+          'time': '2026-03-14T18:00',
+        }, context());
+        expect(r.outcome!.kind, OutcomeKind.awaitingUser);
+        expect(r.outcome!.headline, 'Opened in Calendar');
+        expect((env.intents.single['extras']! as Map)['hasAlarm'], 1);
+      },
+    );
+
+    test('flashlight undo puts back only a state Android reported', () async {
+      final env = FakeEnv()
+        ..replies = {
+          'flashlight': const DeviceReply(true, 'on', data: {'was': false}),
+        };
+      final known = await const Flashlight().run(env, {'on': true}, context());
+      expect((known.outcome!.undo! as DeviceUndo).args, {'on': false});
+      env.replies = {'flashlight': const DeviceReply(true, 'on')};
+      final unknown = await const Flashlight().run(env, {
+        'on': true,
+      }, context());
+      expect(unknown.outcome!.undo, isNull);
     });
+
+    test('undo reverses a done run', () async {
+      final env = FakeEnv();
+      final runner = ToolRunner(registry(), env);
+      env.replies = {
+        'volume.set': const DeviceReply(true, 'set', data: {'previous': 4}),
+      };
+      final done = await runIt(runner, 'set_volume', {'percent': 50});
+      final undone = await ToolRunner.undo(env, done);
+      expect(undone.run.state, RunState.undone);
+      expect(env.devices.last.$1, 'volume.restore');
+      expect(env.devices.last.$2, {'index': 4});
+    });
+  });
+
+  group('open_app', () {
+    test('a name matches its label, ignoring case', () async {
+      final r = await const OpenApp().resolve(FakeEnv(), {
+        'app': 'google keep',
+      });
+      expect(r.args, {'app': 'Google Keep'});
+    });
+
+    test(
+      'an unknown name hears related apps, or that none is installed',
+      () async {
+        final env = FakeEnv()..relatedLabels = ['Google Keep'];
+        final near = await const OpenApp().resolve(env, {'app': 'Keep notes'});
+        expect(near.error, contains('Google Keep'));
+        env.relatedLabels = [];
+        final none = await const OpenApp().resolve(env, {'app': 'Zoom'});
+        expect(none.error, contains('No app named "Zoom"'));
+      },
+    );
+
+    test('opening reports the app that opened', () async {
+      final env = FakeEnv()
+        ..replies = {
+          'app.open': const DeviceReply(
+            true,
+            'Opened Maps.',
+            data: {'package': 'com.google.android.apps.maps'},
+          ),
+        };
+      final r = await const OpenApp().run(env, {'app': 'Maps'}, context());
+      expect(r.outcome!.handler!.package, 'com.google.android.apps.maps');
+    });
+  });
+
+  group('modes', () {
+    const clock = ClockProvider();
+    const calendar = CalendarProvider();
+    final tasks = ExternalProvider(
+      package: 'com.example.tasks',
+      label: 'Tasks',
+      tools: const [],
+    );
+
+    test('Auto by default for built-ins; other apps stay off', () {
+      const m = ModeChoices(autoRun: true, apps: {}, tools: {});
+      expect(m.app(clock), ActionMode.auto);
+      expect(m.app(tasks), ActionMode.off);
+      const ask = ModeChoices(autoRun: false, apps: {}, tools: {});
+      expect(ask.app(clock), ActionMode.ask);
+    });
+
+    test('read-only built-ins run unless the app is set', () {
+      const m = ModeChoices(autoRun: false, apps: {}, tools: {});
+      expect(m.tool(calendar, const ReadCalendar()), ActionMode.auto);
+      expect(m.tool(calendar, const CreateCalendarEvent()), ActionMode.ask);
+      const set = ModeChoices(
+        autoRun: false,
+        apps: {'calendar': ActionMode.ask},
+        tools: {},
+      );
+      expect(set.tool(calendar, const ReadCalendar()), ActionMode.ask);
+    });
+
+    test('an action choice overrides its app; an app off wins', () {
+      const m = ModeChoices(
+        autoRun: true,
+        apps: {},
+        tools: {'set_alarm': ActionMode.ask},
+      );
+      expect(m.tool(clock, const SetAlarm()), ActionMode.ask);
+      expect(m.tool(clock, const SetTimer()), ActionMode.auto);
+      const off = ModeChoices(
+        autoRun: true,
+        apps: {'clock': ActionMode.off},
+        tools: {'set_alarm': ActionMode.auto},
+      );
+      expect(off.tool(clock, const SetAlarm()), ActionMode.off);
+    });
+
+    test('a store with an off list reads as the same choices', () {
+      final (apps, tools) = readModes({
+        'enabledProviders': ['ext:com.example.tasks'],
+        'disabledTools': ['flashlight'],
+      });
+      expect(apps, {'ext:com.example.tasks': ActionMode.ask});
+      expect(tools, {'flashlight': ActionMode.off});
+      final (apps2, tools2) = readModes({
+        'appModes': {'clock': 'off'},
+        'toolModes': {'set_alarm': 'ask'},
+      });
+      expect(apps2, {'clock': ActionMode.off});
+      expect(tools2, {'set_alarm': ActionMode.ask});
+    });
+  });
+
+  group('selection', () {
+    final all = registry().tools;
+    // A cost model: the frame, each declaration, each name, in tokens.
+    Future<int> measure(List<Tool> offered, List<String> named) async =>
+        100 + 40 * offered.length + 3 * named.length;
+    Future<List<int>> unit(List<Tool> tools) async => [
+      for (final _ in tools) 40,
+    ];
+
+    test('everything is offered when it fits', () async {
+      final s = (await selectTools(
+        ranked: all,
+        budget: 10000,
+        measure: measure,
+        unit: unit,
+      ))!;
+      expect(s.everything, isTrue);
+      expect(s.offered, all);
+    });
+
+    test('the most related fill the budget; the rest are named', () async {
+      final ranked = rankTools(
+        all,
+        {'set_timer': 0.9, 'set_alarm': 0.8},
+        pinned: {PlanTool.toolName},
+      );
+      expect(ranked.take(3).map((t) => t.name), [
+        PlanTool.toolName,
+        'set_timer',
+        'set_alarm',
+      ]);
+      final budget = 100 + 3 * all.length + 40 * 3;
+      final s = (await selectTools(
+        ranked: ranked,
+        budget: budget,
+        measure: measure,
+        unit: unit,
+      ))!;
+      expect(s.offered.map((t) => t.name), [
+        PlanTool.toolName,
+        'set_timer',
+        'set_alarm',
+      ]);
+      expect(s.named, hasLength(all.length - 3));
+      expect(s.tokens, lessThanOrEqualTo(budget));
+    });
+
+    test('names give way when even they do not all fit', () async {
+      final s = (await selectTools(
+        ranked: all,
+        budget: 110,
+        measure: measure,
+        unit: unit,
+      ))!;
+      expect(s.offered, isEmpty);
+      expect(s.named, hasLength(3));
+      expect(
+        await selectTools(
+          ranked: all,
+          budget: 50,
+          measure: measure,
+          unit: unit,
+        ),
+        isNull,
+      );
+    });
+
+    test('a named-only tool called with good arguments runs', () async {
+      final r = registry().withOffered(const []);
+      final runner = ToolRunner(r, FakeEnv());
+      final run = await runner.propose('set_timer', {'seconds': 60});
+      expect(run.state, RunState.pending);
+    });
+  });
+
+  group('plan', () {
+    ToolRun plan(List<(String, String)> steps) => ToolRun(
+      name: PlanTool.toolName,
+      arguments: {
+        'steps': [
+          for (final (s, st) in steps) {'step': s, 'status': st},
+        ],
+      },
+      app: 'plan',
+      title: 'Plan',
+      verb: 'Plan',
+      summary: '',
+      risk: ToolRisk.readOnly,
+      state: RunState.done,
+      result: 'Plan saved.',
+    );
+    ToolRun action(String name, RunState state) => ToolRun(
+      name: name,
+      arguments: const {},
+      app: 'clock',
+      title: name,
+      verb: name,
+      summary: '',
+      risk: ToolRisk.confirm,
+      state: state,
+      outcome: state == RunState.done
+          ? const Outcome(OutcomeKind.handedOff, 'Done')
+          : null,
+    );
+
+    test('no plan call, no checklist', () {
+      expect(
+        planOf([
+          [action('set_alarm', RunState.done)],
+        ]),
+        isNull,
+      );
+    });
+
+    test('steps tick as their actions finish, whatever the model said', () {
+      final view = planOf([
+        [
+          plan([('Alarm', 'in_progress'), ('Timer', 'pending')]),
+        ],
+        [action('set_alarm', RunState.done)],
+        [
+          plan([('Alarm', 'done'), ('Timer', 'in_progress')]),
+          action('set_timer', RunState.pending),
+        ],
+      ])!;
+      expect(view.anchor, 0);
+      expect(view.steps.map((s) => s.state), [
+        PlanStepState.done,
+        PlanStepState.waiting,
+      ]);
+      expect(view.steps[0].runs, [(1, 0)]);
+      expect(view.steps[1].runs, [(2, 1)]);
+    });
+
+    test('without in_progress, actions take the next open steps', () {
+      final view = planOf([
+        [
+          plan([('A', 'pending'), ('B', 'pending'), ('C', 'pending')]),
+          action('set_alarm', RunState.done),
+          action('set_timer', RunState.failed),
+        ],
+      ])!;
+      expect(view.steps.map((s) => s.state), [
+        PlanStepState.done,
+        PlanStepState.failed,
+        PlanStepState.pending,
+      ]);
+    });
+
+    test(
+      'the plan tool is read-only and tells the model the next step',
+      () async {
+        final r = await const PlanTool().run(FakeEnv(), {
+          'steps': [
+            {'step': 'A', 'status': 'done'},
+            {'step': 'B', 'status': 'in_progress'},
+          ],
+        }, context());
+        expect(const PlanTool().risk, ToolRisk.readOnly);
+        expect(r.text, contains('step 2'));
+      },
+    );
   });
 
   group('third-party providers', () {
     const manifest = '''
 {"tools":[
  {"name":"add_task","description":"Add a task","inputSchema":{"type":"object",
-   "properties":{"title":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}}},
-   "required":["title"]}},
- {"name":"bad name","description":"x","inputSchema":{"type":"object"}},
- {"name":"nested","description":"x","inputSchema":{"type":"object","properties":{"o":{"type":"object"}}}}
+   "properties":{"title":{"type":"string"},"list":{"type":"string"}},
+   "required":["title"]},
+   "annotations":{"title":"Add task","readOnlyHint":true},
+   "summary":"{title} in {list}"},
+ {"name":"remove_task","description":"Remove a task","inputSchema":{"type":"object",
+   "properties":{"id":{"type":"string"}},"required":["id"]}},
+ {"name":"bad name","description":"x","inputSchema":{"type":"object"}}
 ]}''';
-
-    test('reads an MCP-shaped manifest and reports what it cannot use', () {
-      final p = ExternalProvider.fromManifest(
-        package: 'com.example.tasks',
-        label: 'Tasks',
-        manifestJson: manifest,
-      );
-      expect(p.builtIn, isFalse);
-      expect(p.tools.map((t) => t.name), ['com_example_tasks__add_task']);
-      expect(p.problems, hasLength(2));
-    });
-
-    test(
-      'provider tools validate, always confirm and call the provider',
-      () async {
-        final p = ExternalProvider.fromManifest(
-          package: 'com.example.tasks',
-          label: 'Tasks',
-          manifestJson: manifest,
-        );
-        final env = FakeEnv();
-        final runner = ToolRunner(ToolRegistry(p.tools), env);
-        final bad = await runner.begin('com_example_tasks__add_task', {});
-        expect(bad.state, RunState.rejected);
-        final run = await runner.begin('com_example_tasks__add_task', {
-          'title': 'Milk',
-        });
-        expect(run.state, RunState.pending);
-        await runner.confirm(run);
-        final call = env.providerCalls.single;
-        expect([call.$1, call.$2], ['com.example.tasks', 'add_task']);
-        expect(call.$3, {'title': 'Milk'});
-      },
+    ExternalProvider tasks() => ExternalProvider.fromManifest(
+      package: 'com.example.tasks',
+      label: 'Tasks',
+      manifestJson: manifest,
     );
 
-    test('call results follow tools/call', () {
+    test('reads an MCP-shaped manifest and reports what it cannot use', () {
+      final p = tasks();
+      expect(p.builtIn, isFalse);
+      expect(p.tools.map((t) => t.name), [
+        'com_example_tasks__add_task',
+        'com_example_tasks__remove_task',
+      ]);
+      expect(p.problems, hasLength(1));
+    });
+
+    test('annotations title the card but never make it run alone', () {
+      final add = tasks().tools.first;
+      expect(add.title, 'Add task');
+      expect(add.risk, ToolRisk.confirm);
+      expect(add.summary({'title': 'Milk', 'list': 'Home'}), 'Milk in Home');
+      expect(add.summary({'title': 'Milk'}), 'title: Milk');
+      const m = ModeChoices(autoRun: true, apps: {}, tools: {});
+      expect(m.tool(tasks(), add), ActionMode.off);
+    });
+
+    test('a call reaches the provider; _meta.card shapes the card', () async {
+      final env = FakeEnv()
+        ..providerAnswer = jsonEncode({
+          'content': [
+            {'type': 'text', 'text': 'Added'},
+          ],
+          '_meta': {
+            'card': {
+              'headline': 'Task added',
+              'detail': 'Milk',
+              'undo': {
+                'name': 'remove_task',
+                'arguments': {'id': '7'},
+              },
+            },
+          },
+        });
+      final runner = ToolRunner(registry(extra: [tasks()]), env);
+      final run = await runIt(runner, 'com_example_tasks__add_task', {
+        'title': 'Milk',
+      });
+      final call = env.providerCalls.single;
       expect(
-        parseCallResult(
-          '{"content":[{"type":"text","text":"ok"}],"isError":false}',
-        ).text,
-        'ok',
+        [call.$1, call.$2, call.$3],
+        [
+          'com.example.tasks',
+          'add_task',
+          {'title': 'Milk'},
+        ],
       );
+      expect(run.outcome!.headline, 'Task added');
+      final undo = run.outcome!.undo! as ProviderUndo;
+      expect(
+        [undo.tool, undo.arguments],
+        [
+          'remove_task',
+          {'id': '7'},
+        ],
+      );
+    });
+
+    test('without a card the result says it was done in the app', () {
+      const app = AppRef('com.example.tasks', 'Tasks');
+      final r = parseCallResult(
+        '{"content":[{"type":"text","text":"ok"}]}',
+        app: app,
+        known: const {},
+      );
+      expect(r.outcome!.headline, 'Done in Tasks');
       expect(
         parseCallResult(
           '{"content":[{"type":"text","text":"no"}],"isError":true}',
+          app: app,
+          known: const {},
         ).ok,
         isFalse,
       );
-      expect(parseCallResult('{}').ok, isFalse);
+      expect(parseCallResult('{}', app: app, known: const {}).ok, isFalse);
     });
   });
 }

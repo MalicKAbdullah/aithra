@@ -5,13 +5,16 @@ import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../chat/chat_models.dart';
 import '../../chat/chat_session.dart';
 import '../../services.dart';
+import '../../tools/plan.dart';
+import '../../tools/tool_run.dart';
 import '../../voice/read_aloud.dart';
 import '../../voice/sentence_splitter.dart';
 import '../../voice/speech_service.dart';
 import '../aithra_type.dart';
-import '../widgets/action_card.dart';
+import '../widgets/session_actions.dart';
 import '../widgets/speech_notice.dart';
 import '../widgets/voice_orb.dart';
 
@@ -265,21 +268,31 @@ class _VoiceModeScreenState extends State<VoiceModeScreen> {
                             ),
                         ],
                         const Spacer(),
-                        // An action the model asked for waits for a tap;
-                        // spoken confirmation is not needed.
+                        // The newest request's actions, compact: an action
+                        // in Ask first waits for a tap here.
                         ListenableBuilder(
                           listenable: _session,
                           builder: (context, _) {
                             final newest = _session.messages.firstOrNull;
-                            final runs = newest == null
-                                ? null
-                                : _session.actions[newest.id];
-                            if (runs == null) return const SizedBox.shrink();
-                            return ActionCards(
-                              runs: runs,
-                              onResolve: (ord, run) => unawaited(
-                                _session.resolveAction(newest!, ord, run: run),
-                              ),
+                            if (newest == null || newest.role != Role.model) {
+                              return const SizedBox.shrink();
+                            }
+                            final chain = _session.chainOf(newest);
+                            final acted = [
+                              for (final m in chain)
+                                if (_session.actions.containsKey(m.id)) m,
+                            ];
+                            if (acted.isEmpty) return const SizedBox.shrink();
+                            final plan = planOf([
+                              for (final m in chain)
+                                _session.actions[m.id] ?? const <ToolRun>[],
+                            ]);
+                            return SessionActions(
+                              session: _session,
+                              message: plan == null
+                                  ? acted.last
+                                  : chain[plan.anchor],
+                              compact: true,
                             );
                           },
                         ),

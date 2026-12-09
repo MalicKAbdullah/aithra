@@ -7,14 +7,15 @@ import 'package:flutter/services.dart';
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
 import '../chat/context_builder.dart';
-import '../chat/prompts.dart' show PromptTier;
 import '../engine/engine_service.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
+import '../tools/tool.dart';
 import '../tools/tool_history.dart';
+import '../tools/tool_kit.dart';
 import '../tools/tool_protocol.dart';
-import '../tools/tool_registry.dart';
 import '../tools/tool_run.dart';
+import '../ui/widgets/action_card.dart' show RunControls;
 import 'ask_controller.dart';
 
 /// One line of the assist sheet's conversation.
@@ -80,7 +81,7 @@ class AssistController extends ChangeNotifier {
   bool _firstFitted = false;
   AssistReply? _awaiting;
   ToolMode _mode = ToolMode.off;
-  ToolRegistry? _registry;
+  ToolOffer? _offer;
   Generation? _generation;
   bool _stopRequested = false;
   int? _usedTokens;
@@ -193,9 +194,7 @@ class AssistController extends ChangeNotifier {
         final g = _generation = engine.generate(
           [EngineTurn('system', setup.system), ..._history],
           keepContext: true,
-          tools: _mode == ToolMode.native
-              ? _registry!.declarationsJson()
-              : null,
+          tools: _offer?.declarations,
         );
         final raw = StringBuffer();
         var shown = 0;
@@ -227,16 +226,20 @@ class AssistController extends ChangeNotifier {
           ];
           text = answer.full.trim();
         }
-        final runner = _registry == null
+        final runner = calls.isEmpty
             ? null
-            : ToolRunner(_registry!, base.tools.env);
+            : ToolRunner(_offer!.registry, base.tools.env);
         final runs = [
           for (final c in calls)
-            await runner!.begin(c.name, c.arguments, error: c.error),
+            await runner!.propose(c.name, c.arguments, error: c.error),
         ];
         final reply = AssistReply(text, runs);
         if (text.isNotEmpty || runs.isNotEmpty) entries.add(reply);
         answer.reset();
+        notifyListeners();
+        for (final (i, r) in runs.indexed) {
+          if (runner!.runsOnItsOwn(r)) await _execute(runner, reply, i, false);
+        }
         if (runs.isEmpty) {
           _history.add(EngineTurn('model', text));
           return;
@@ -278,9 +281,10 @@ class AssistController extends ChangeNotifier {
     Future<int> cost(String text) async => counted.counts == null
         ? estimateTokens(text, ratio)
         : (await engine.countTokens([EngineTurn('user', text)])).counts!.single;
-    final declarations = _mode == ToolMode.native
-        ? await cost(_registry!.declarationsJson())
-        : 0;
+    final declarations = switch (_offer) {
+      null => 0,
+      final o => o.declarationTokens,
+    };
     final fitted = await fitMessage(
       PromptMessage(
         seq: 0,
@@ -299,8 +303,7 @@ class AssistController extends ChangeNotifier {
     return EngineTurn(first.role, fitted.text, first.images);
   }
 
-  /// The system message, and whether tools are offered (full tier, and
-  /// their declarations fit: toolsFit).
+  /// The system message, and the tools offered (ToolKit.offer).
   Future<({String system})> _setup(ModelSpec spec, int contextSize) async {
     final settings = base.settings;
     final engine = base.engine;
@@ -319,27 +322,49 @@ class AssistController extends ChangeNotifier {
       budget: systemBudget(contextSize),
       cost: cost,
     );
-    _mode = ToolMode.off;
-    _registry = null;
-    var toolText = '';
-    final registry = tier == PromptTier.full
-        ? await base.tools.registry()
-        : null;
-    if (registry != null) {
-      final native = spec.runtime == Runtime.litertlm;
-      final text = native ? '' : toolInstructions(registry);
-      final tokens = await cost(native ? registry.declarationsJson() : text);
-      if (toolsFit(contextSize, toolTokens: tokens)) {
-        _registry = registry;
-        _mode = native ? ToolMode.native : ToolMode.text;
-        toolText = text;
-      }
-    }
+    // Tools are measured against the question; the screen's text, which
+    // rides with the first question, is fitted to what they leave.
+    final native = spec.runtime == Runtime.litertlm;
+    final question = entries.whereType<AssistQuestion>().last.text;
+    final offer = _offer = await base.tools.offer(
+      native: native,
+      budget: toolBudget(
+        contextSize,
+        overhead: 0,
+        message: await cost(question),
+      ),
+      modelId: spec.id,
+      request: question,
+      costs: (texts) async => [for (final t in texts) await cost(t)],
+    );
+    final (mode, toolText) = switch (offer) {
+      null => (ToolMode.off, ''),
+      final o => (native ? ToolMode.native : ToolMode.text, o.instructions),
+    };
+    _mode = mode;
     return (
       system: buildSystemPrompt(
         draft.withTier(tier).withTools(toolText, canAct: _mode != ToolMode.off),
       ),
     );
+  }
+
+  /// Runs action [ord] of [reply], showing it running.
+  Future<void> _execute(
+    ToolRunner runner,
+    AssistReply reply,
+    int ord,
+    bool tapped,
+  ) async {
+    reply.runs[ord] = await runner.execute(
+      reply.runs[ord],
+      tapped: tapped,
+      update: (r) {
+        reply.runs[ord] = r;
+        notifyListeners();
+      },
+    );
+    notifyListeners();
   }
 
   /// The user's tap on card [ord] of [reply]. When every card is answered,
@@ -349,22 +374,39 @@ class AssistController extends ChangeNotifier {
         reply.runs[ord].state != RunState.pending) {
       return;
     }
-    var r = reply.runs[ord];
     if (run) {
       final registry = await base.tools.registry();
-      r = registry == null
-          ? r.withState(RunState.failed, 'Actions are switched off.')
-          : await ToolRunner(registry, base.tools.env).confirm(r);
+      if (registry == null) {
+        reply.runs[ord] = reply.runs[ord].failedWith(
+          'Acting on the phone is switched off.',
+          const Failure('Aithra can’t act on your phone right now.'),
+        );
+      } else {
+        await _execute(ToolRunner(registry, base.tools.env), reply, ord, true);
+      }
     } else {
-      r = r.withState(RunState.declined);
+      reply.runs[ord] = reply.runs[ord].withState(RunState.declined);
     }
-    reply.runs[ord] = r;
     notifyListeners();
     if (reply.runs.every((x) => x.resolved)) {
       _finishExchange(reply);
       await _run();
     }
   }
+
+  /// What the sheet's compact cards can do with action [ord] of [reply].
+  RunControls controls(AssistReply reply, int ord) => RunControls(
+    confirm: () => unawaited(resolve(reply, ord, run: true)),
+    cancel: () => reply.runs[ord].state == RunState.running
+        ? unawaited(base.tools.cancelCalls())
+        : unawaited(resolve(reply, ord, run: false)),
+    undo: () async {
+      final r = await ToolRunner.undo(base.tools.env, reply.runs[ord]);
+      reply.runs[ord] = r.run;
+      notifyListeners();
+      return r.error;
+    },
+  );
 
   Future<void> stop() async {
     _stopRequested = true;

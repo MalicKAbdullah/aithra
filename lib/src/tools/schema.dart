@@ -66,11 +66,25 @@ String? _value(
       if (v is! bool) return bad('true or false');
       out[name] = v;
     case 'array':
+      final items = (p['items']! as Map).cast<String, Object?>();
+      if (items['type'] == 'object') {
+        if (v is! List || v.isEmpty || v.any((e) => e is! Map)) {
+          return bad('a non-empty list of objects');
+        }
+        final list = <Map<String, Object?>>[];
+        for (final (i, e) in v.indexed) {
+          final item = <String, Object?>{};
+          final error = checkArguments('$name[$i]', items, e, item);
+          if (error != null) return error;
+          list.add(item);
+        }
+        out[name] = list;
+        return null;
+      }
       if (v is! List || v.isEmpty || v.any((e) => e is! String)) {
         return bad('a non-empty list of strings');
       }
-      final itemOptions = ((p['items'] as Map?)?['enum'] as List?)
-          ?.cast<String>();
+      final itemOptions = (items['enum'] as List?)?.cast<String>();
       if (itemOptions != null && v.any((e) => !itemOptions.contains(e))) {
         return bad('a list of ${itemOptions.join(', ')}');
       }

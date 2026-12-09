@@ -1,11 +1,16 @@
 import 'dart:convert';
 
+import 'modes.dart';
 import 'tool.dart';
 import 'tool_registry.dart';
 
 enum RunState {
-  /// A confirmation tool waiting for the user's tap.
+  /// Proposed: waits for the user's tap (Ask first).
   pending,
+
+  /// Working now. Never stored as the last word: a run found stored in
+  /// this state had its app closed under it (see [ToolRun.fromJson]).
+  running,
   done,
   failed,
 
@@ -15,157 +20,360 @@ enum RunState {
   /// The user wrote again without answering the card.
   skipped,
 
-  /// The call did not match the tool's schema (or no such tool); the error
-  /// went back to the model.
+  /// The call did not match the tool's schema (or no such tool, or its app
+  /// is off); the error went back to the model.
   rejected,
+
+  /// Done, then reversed by the user's Undo.
+  undone,
 }
 
-/// One tool call in a chat: what was asked, what the card said and what
+/// One tool call in a chat: what was asked, what the card says and what
 /// came of it. Stored with the message it belongs to.
 class ToolRun {
   const ToolRun({
     required this.name,
     required this.arguments,
+    required this.app,
     required this.title,
+    required this.verb,
     required this.summary,
     required this.risk,
     required this.state,
     this.result,
+    this.outcome,
+    this.failure,
+    this.status,
   });
 
-  factory ToolRun.fromJson(Map<String, Object?> j) => ToolRun(
-    name: j['name']! as String,
-    arguments: j['arguments'],
-    title: j['title']! as String,
-    summary: j['summary']! as String,
-    risk: ToolRisk.values.byName(j['risk']! as String),
-    state: RunState.values.byName(j['state']! as String),
-    result: j['result'] as String?,
-  );
+  /// A stored run. One stored while it was running did not finish: Aithra
+  /// closed before it answered.
+  factory ToolRun.fromJson(Map<String, Object?> j) {
+    final run = ToolRun(
+      name: j['name']! as String,
+      arguments: j['arguments'],
+      app: j['app'] as String?,
+      title: j['title']! as String,
+      // A run stored without its own verb is named by its title.
+      verb: j['verb'] as String? ?? j['title']! as String,
+      summary: j['summary']! as String,
+      risk: ToolRisk.values.byName(j['risk']! as String),
+      state: RunState.values.byName(j['state']! as String),
+      result: j['result'] as String?,
+      outcome: switch (j['outcome']) {
+        final Map m => Outcome.fromJson(Map<String, Object?>.from(m)),
+        _ => _storedOutcome(j),
+      },
+      failure: switch (j['failure']) {
+        final Map m => Failure.fromJson(Map<String, Object?>.from(m)),
+        _ when j['state'] == RunState.failed.name => Failure(
+          j['result']! as String,
+        ),
+        _ => null,
+      },
+    );
+    return run.state == RunState.running ? run.interrupted() : run;
+  }
+
+  /// The outcome of a done run stored without one (Aithra 0.7 and
+  /// before): the words its card showed then, the tool's title and the
+  /// answer of a read-only tool or the arguments of an action.
+  static Outcome? _storedOutcome(Map<String, Object?> j) {
+    if (j['state'] != RunState.done.name) return null;
+    final read = j['risk'] == ToolRisk.readOnly.name;
+    return Outcome(
+      read ? OutcomeKind.read : OutcomeKind.completed,
+      j['title']! as String,
+      detail: read ? j['result']! as String : j['summary']! as String,
+    );
+  }
 
   final String name;
 
-  /// The arguments as the model wrote them.
+  /// The arguments the call runs with: as the model wrote them, as
+  /// [Tool.resolve] settled them, or as the user edited them.
   final Object? arguments;
+
+  /// The id of the app ([ToolProvider.id]) the tool belongs to; null for a
+  /// call to no known tool.
+  final String? app;
+
+  /// The proposal's heading: "Start a timer".
   final String title;
+
+  /// The button that runs it: "Start timer".
+  final String verb;
+
+  /// The arguments in words.
   final String summary;
   final ToolRisk risk;
   final RunState state;
+
+  /// What the model reads: the tool's text, or the error.
   final String? result;
+  final Outcome? outcome;
+  final Failure? failure;
+
+  /// What a running action is doing now, for the card; not stored.
+  final String? status;
 
   Map<String, Object?> toJson() => {
     'name': name,
     'arguments': arguments,
+    'app': app,
     'title': title,
+    'verb': verb,
     'summary': summary,
     'risk': risk.name,
     'state': state.name,
     'result': result,
+    'outcome': ?outcome?.toJson(),
+    'failure': ?failure?.toJson(),
   };
 
-  ToolRun withState(RunState state, [String? result]) => ToolRun(
+  ToolRun _with({
+    required RunState state,
+    String? result,
+    Outcome? outcome,
+    Failure? failure,
+    String? status,
+    Object? arguments,
+    String? summary,
+    String? verb,
+  }) => ToolRun(
     name: name,
-    arguments: arguments,
+    arguments: arguments ?? this.arguments,
+    app: app,
     title: title,
-    summary: summary,
+    verb: verb ?? this.verb,
+    summary: summary ?? this.summary,
     risk: risk,
     state: state,
     result: result,
+    outcome: outcome,
+    failure: failure,
+    status: status,
   );
 
-  bool get resolved => state != RunState.pending;
+  ToolRun withState(RunState state) => _with(state: state);
+
+  ToolRun running(String? status) =>
+      _with(state: RunState.running, status: status);
+
+  ToolRun finished(ToolResult r) => _with(
+    state: r.ok ? RunState.done : RunState.failed,
+    result: r.text,
+    outcome: r.outcome,
+    failure: r.failure,
+  );
+
+  ToolRun failedWith(String modelText, Failure failure) =>
+      _with(state: RunState.failed, result: modelText, failure: failure);
+
+  ToolRun undone() =>
+      _with(state: RunState.undone, result: result, outcome: outcome);
+
+  ToolRun interrupted() => failedWith(
+    'Aithra closed before this action finished; whether it took effect is '
+    'unknown.',
+    const Failure('Aithra closed before this finished.', retry: true),
+  );
+
+  /// The same proposal with the user's edited arguments.
+  ToolRun edited(Tool tool, Map<String, Object?> args) => _with(
+    state: RunState.pending,
+    arguments: args,
+    summary: tool.summary(args),
+    verb: tool.verb(args),
+  );
+
+  bool get resolved => state != RunState.pending && state != RunState.running;
 
   /// What the model reads as this call's result.
   String get modelResult => switch (state) {
     RunState.done || RunState.failed || RunState.rejected => result!,
+    RunState.undone => '$result The user then undid it.',
     RunState.declined => 'The user declined this action.',
     RunState.skipped => 'The user moved on without confirming this action.',
     RunState.pending => 'Waiting for the user to confirm this action.',
+    RunState.running => 'This action is still running.',
   };
 
   bool get isError => state == RunState.failed || state == RunState.rejected;
 }
 
-/// Checks calls against the registry and runs them: read-only tools at
-/// once, confirmation tools when the user taps.
+/// Checks calls against the registry and runs them: on their own in Auto
+/// (and read-only tools), on the user's tap in Ask first.
 class ToolRunner {
   ToolRunner(this.registry, this.env);
 
   final ToolRegistry registry;
   final ToolEnv env;
 
-  /// A call as the model wrote it: [error] is set when the reply could not
-  /// be read as a call at all.
-  Future<ToolRun> begin(String name, Object? arguments, {String? error}) async {
-    if (error != null) {
-      return _rejected(name, arguments, error);
+  /// A call as the model wrote it, checked: a proposal, or rejected with
+  /// the error for the model. [error] is set when the reply could not be
+  /// read as a call at all.
+  Future<ToolRun> propose(
+    String name,
+    Object? arguments, {
+    String? error,
+  }) async {
+    if (error != null) return _rejected(name, arguments, error);
+    switch (registry.check(name, arguments)) {
+      case ToolOff(:final provider):
+        return ToolRun(
+          name: name,
+          arguments: arguments,
+          app: provider.id,
+          title: provider.title,
+          verb: provider.title,
+          summary: '',
+          risk: ToolRisk.confirm,
+          state: RunState.rejected,
+          result:
+              'The user switched off ${provider.title} in Linked apps, so '
+              'this cannot run. Tell them they can turn it on there.',
+          failure: Failure(
+            '${provider.title} is off',
+            fix: TurnOnFix('Turn on', provider.id),
+          ),
+        );
+      case ToolInvalid(:final error):
+        return _rejected(name, arguments, error);
+      case ToolValid(:final tool, :final args):
+        final resolved = await tool.resolve(env, args);
+        if (resolved.error case final error?) {
+          return _rejected(name, arguments, error);
+        }
+        final settled = resolved.args!;
+        return ToolRun(
+          name: name,
+          arguments: settled,
+          app: registry.providerOf(name)!.id,
+          title: tool.title,
+          verb: tool.verb(settled),
+          summary: tool.summary(settled),
+          risk: tool.risk,
+          state: RunState.pending,
+        );
     }
-    return switch (registry.check(name, arguments)) {
-      ToolInvalid(:final error) => _rejected(name, arguments, error),
-      ToolValid(:final tool, :final args) =>
-        tool.risk == ToolRisk.readOnly
-            ? await _execute(
-                ToolRun(
-                  name: name,
-                  arguments: arguments,
-                  title: tool.title,
-                  summary: tool.summary(args),
-                  risk: tool.risk,
-                  state: RunState.pending,
-                ),
-                tool,
-                args,
-              )
-            : ToolRun(
-                name: name,
-                arguments: arguments,
-                title: tool.title,
-                summary: tool.summary(args),
-                risk: tool.risk,
-                state: RunState.pending,
-              ),
-    };
   }
+
+  /// Whether a proposal runs without waiting for the user.
+  bool runsOnItsOwn(ToolRun run) =>
+      run.state == RunState.pending &&
+      registry.modeOf(run.name) == ActionMode.auto;
 
   ToolRun _rejected(String name, Object? arguments, String error) => ToolRun(
     name: name,
     arguments: arguments,
+    app: registry.providerOf(name)?.id,
     title: 'Action not understood',
+    verb: '',
     summary: name,
     risk: ToolRisk.readOnly,
     state: RunState.rejected,
     result: error,
   );
 
-  /// Runs a pending confirmation [run] after the user's tap.
-  Future<ToolRun> confirm(ToolRun run) async {
-    assert(run.state == RunState.pending && run.risk == ToolRisk.confirm);
+  /// Runs proposal [run]: on its own, or on the user's tap ([tapped]).
+  /// [update] sees it running, with each status line, before it ends.
+  Future<ToolRun> execute(
+    ToolRun run, {
+    required bool tapped,
+    required void Function(ToolRun) update,
+  }) async {
+    assert(run.state == RunState.pending || run.state == RunState.failed);
     switch (registry.check(run.name, run.arguments)) {
+      case ToolOff(:final provider):
+        return run.failedWith(
+          '${provider.title} is switched off in Linked apps.',
+          Failure(
+            '${provider.title} is off',
+            fix: TurnOnFix('Turn on', provider.id),
+          ),
+        );
       case ToolInvalid(:final error):
-        return run.withState(RunState.failed, error);
+        return run.failedWith(error, const Failure('This action can’t run.'));
       case ToolValid(:final tool, :final args):
-        return _execute(run, tool, args);
+        update(run.running(null));
+        final permission = tool.permission;
+        if (permission != null && !await env.permission(permission)) {
+          return run.failedWith(
+            'The user has not allowed ${tool.title} (permission '
+            '$permission). It can be allowed in Android settings.',
+            Failure(
+              'Aithra isn’t allowed to ${tool.title.toLowerCase()}.',
+              fix: PermissionFix('Allow', permission),
+              retry: true,
+            ),
+          );
+        }
+        try {
+          return run.finished(
+            await tool.run(
+              env,
+              args,
+              RunContext(tapped: tapped, status: (s) => update(run.running(s))),
+            ),
+          );
+        } on Exception catch (e) {
+          return run.failedWith(
+            '$e',
+            const Failure('Something went wrong.', retry: true),
+          );
+        }
     }
   }
 
-  Future<ToolRun> _execute(
+  /// The proposal with [args] the user edited, or the reason they cannot
+  /// run, in words for the user.
+  Future<({ToolRun? run, String? error})> edit(
     ToolRun run,
-    Tool tool,
     Map<String, Object?> args,
   ) async {
-    final permission = tool.permission;
-    if (permission != null && !await env.permission(permission)) {
-      return run.withState(
-        RunState.failed,
-        'The user has not allowed ${tool.title} (permission '
-        '$permission). It can be allowed in Android settings.',
-      );
+    switch (registry.check(run.name, args)) {
+      case ToolValid(:final tool, args: final valid):
+        final resolved = await tool.resolve(env, valid);
+        return resolved.error == null
+            ? (run: run.edited(tool, resolved.args!), error: null)
+            : (run: null, error: resolved.error);
+      case ToolInvalid(:final error):
+        return (run: null, error: error);
+      case ToolOff(:final provider):
+        return (run: null, error: '${provider.title} is off.');
     }
-    try {
-      final r = await tool.run(env, args);
-      return run.withState(r.ok ? RunState.done : RunState.failed, r.text);
-    } on Exception catch (e) {
-      return run.withState(RunState.failed, '$e');
+  }
+
+  /// Reverses a done [run] through its outcome's undo. The run as it
+  /// stands after: undone, or unchanged with the reason it could not be.
+  static Future<({ToolRun run, String? error})> undo(
+    ToolEnv env,
+    ToolRun run,
+  ) async {
+    switch (run.outcome!.undo!) {
+      case DeviceUndo(:final op, :final args):
+        final r = await env.device(op, args);
+        return r.ok
+            ? (run: run.undone(), error: null)
+            : (run: run, error: r.text);
+      case ProviderUndo(:final package, :final tool, :final arguments):
+        try {
+          final reply = jsonDecode(
+            await env.callProvider(
+              package,
+              tool,
+              arguments,
+              onProgress: (_) {},
+            ),
+          );
+          final failed = reply is! Map || reply['isError'] == true;
+          return failed
+              ? (run: run, error: 'The app couldn’t undo it.')
+              : (run: run.undone(), error: null);
+        } on Exception catch (e) {
+          return (run: run, error: '$e');
+        }
     }
   }
 }

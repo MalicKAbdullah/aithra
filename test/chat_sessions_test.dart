@@ -513,7 +513,7 @@ class Harness {
       settings: settings,
     );
     final queue = ReplyQueue();
-    final toolKit = ToolKit(native, settings);
+    final toolKit = ToolKit(native, settings, embedder: () => null);
     final sessions = ChatSessions(
       store: store,
       create: (c) => ChatSession(

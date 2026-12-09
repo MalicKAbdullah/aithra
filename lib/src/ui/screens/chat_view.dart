@@ -18,13 +18,13 @@ import '../widgets/composer_attach.dart';
 import '../widgets/library_toggle.dart';
 import '../widgets/find_bar.dart';
 import '../widgets/greeting.dart';
-import '../widgets/action_card.dart';
 import '../widgets/markdown_view.dart' show CitationScope;
 import '../widgets/message_actions.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/perf_hud.dart';
 import '../widgets/prompt_shortcut_chips.dart';
 import '../widgets/reveal.dart';
+import '../widgets/session_actions.dart';
 import '../widgets/speed_line.dart';
 import 'memories_screen.dart';
 import 'models_screen.dart';
@@ -392,12 +392,8 @@ class _ChatViewState extends State<ChatView> {
       session: _session,
       message: m,
       footer: [
-        if (_session.actions[m.id] case final runs?)
-          ActionCards(
-            runs: runs,
-            onResolve: (ord, run) =>
-                unawaited(_session.resolveAction(m, ord, run: run)),
-          ),
+        if (_session.actions.containsKey(m.id))
+          SessionActions(session: _session, message: m),
         if (_session.thoughts[m.id] case final thought?) _ThoughtsRow(thought),
         if (_session.sources[m.id] case final sources?)
           SourcesRow(sources: sources),

@@ -28,6 +28,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
@@ -152,7 +153,7 @@ class NativeChannels(
             val (result, text) = pendingNote ?: return@registerForActivityResult
             pendingNote = null
             if (uri == null) {
-                result.success(OpResult(false, "The user did not choose a place to save it.").toMap())
+                result.success(OpResult(false, "The user did not choose a place to save it.", problem = "cancelled").toMap())
             } else {
                 onIo(result) {
                     activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
@@ -362,7 +363,16 @@ class NativeChannels(
                 activity.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
                 result.success(null)
             }
-            "tool.intent" -> result.success(ToolIntents.start(activity, call.argument<Map<String, Any?>>("spec")!!).toMap())
+            "tool.intent" -> result.success(ToolIntents.start(activity, call.argument<Map<String, Any?>>("spec")!!))
+            "tool.resolve" -> result.success(ToolIntents.resolve(activity, call.argument<Map<String, Any?>>("spec")!!))
+            "tool.icon" -> onIo(result) {
+                try {
+                    png(activity.packageManager.getApplicationIcon(call.argument<String>("package")!!))
+                } catch (e: PackageManager.NameNotFoundException) {
+                    null
+                }
+            }
+            "tool.granted" -> result.success(deviceOps.hasPermission(call.argument<String>("permission")!!))
             "tool.device" -> {
                 val op = call.argument<String>("op")!!
                 val args = call.argument<Map<String, Any?>>("args")!!
@@ -395,11 +405,23 @@ class NativeChannels(
                 result.success(null)
             }
             "tool.providerCall" -> onIo(result) {
+                val callId = call.argument<Int>("callId")!!
                 toolProviders.call(
                     call.argument<String>("package")!!,
                     call.argument<String>("tool")!!,
                     call.argument<String>("arguments")!!,
-                )
+                ) { json ->
+                    val progress = JSONObject(json)
+                    events.send(
+                        mapOf(
+                            "type" to "toolProgress",
+                            "callId" to callId,
+                            "progress" to progress.getDouble("progress"),
+                            "total" to if (progress.has("total")) progress.getDouble("total") else null,
+                            "message" to if (progress.has("message")) progress.getString("message") else null,
+                        ),
+                    )
+                }
             }
 
             "app.visible" -> result.success(app.replies.visible)
@@ -489,6 +511,7 @@ class NativeChannels(
                 db.updateAction(call.argument<Number>("msgId")!!.toLong(), call.argument<Int>("ord")!!, call.argument<String>("data")!!)
             }
             "db.actions" -> onDb(result) { db.actions(call.argument<String>("convId")!!) }
+            "db.recentActions" -> onDb(result) { db.recentActions() }
             "db.image" -> onDb(result) { db.image(call.argument<String>("id")!!, call.argument<Boolean>("thumb")!!) }
             "db.search" -> onDb(result) { db.search(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }
             "db.searchText" -> onDb(result) { db.searchText(call.argument<String>("query")!!, call.argument<Int>("limit")!!) }

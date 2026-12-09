@@ -1,73 +1,417 @@
-/// Whether running a tool changes anything outside Aithra. Confirmation
-/// tools wait for the user's tap on a card; read-only tools run at once.
+/// Whether running a tool changes anything outside Aithra. Read-only tools
+/// have no side effects; the rest change the phone or hand work to an app.
 enum ToolRisk { readOnly, confirm }
 
-/// What a tool gives back to the model.
+/// How far Aithra could see an action through, so a card never claims more
+/// than Android reported.
+enum OutcomeKind {
+  /// Aithra did it and Android confirmed it (an event id came back, the
+  /// volume was set).
+  completed,
+
+  /// Another app accepted a complete request that it carries out itself;
+  /// Android reports nothing back (AlarmClock intents return no result).
+  handedOff,
+
+  /// Another app opened a draft the user finishes there (dialer, message
+  /// compose, the calendar's new-event screen).
+  awaitingUser,
+
+  /// A read-only answer.
+  read,
+}
+
+/// An installed app, as PackageManager names it.
+class AppRef {
+  const AppRef(this.package, this.label);
+
+  factory AppRef.fromJson(Map<String, Object?> j) =>
+      AppRef(j['package']! as String, j['label']! as String);
+
+  final String package;
+  final String label;
+
+  Map<String, Object?> toJson() => {'package': package, 'label': label};
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppRef && other.package == package && other.label == label;
+
+  @override
+  int get hashCode => Object.hash(package, label);
+}
+
+/// Where a result can be seen: an activity in [app].
+class ViewSpec {
+  const ViewSpec(this.intent, this.app);
+
+  factory ViewSpec.fromJson(Map<String, Object?> j) => ViewSpec(
+    Map<String, Object?>.from(j['intent']! as Map),
+    AppRef.fromJson(Map<String, Object?>.from(j['app']! as Map)),
+  );
+
+  /// A `tool.intent` spec (see ToolIntents.kt).
+  final Map<String, Object?> intent;
+  final AppRef app;
+
+  Map<String, Object?> toJson() => {'intent': intent, 'app': app.toJson()};
+}
+
+/// How to reverse a completed action exactly.
+sealed class UndoSpec {
+  const UndoSpec();
+
+  static UndoSpec fromJson(Map<String, Object?> j) => switch (j['kind']) {
+    'device' => DeviceUndo(
+      j['op']! as String,
+      Map<String, Object?>.from(j['args']! as Map),
+    ),
+    'provider' => ProviderUndo(
+      j['package']! as String,
+      j['tool']! as String,
+      Map<String, Object?>.from(j['arguments']! as Map),
+    ),
+    final kind => throw FormatException('Unknown undo kind $kind'),
+  };
+
+  Map<String, Object?> toJson();
+}
+
+/// A device operation that puts back what the action changed (the volume
+/// level, the torch, Do Not Disturb, a calendar event Aithra added).
+class DeviceUndo extends UndoSpec {
+  const DeviceUndo(this.op, this.args);
+  final String op;
+  final Map<String, Object?> args;
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'device', 'op': op, 'args': args};
+}
+
+/// A call to the provider app's own undo tool (`_meta.card.undo`).
+class ProviderUndo extends UndoSpec {
+  const ProviderUndo(this.package, this.tool, this.arguments);
+  final String package;
+  final String tool;
+  final Map<String, Object?> arguments;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'provider',
+    'package': package,
+    'tool': tool,
+    'arguments': arguments,
+  };
+}
+
+/// The one thing that would let a failed action work.
+sealed class Fix {
+  const Fix(this.label);
+
+  static Fix fromJson(Map<String, Object?> j) => switch (j['kind']) {
+    'intent' => IntentFix(
+      j['label']! as String,
+      Map<String, Object?>.from(j['intent']! as Map),
+    ),
+    'permission' => PermissionFix(
+      j['label']! as String,
+      j['permission']! as String,
+    ),
+    'app' => TurnOnFix(j['label']! as String, j['app']! as String),
+    final kind => throw FormatException('Unknown fix kind $kind'),
+  };
+
+  /// The button's words, verb first.
+  final String label;
+
+  Map<String, Object?> toJson();
+}
+
+/// Opens a screen where the user allows what is missing.
+class IntentFix extends Fix {
+  const IntentFix(super.label, this.intent);
+  final Map<String, Object?> intent;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'intent',
+    'label': label,
+    'intent': intent,
+  };
+}
+
+/// Asks for a runtime permission (or opens Aithra's app settings when
+/// Android no longer asks).
+class PermissionFix extends Fix {
+  const PermissionFix(super.label, this.permission);
+  final String permission;
+
+  @override
+  Map<String, Object?> toJson() => {
+    'kind': 'permission',
+    'label': label,
+    'permission': permission,
+  };
+}
+
+/// Opens the linked app's page, for an app the user switched off.
+class TurnOnFix extends Fix {
+  const TurnOnFix(super.label, this.app);
+  final String app;
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'app', 'label': label, 'app': app};
+}
+
+/// What a card shows of a finished action.
+class Outcome {
+  const Outcome(
+    this.kind,
+    this.headline, {
+    this.detail,
+    this.handler,
+    this.view,
+    this.undo,
+  });
+
+  factory Outcome.fromJson(Map<String, Object?> j) => Outcome(
+    OutcomeKind.values.byName(j['kind']! as String),
+    j['headline']! as String,
+    detail: j['detail'] as String?,
+    handler: switch (j['handler']) {
+      final Map m => AppRef.fromJson(Map<String, Object?>.from(m)),
+      _ => null,
+    },
+    view: switch (j['view']) {
+      final Map m => ViewSpec.fromJson(Map<String, Object?>.from(m)),
+      _ => null,
+    },
+    undo: switch (j['undo']) {
+      final Map m => UndoSpec.fromJson(Map<String, Object?>.from(m)),
+      _ => null,
+    },
+  );
+
+  final OutcomeKind kind;
+
+  /// What happened, verb first and short: "Timer set", "Event added".
+  final String headline;
+  final String? detail;
+
+  /// The app that did the work, when another app did.
+  final AppRef? handler;
+  final ViewSpec? view;
+  final UndoSpec? undo;
+
+  Map<String, Object?> toJson() => {
+    'kind': kind.name,
+    'headline': headline,
+    'detail': ?detail,
+    'handler': ?handler?.toJson(),
+    'view': ?view?.toJson(),
+    'undo': ?undo?.toJson(),
+  };
+}
+
+/// What a card shows of a failed action.
+class Failure {
+  const Failure(this.headline, {this.fix, this.retry = false});
+
+  factory Failure.fromJson(Map<String, Object?> j) => Failure(
+    j['headline']! as String,
+    fix: switch (j['fix']) {
+      final Map m => Fix.fromJson(Map<String, Object?>.from(m)),
+      _ => null,
+    },
+    retry: j['retry']! as bool,
+  );
+
+  /// The cause in plain words.
+  final String headline;
+  final Fix? fix;
+
+  /// Whether running it again can work (after [fix], or a passing problem).
+  final bool retry;
+
+  Map<String, Object?> toJson() => {
+    'headline': headline,
+    'fix': ?fix?.toJson(),
+    'retry': retry,
+  };
+}
+
+/// What a tool gives back: [text] for the model, and for the card an
+/// [outcome] or a [failure].
 class ToolResult {
-  const ToolResult.ok(this.text) : ok = true;
-  const ToolResult.failed(this.text) : ok = false;
+  const ToolResult.ok(this.text, Outcome this.outcome)
+    : ok = true,
+      failure = null;
+  const ToolResult.failed(this.text, Failure this.failure)
+    : ok = false,
+      outcome = null;
 
   final bool ok;
   final String text;
+  final Outcome? outcome;
+  final Failure? failure;
 }
 
-/// What a tool may use to act: the phone, through [platform].
+/// What Android did with an activity a tool started.
+sealed class Launch {
+  const Launch();
+}
+
+class Launched extends Launch {
+  const Launched(this.handler);
+
+  /// The app that took it; null when Android asked the user to choose
+  /// (a share sheet, or no default app).
+  final AppRef? handler;
+}
+
+/// No app on the phone handles the intent.
+class NoHandler extends Launch {
+  const NoHandler();
+}
+
+/// Android refused to start it.
+class Refused extends Launch {
+  const Refused(this.message);
+  final String message;
+}
+
+/// What a device operation reported: [text] for the model, [data] the
+/// facts it observed (a previous value, an id), [problem] a code naming why
+/// it failed.
+class DeviceReply {
+  const DeviceReply(this.ok, this.text, {this.data = const {}, this.problem});
+
+  factory DeviceReply.fromMap(Map<String, Object?> m) => DeviceReply(
+    m['ok']! as bool,
+    m['text']! as String,
+    data: Map<String, Object?>.from(m['data']! as Map),
+    problem: m['problem'] as String?,
+  );
+
+  final bool ok;
+  final String text;
+  final Map<String, Object?> data;
+  final String? problem;
+}
+
+/// A running provider call's progress (MCP `notifications/progress`).
+class Progress {
+  const Progress(this.progress, {this.total, this.message});
+  final num progress;
+  final num? total;
+  final String? message;
+}
+
+/// What a tool may use to act: the phone, through the native bridge.
 abstract class ToolEnv {
-  /// Starts an activity described by [intent] (see `tool.intent` in
+  /// Starts the activity [intent] describes (see `tool.intent` in
   /// ToolIntents.kt).
-  Future<ToolResult> startIntent(Map<String, Object?> intent);
+  Future<Launch> startIntent(Map<String, Object?> intent);
+
+  /// The app that would take [intent], without starting it; null when none
+  /// would, or Android would ask the user to choose.
+  Future<AppRef?> resolve(Map<String, Object?> intent);
 
   /// Runs a device operation implemented natively (see DeviceOps.kt).
-  Future<ToolResult> device(String op, Map<String, Object?> args);
+  Future<DeviceReply> device(String op, Map<String, Object?> args);
 
   /// Calls [tool] of the installed provider app [package] with JSON
-  /// [arguments] (see docs/tools.md).
-  Future<ToolResult> callProvider(
+  /// [arguments] (see docs/tools.md); its progress reaches [onProgress].
+  /// The answer is the provider's raw `tools/call` result as JSON.
+  Future<String> callProvider(
     String package,
     String tool,
-    Map<String, Object?> arguments,
-  );
+    Map<String, Object?> arguments, {
+    required void Function(Progress) onProgress,
+  });
 
   /// Asks for the runtime [permission] if the user has not decided yet;
   /// whether it is granted.
   Future<bool> permission(String permission);
 
+  /// Whether [permission] is granted, without asking.
+  Future<bool> granted(String permission);
+
+  /// The labels of the phone's launchable apps.
+  Future<List<String>> appLabels();
+
+  /// Those of [candidates] the embedding model finds related to [query],
+  /// most related first; empty when nothing is, or no embedding model is
+  /// downloaded.
+  Future<List<String>> related(String query, List<String> candidates);
+
   DateTime now();
 }
 
+/// How a run started, and where it reports what it is doing.
+class RunContext {
+  const RunContext({required this.tapped, required this.status});
+
+  /// The user tapped the card's verb (Ask first). False when the run
+  /// started on its own (Auto, or a read-only tool).
+  final bool tapped;
+
+  /// A short line for the card while the run works ("Asking Ledgerly…").
+  final void Function(String status) status;
+}
+
 /// A capability the model can call. Implement it in one file and list it
-/// in a [ToolProvider]; the prompt, the schema, validation, the
-/// confirmation card and the result round-trip are generic.
+/// in a [ToolProvider]; the prompt, the schema, validation, the card, the
+/// mode (Auto / Ask first / Off) and the result round-trip are generic.
 abstract class Tool {
   const Tool();
 
   /// Unique across providers; letters, digits and underscores.
   String get name;
+
+  /// One sentence for the model.
   String get description;
 
   /// A JSON Schema of the arguments: an object whose properties are
   /// `string` (optionally with `enum` or `format: local-datetime`),
-  /// `integer`, `number`, `boolean` or `array` of strings.
+  /// `integer`, `number`, `boolean`, or `array` of strings or of objects
+  /// with such properties.
   Map<String, Object?> get inputSchema;
 
   ToolRisk get risk;
 
-  /// The card's heading, such as "Set an alarm".
+  /// The proposal's heading, verb first: "Start a timer".
   String get title;
 
-  /// What the tool does, in one short sentence to the user (Settings →
-  /// Actions); [description] is written for the model.
+  /// The button that runs it: "Start timer".
+  String verb(Map<String, Object?> args);
+
+  /// What the tool does, in one short sentence for people (Linked apps);
+  /// [description] is written for the model.
   String get blurb;
 
-  /// The Android runtime permission asked for at the tool's first use, or
-  /// null.
+  /// The runtime permission the tool cannot work without, asked for at its
+  /// first use; null when it needs none.
   String? get permission => null;
 
-  /// What will happen, in a sentence, from validated arguments.
+  /// The arguments as the card's detail line, never raw JSON.
   String summary(Map<String, Object?> args);
 
-  /// Runs the tool with arguments already checked against [inputSchema].
-  Future<ToolResult> run(ToolEnv env, Map<String, Object?> args);
+  /// Runs the tool with arguments already checked against [inputSchema]
+  /// (and [resolve]).
+  Future<ToolResult> run(
+    ToolEnv env,
+    Map<String, Object?> args,
+    RunContext context,
+  );
+
+  /// Checks what the schema cannot (an app name against the installed
+  /// apps): the arguments to run with, or why the call cannot run, for the
+  /// model.
+  Future<({Map<String, Object?>? args, String? error})> resolve(
+    ToolEnv env,
+    Map<String, Object?> args,
+  ) async => (args: args, error: null);
 
   Map<String, Object?> declaration() => {
     'name': name,
@@ -76,14 +420,18 @@ abstract class Tool {
   };
 }
 
-/// A group of tools the user switches on and off together (Settings →
-/// Actions lists providers and their tools).
+/// One app Aithra acts through, with its tools; the user switches it on
+/// and off and sets its mode in Linked apps.
 abstract class ToolProvider {
   const ToolProvider();
 
   /// Stable id, stored in settings.
   String get id;
+
+  /// The name shown when no installed app answers [handlerIntent].
   String get title;
+
+  /// What its actions do, for the Linked apps row.
   String get description;
 
   /// Whether the provider ships with Aithra. Third-party providers are off
@@ -91,6 +439,13 @@ abstract class ToolProvider {
   bool get builtIn;
 
   List<Tool> get tools;
+
+  /// An intent the app behind these tools answers, so Linked apps shows
+  /// that app's real name and icon; null for what Aithra does itself.
+  Map<String, Object?>? get handlerIntent => null;
+
+  /// Runtime permissions some of its tools use, for the app's page.
+  List<String> get permissions => const [];
 }
 
 /// Builds an object schema from [properties] (each a property schema).
@@ -136,5 +491,50 @@ String clock(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
 String dayAndTime(DateTime t) =>
     '${t.year}-${two(t.month)}-${two(t.day)} ${clock(t)}';
 
+const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _monthNames = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// A day as people read it on a card: "Fri 12 Dec".
+String cardDay(DateTime t) =>
+    '${_weekdayNames[t.weekday - 1]} ${t.day} ${_monthNames[t.month - 1]}';
+
+/// "Fri 12 Dec · 15:00".
+String cardDayTime(DateTime t) => '${cardDay(t)} · ${clock(t)}';
+
 /// The local time of a validated `local-datetime` argument.
 DateTime localTime(Object? v) => DateTime.parse(v! as String);
+
+/// The result of an activity a tool started: [outcome] when an app took
+/// it, else the failure Android reported. [model] says what happened for
+/// the model, given the app that took it.
+ToolResult launchResult(
+  Launch launch, {
+  required Outcome Function(AppRef? handler) outcome,
+  required String Function(AppRef? handler) model,
+}) => switch (launch) {
+  Launched(:final handler) => ToolResult.ok(model(handler), outcome(handler)),
+  NoHandler() => const ToolResult.failed(
+    'No app on this phone can do that.',
+    Failure('No app on this phone can do this.'),
+  ),
+  Refused(:final message) => ToolResult.failed(
+    'Android did not allow it: $message',
+    const Failure('Android didn’t allow this.', retry: true),
+  ),
+};
+
+/// "in Clock", or nothing when Android asked the user to choose an app.
+String inApp(AppRef? app) => app == null ? '' : ' in ${app.label}';

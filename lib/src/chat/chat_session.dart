@@ -21,13 +21,13 @@ import '../tools/tool_history.dart';
 import '../tools/tool_kit.dart';
 import '../tools/tool_protocol.dart';
 import '../tools/tool_registry.dart';
+import '../tools/tool.dart';
 import '../tools/tool_run.dart';
 import 'chat_export.dart';
 import 'chat_models.dart';
 import 'chat_titler.dart';
 import 'chat_store.dart';
 import 'context_builder.dart';
-import 'prompts.dart' show PromptTier;
 import 'reply_queue.dart';
 
 /// Reply text that grows while tokens stream in. Chunks are coalesced and
@@ -612,31 +612,29 @@ class ChatSession extends ChangeNotifier {
         budget: systemBudget(contextSize),
         cost: counted.cost,
       );
-      // Tools are offered on the full tier only, when they fit (toolsFit).
-      var toolMode = ToolMode.off;
-      var toolText = '';
-      var toolTokens = 0;
-      var toolTextTokens = 0;
-      final registry = tier == PromptTier.full
-          ? await _tools?.registry()
-          : null;
-      if (registry != null) {
-        final native = spec.runtime == Runtime.litertlm;
-        final text = native ? '' : toolInstructions(registry);
-        final tokens = await counted.cost(
-          native ? registry.declarationsJson() : text,
-        );
-        if (toolsFit(
+      // Tools are offered on every tier: as many declarations as fit the
+      // room the conversation leaves, the rest by name (ToolKit.offer).
+      final native = spec.runtime == Runtime.litertlm;
+      final offer = await _tools?.offer(
+        native: native,
+        budget: toolBudget(
           contextSize,
-          toolTokens: tokens,
           overhead: counted.overhead,
-        )) {
-          toolMode = native ? ToolMode.native : ToolMode.text;
-          toolText = text;
-          toolTokens = native ? tokens : 0;
-          toolTextTokens = native ? 0 : tokens;
-        }
-      }
+          message: counted.messages[history.last.id]!,
+        ),
+        modelId: spec.id,
+        request: _documentQuestion(history),
+        costs: counted.costs,
+      );
+      final (toolMode, toolText, toolTokens, toolTextTokens) = switch (offer) {
+        null => (ToolMode.off, '', 0, 0),
+        final o => (
+          native ? ToolMode.native : ToolMode.text,
+          o.instructions,
+          o.declarationTokens,
+          o.instructionTokens,
+        ),
+      };
       logStage(
         'aithra.reply',
         'context=$contextSize sized=${_assistant.contextSizing} '
@@ -795,9 +793,7 @@ class ChatSession extends ChangeNotifier {
         turns,
         keepContext: true,
         thinking: thinking,
-        tools: toolMode == ToolMode.native
-            ? registry!.declarationsJson()
-            : null,
+        tools: offer?.declarations,
       );
       _generation = generation;
       final thought = StringBuffer();
@@ -937,7 +933,7 @@ class ChatSession extends ChangeNotifier {
       unawaited(HapticFeedback.selectionClick());
       unawaited(_store.upsert(conv.id));
       if (rawCalls.isNotEmpty) {
-        await _beginRuns(saved['id']! as int, registry!, rawCalls);
+        await _beginRuns(saved['id']! as int, offer!.registry, rawCalls);
         _followUp =
             !interrupted &&
             actions[saved['id']! as int]!.every((r) => r.resolved);
@@ -1063,8 +1059,9 @@ class ChatSession extends ChangeNotifier {
     ];
   }
 
-  /// Checks the calls of reply [msgId] and runs the read-only ones; the
-  /// rest wait on cards. Stored with the reply.
+  /// Checks the calls of reply [msgId] and runs those that run on their
+  /// own (Auto, read-only), in order; the rest wait on cards. Stored with
+  /// the reply.
   Future<void> _beginRuns(
     int msgId,
     ToolRegistry registry,
@@ -1073,12 +1070,42 @@ class ChatSession extends ChangeNotifier {
     final runner = ToolRunner(registry, _tools!.env);
     final runs = <ToolRun>[
       for (final c in calls)
-        await runner.begin(c.name, c.arguments, error: c.error),
+        await runner.propose(c.name, c.arguments, error: c.error),
     ];
     actions[msgId] = runs;
     await _native.dbPutActions(msgId, [
       for (final r in runs) jsonEncode(r.toJson()),
     ]);
+    notifyListeners();
+    for (final (i, r) in runs.indexed) {
+      if (runner.runsOnItsOwn(r)) {
+        await _execute(runner, msgId, i, tapped: false);
+      }
+    }
+  }
+
+  /// Runs action [ord] of reply [msgId], showing it running. It is stored
+  /// as running first, so an app closed under it reads back as unfinished.
+  Future<void> _execute(
+    ToolRunner runner,
+    int msgId,
+    int ord, {
+    required bool tapped,
+  }) async {
+    final runs = actions[msgId]!;
+    final done = await runner.execute(
+      runs[ord],
+      tapped: tapped,
+      update: (r) {
+        if (runs[ord].state != RunState.running) {
+          unawaited(_native.dbUpdateAction(msgId, ord, jsonEncode(r.toJson())));
+        }
+        runs[ord] = r;
+        notifyListeners();
+      },
+    );
+    runs[ord] = done;
+    await _native.dbUpdateAction(msgId, ord, jsonEncode(done.toJson()));
     notifyListeners();
   }
 
@@ -1095,35 +1122,31 @@ class ChatSession extends ChangeNotifier {
 
   final Set<String> _resolving = {};
 
-  /// The user's tap on card [ord] of reply [m]: Do it ([run]) or Cancel.
-  /// When every card of the reply is answered, the model finishes its
-  /// answer with the results.
+  /// The user's tap on action [ord] of reply [m]: its verb ([run]) or
+  /// Cancel; Cancel on a running action stops a provider's call. When
+  /// every action of the reply is answered, the model finishes its answer
+  /// with the results.
   Future<void> resolveAction(
     ChatMessage m,
     int ord, {
     required bool run,
   }) async {
     final runs = actions[m.id];
-    if (runs == null || runs[ord].state != RunState.pending) return;
-    if (!_resolving.add('${m.id}/$ord')) {
-      // The action is already running: Cancel ends a provider's call that
-      // does not answer.
-      if (!run) await _tools?.cancelCalls();
+    if (runs == null) return;
+    if (runs[ord].state == RunState.running && !run) {
+      await _tools?.cancelCalls();
       return;
     }
+    if (runs[ord].state != RunState.pending) return;
+    if (!_resolving.add('${m.id}/$ord')) return;
     try {
-      var r = runs[ord];
       if (run) {
-        final registry = await _tools?.registry();
-        r = registry == null
-            ? r.withState(RunState.failed, 'Actions are switched off.')
-            : await ToolRunner(registry, _tools!.env).confirm(r);
+        await _runAgain(m, ord);
       } else {
-        r = r.withState(RunState.declined);
+        runs[ord] = runs[ord].withState(RunState.declined);
+        await _native.dbUpdateAction(m.id, ord, jsonEncode(runs[ord].toJson()));
+        notifyListeners();
       }
-      runs[ord] = r;
-      await _native.dbUpdateAction(m.id, ord, jsonEncode(r.toJson()));
-      notifyListeners();
     } finally {
       _resolving.remove('${m.id}/$ord');
     }
@@ -1133,6 +1156,81 @@ class ChatSession extends ChangeNotifier {
         identical(_messages.first, m)) {
       await _reply();
     }
+  }
+
+  /// Runs action [ord] of [m] on the user's tap: a proposal, or a failed
+  /// action tried again.
+  Future<void> _runAgain(ChatMessage m, int ord) async {
+    final runs = actions[m.id]!;
+    final registry = await _tools?.registry();
+    if (registry == null) {
+      runs[ord] = runs[ord].failedWith(
+        'Acting on the phone is switched off.',
+        const Failure('Aithra can’t act on your phone right now.'),
+      );
+      await _native.dbUpdateAction(m.id, ord, jsonEncode(runs[ord].toJson()));
+      notifyListeners();
+      return;
+    }
+    await _execute(ToolRunner(registry, _tools!.env), m.id, ord, tapped: true);
+  }
+
+  /// Runs failed action [ord] of [m] again, after the user fixed its cause.
+  Future<void> retryAction(ChatMessage m, int ord) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.failed) return;
+    if (!_resolving.add('${m.id}/$ord')) return;
+    try {
+      await _runAgain(m, ord);
+    } finally {
+      _resolving.remove('${m.id}/$ord');
+    }
+  }
+
+  /// Reverses done action [ord] of [m]; the reason it could not be, if so.
+  Future<String?> undoAction(ChatMessage m, int ord) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.done) return null;
+    final r = await ToolRunner.undo(_tools!.env, runs[ord]);
+    runs[ord] = r.run;
+    await _native.dbUpdateAction(m.id, ord, jsonEncode(r.run.toJson()));
+    notifyListeners();
+    return r.error;
+  }
+
+  /// Changes the arguments of proposal [ord] of [m] to [args]; the reason
+  /// they cannot run, if so.
+  Future<String?> editAction(
+    ChatMessage m,
+    int ord,
+    Map<String, Object?> args,
+  ) async {
+    final runs = actions[m.id];
+    if (runs == null || runs[ord].state != RunState.pending) return null;
+    final registry = await _tools?.registry();
+    if (registry == null) return 'Acting on the phone is switched off.';
+    final r = await ToolRunner(registry, _tools!.env).edit(runs[ord], args);
+    if (r.run case final edited?) {
+      runs[ord] = edited;
+      await _native.dbUpdateAction(m.id, ord, jsonEncode(edited.toJson()));
+      notifyListeners();
+    }
+    return r.error;
+  }
+
+  /// The model's replies to one user message, oldest first, that [m] is
+  /// one of: a request's chain of actions and answers.
+  List<ChatMessage> chainOf(ChatMessage m) {
+    final i = _messages.indexWhere((x) => x.id == m.id);
+    var newest = i, oldest = i;
+    while (newest > 0 && _messages[newest - 1].role == Role.model) {
+      newest--;
+    }
+    while (oldest + 1 < _messages.length &&
+        _messages[oldest + 1].role == Role.model) {
+      oldest++;
+    }
+    return [for (var j = oldest; j >= newest; j--) _messages[j]];
   }
 
   /// What to look up in the documents for the newest question: it and the

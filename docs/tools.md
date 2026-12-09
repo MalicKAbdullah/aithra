@@ -2,9 +2,47 @@
 
 Aithra's model can act on the phone by calling tools. Everything runs on the
 device. A tool is a name, a description, a JSON Schema for its arguments, a
-risk level and an executor. Tools that change something wait for the user's
-tap on a card in the chat; read-only tools run at once. The result goes back
-to the model, which finishes its answer.
+risk level and an executor. Tools belong to linked apps (Clock, Calendar,
+Phone, Messages, Contacts, Do Not Disturb, apps that offer tools of their
+own), and the user decides per app, and per action, how they run:
+
+- **Auto**: the action runs as soon as the model asks for it. The default
+  for built-in apps, set by Settings → Linked apps → Run without asking.
+- **Ask first**: the action waits for a tap on its card.
+- **Off**: the model is not offered the action, and a call to it shows a
+  card that opens the app's page to turn it on.
+
+Read-only actions (reading the calendar, a sum) run on their own unless
+the user set their app's mode. Apps from other developers are Off until
+the user switches them on, then Ask first; nothing a provider says about
+its tools makes them run without asking. Actions Android hands to another
+app stay honest in every mode: a call opens the dialer and a text opens
+Messages, unless the user tapped Call or Send on the card and granted the
+permission to do it directly.
+
+## What a card says
+
+A tool reports what happened as an `Outcome` (`lib/src/tools/tool.dart`),
+never only "done":
+
+| Kind | Means | Card |
+|---|---|---|
+| `completed` | Aithra did it and it is done (event inserted, flashlight on) | check, View and Undo when known |
+| `handedOff` | Another app took the request and does it (alarm to Clock) | check, View in that app |
+| `awaitingUser` | Another app is open with it, and the user finishes there (dialer, compose) | open mark, no claim it is done |
+| `read` | An answer the model tells in words | one quiet line |
+
+A failure is a `Failure` with a headline for the user and at most one
+`Fix` (open a settings screen, allow a permission, turn the app on) and
+whether trying again can help. A card shows at most two buttons. A
+proposal opens a form generated from the tool's schema on a tap, so the
+user can correct an argument before it runs.
+
+When a request needs more than one action, the model writes a plan with
+the built-in `update_plan` tool (steps, each `pending`, `in_progress` or
+`done`). The chat shows one checklist instead of a card per action; a step
+ticks as soon as Android reports its action finished. A single action
+never gets a plan.
 
 ## How a call travels
 
@@ -16,13 +54,26 @@ to the model, which finishes its answer.
   {...}}`, and results come back as `tool_result` blocks
   (`lib/src/tools/tool_protocol.dart`).
 
-Both read the same registry. Tools are offered on the full prompt tier only,
-and only when Settings → Actions is on and the tool is switched on.
+Both read the same registry (`tool_registry.dart`).
+
+## Which tools a turn offers
+
+Declarations take context room, so each turn offers what fits
+(`tool_selector.dart`, `ToolKit.offer`). The room is what the measured
+context leaves after the reply's headroom, the system prompt's share, the
+conversation and the newest message (`toolBudget` in
+`context_builder.dart`). Every tool is offered when all fit. Otherwise the
+tools are ranked by how related the embedding model finds each to the
+request (the plan tool first), declarations are added in that order while
+the measured total fits, and the others are listed by name on one line:
+"More tools you can call by name". A call to a named tool with good
+arguments runs; with wrong ones, the model hears the tool's signature and
+description and calls again. Token costs and tool embeddings are measured
+once per model and kept.
 
 ## Adding a built-in tool
 
-One file, one registration line. A tool extends `Tool`
-(`lib/src/tools/tool.dart`):
+One file, one registration line. A tool extends `Tool`:
 
 ```dart
 class Vibrate extends Tool {
@@ -35,42 +86,64 @@ class Vibrate extends Tool {
   @override
   String get title => 'Vibrate';
   @override
+  String verb(Map<String, Object?> args) => 'Vibrate';
+  @override
+  String get blurb => 'Vibrate your phone.';
+  @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
   Map<String, Object?> get inputSchema => objectSchema({});
   @override
-  String summary(Map<String, Object?> args) => 'Vibrate once';
+  String summary(Map<String, Object?> args) => 'Once';
   @override
-  Future<ToolResult> run(ToolEnv env, Map<String, Object?> args) =>
-      env.device('vibrate', args);
+  Future<ToolResult> run(
+    ToolEnv env,
+    Map<String, Object?> args,
+    RunContext context,
+  ) async {
+    final r = await env.device('vibrate', args);
+    return r.ok
+        ? ToolResult.ok(r.text, const Outcome(OutcomeKind.completed, 'Vibrated'))
+        : ToolResult.failed(r.text, const Failure('Couldn’t vibrate.'));
+  }
 }
 ```
 
 List it in a `ToolProvider` (`lib/src/tools/builtin/*.dart`); providers are
-listed in `builtin_providers.dart`. Settings → Actions picks it up.
+listed in `builtin_providers.dart`, and Linked apps shows each with the
+real app that handles its `handlerIntent`.
 
 How a tool reaches Android:
 
 - **An activity to open** (alarm, calendar, dialer, maps, share): call
-  `env.startIntent({...})` with `action`, `uri`, `type`, `extras`, `chooser`.
-  No Kotlin is needed (`ToolIntents.kt`).
-- **A platform call** (flashlight, volume, contacts): add a branch for the
-  operation to `DeviceOps.run` in Kotlin and call `env.device('op', args)`.
+  `env.startIntent({...})` with `action`, `uri`, `type`, `extras`,
+  `categories`, `package`, `chooser`. It answers which app took it, that
+  none can, or that Android refused (`ToolIntents.kt`); `launchResult`
+  turns that into the card. No Kotlin is needed.
+- **A platform call** (flashlight, volume, calendar insert): add a branch
+  to `DeviceOps.run` in Kotlin returning `{ok, text, data, problem}` and
+  call `env.device('op', args)`. Report the state before a change in
+  `data` so the outcome can offer Undo (`DeviceUndo`).
 - **A permission**: return it from `Tool.permission`; Aithra asks the first
-  time the tool runs and fails the call, with an explanation to the model,
-  if the user declines. Declare it in `AndroidManifest.xml`.
+  time the tool runs and fails with an Allow fix if the user declines.
+  Declare it in `AndroidManifest.xml`.
 
 Arguments reach `run` already validated against `inputSchema`. The schema
 subset is `string` (with `enum`, or `format: local-datetime`), `integer`,
-`number`, `boolean` and `array` of strings; `minimum` and `maximum` apply to
-numbers. A call that does not match is not run: the error text goes back to
-the model as the tool's result.
+`number`, `boolean`, and `array` of strings or of objects of this subset;
+`minimum` and `maximum` apply to numbers. A call that does not match is
+not run: the error text goes back to the model as the tool's result. A
+tool can also settle its arguments against the phone before it is
+proposed (`Tool.resolve`): `open_app` matches the name to an installed
+app's label and, without one, tells the model which installed apps the
+embedding model finds related.
 
 ## Tools from other apps
 
 An app offers tools to Aithra with an exported bound service. Aithra finds
-it, lists its tools, and shows them in Settings → Actions; the provider is
-off until the user switches it on, and every call needs a tap on a card.
+it, lists its tools, and shows the app in Settings → Linked apps; it is off
+until the user switches it on, and then each call asks first unless the
+user sets it to Auto.
 
 Contract (`ToolProviders.kt`, `ProviderProtocol`):
 
@@ -84,16 +157,29 @@ Contract (`ToolProviders.kt`, `ProviderProtocol`):
   permission as unheld, and a third app could define it first. The service
   therefore checks its caller itself (see the snippet below).
 - A `Messenger` interface. Request `what = 1` (list tools): reply `Bundle`
-  with `json` = `{"tools":[{"name","description","inputSchema"}]}`, the shape
-  of MCP's `tools/list`. Request `what = 2` (call): `Bundle` with `name` and
-  `arguments` (a JSON object as a string); reply `json` =
-  `{"content":[{"type":"text","text":"..."}],"isError":false}`, the shape of
-  MCP's `tools/call`.
+  with `json` = `{"tools":[{"name","description","inputSchema",
+  "annotations"?,"summary"?}]}`, the shape of MCP's `tools/list`. Request
+  `what = 2` (call): `Bundle` with `name` and `arguments` (a JSON object as
+  a string); reply `json` =
+  `{"content":[{"type":"text","text":"..."}],"isError":false,"_meta"?:{...}}`,
+  the shape of MCP's `tools/call`.
+- `annotations` are MCP's: `title` names the action on its card and in
+  Linked apps; `readOnlyHint` and `destructiveHint` are shown to the user
+  but never change how the action runs.
+- `summary` is a template for the card's detail line, with `{argument}`
+  placeholders: `"{title} in {list}"`. Without one, or when an argument it
+  names is missing, the card lists the arguments.
+- `_meta.card` shapes the result's card: `headline`, `detail`, `view` (an
+  `intent:` URI into the provider app, opened by View), and `undo`
+  (`{"name": <a tool of the same provider>, "arguments": {...}}`, called by
+  Undo). Without it the card says "Done in <app>" and shows the text.
+- While a call works, the provider may send `what = 3` messages with
+  `json` = `{"progress": number, "total"?: number, "message"?: string}` to
+  the call's `replyTo`; the card shows the message, or the percentage.
 - `inputSchema` uses the subset above. A tool outside it is left out and
-  reported in Settings.
+  reported on the app's page in Linked apps.
 - Aithra waits for each reply until the provider answers, its process
-  stops, or the user presses Stop. A provider that works for long reports
-  progress in its own UI and answers when done.
+  stops, or the user presses Stop.
 - The model sees the tool as `<package with _>__<name>`.
 
 Minimal provider:

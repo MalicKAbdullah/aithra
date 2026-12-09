@@ -10,9 +10,9 @@ import '../aithra_type.dart';
 import '../widgets/direct_intro.dart';
 import '../widgets/section_label.dart';
 import '../widgets/update_tiles.dart';
-import 'actions_screen.dart';
 import 'custom_instructions_screen.dart';
 import 'library_screen.dart';
+import 'linked_apps_screen.dart';
 import 'memories_screen.dart';
 import 'models_screen.dart';
 import 'performance_screen.dart';
@@ -129,11 +129,13 @@ class SettingsScreen extends StatelessWidget {
                 listenable: s.settings,
                 builder: (context, _) => SettingsTile(
                   icon: Icons.touch_app_outlined,
-                  title: 'Actions',
-                  subtitle: s.settings.actionsEnabled
-                      ? 'Alarms, calendar, apps and more, with your tap'
-                      : 'Off · Aithra only answers',
-                  onTap: () => _push(context, const ActionsScreen()),
+                  title: 'Linked apps',
+                  subtitle: !s.settings.actionsEnabled
+                      ? 'Off · Aithra only answers'
+                      : s.settings.autoRun
+                      ? 'Clock, Calendar, Phone and more · Auto'
+                      : 'Clock, Calendar, Phone and more · Ask first',
+                  onTap: () => _push(context, const LinkedAppsScreen()),
                   trailing: Switch(
                     value: s.settings.actionsEnabled,
                     onChanged: (v) =>

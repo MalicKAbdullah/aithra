@@ -102,9 +102,9 @@ class SystemContext {
 
   final DateTime now;
 
-  /// The instructions for calling tools (see toolInstructions), when the
-  /// runtime has no native tool calling and tools are offered; empty
-  /// otherwise.
+  /// What the system message says about tools (see ToolOffer.instructions):
+  /// the text protocol's instructions, or beside native declarations the
+  /// line naming tools not declared this turn; empty otherwise.
   final String tools;
 
   /// Tools are offered this turn (natively or as [tools]): the model may act
@@ -208,13 +208,21 @@ int taskHeadroom(int contextTokens) => contextTokens ~/ 8;
 /// instructions never crowd out the conversation itself.
 int systemBudget(int contextTokens) => (contextTokens * 0.3).floor();
 
-/// Whether tool declarations costing [toolTokens] can be offered. They take
-/// from the conversation's room, not the instructions' share: they fit when
-/// the instructions at their full share, the declarations and the template
-/// [overhead] still leave the reply its headroom and room for a message.
-bool toolsFit(int contextTokens, {required int toolTokens, int overhead = 0}) =>
-    systemBudget(contextTokens) + toolTokens + overhead <
-    contextTokens - replyHeadroom(contextTokens);
+/// The tokens tools may take in a turn. They take from the conversation's
+/// room, not the instructions' share: what the instructions at their full
+/// share, the template [overhead], the reply's headroom and the user's
+/// newest [message] leave. Older turns give way to them as to any part of
+/// the prompt.
+int toolBudget(
+  int contextTokens, {
+  required int overhead,
+  required int message,
+}) =>
+    contextTokens -
+    replyHeadroom(contextTokens) -
+    systemBudget(contextTokens) -
+    overhead -
+    message;
 
 /// The richest built-in instruction whose bare system message (without the
 /// optional parts) costs at most [budget] tokens by [cost]; the smallest

@@ -6,6 +6,7 @@ import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/device_fit.dart';
 import 'package:aithra/src/models/import_candidate.dart';
 import 'package:aithra/src/tools/builtin_providers.dart';
+import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -310,13 +311,10 @@ void main() {
     });
 
     test('the full instructions and every tool fit, at one token a byte', () {
-      // A phone with many apps: open_app lists every launcher label.
-      final registry = ToolRegistry.of(
-        builtInProviders(
-          appLabels: [for (var i = 0; i < 300; i++) 'Installed app $i'],
-        ),
-        enabled: (_, _) => true,
-      );
+      final registry = ToolRegistry.of([
+        const PlanProvider(),
+        ...builtInProviders,
+      ], mode: (_, _) => ActionMode.auto);
       // Tokenizers with byte fallback never make more tokens than bytes, so
       // this cost cannot be lower than the real one.
       int bytes(String text) => utf8.encode(text).length;
@@ -326,8 +324,8 @@ void main() {
       );
       expect(bytes(system), lessThanOrEqualTo(systemBudget(context)));
       expect(
-        toolsFit(context, toolTokens: bytes(registry.declarationsJson())),
-        isTrue,
+        bytes(registry.declarationsJson()),
+        lessThanOrEqualTo(toolBudget(context, overhead: 0, message: 0)),
       );
     });
 
@@ -340,18 +338,22 @@ void main() {
       expect(tier, PromptTier.full);
     });
 
-    test('at the file default the tools would not fit', () {
-      final registry = ToolRegistry.of(
-        builtInProviders(
-          appLabels: [for (var i = 0; i < 150; i++) 'Installed app $i'],
-        ),
-        enabled: (_, _) => true,
-      );
+    test('at the file default every tool still fits a short message', () {
+      final registry = ToolRegistry.of([
+        const PlanProvider(),
+        ...builtInProviders,
+      ], mode: (_, _) => ActionMode.auto);
       // The ratio Gemma 4 E2B showed on the emulator: 0.214 tokens a byte.
       final tokens = (utf8.encode(registry.declarationsJson()).length * 0.214)
           .ceil();
-      expect(toolsFit(fileFacts.maxContextTokens, toolTokens: tokens), isFalse);
-      expect(toolsFit(e2b.contextTokens, toolTokens: tokens), isTrue);
+      // With the conversation taking the rest, selection offers part
+      // (tool_selector.dart); an empty one leaves room for all.
+      expect(
+        tokens,
+        lessThanOrEqualTo(
+          toolBudget(fileFacts.maxContextTokens, overhead: 0, message: 0),
+        ),
+      );
     });
   });
 }

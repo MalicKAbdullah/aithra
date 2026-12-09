@@ -13,6 +13,8 @@ class Calculate extends Tool {
       'ln, log, abs. Also for unit conversions: write the factors out.';
   @override
   String get title => 'Calculate';
+  @override
+  String verb(Map<String, Object?> a) => 'Calculate';
 
   @override
   String get blurb => 'Work out sums and conversions exactly.';
@@ -28,17 +30,32 @@ class Calculate extends Tool {
   String summary(Map<String, Object?> a) => '${a['expression']}';
 
   @override
-  Future<ToolResult> run(ToolEnv env, Map<String, Object?> a) async {
+  Future<ToolResult> run(
+    ToolEnv env,
+    Map<String, Object?> a,
+    RunContext context,
+  ) async {
+    final expression = a['expression']! as String;
     final double value;
     try {
-      value = compileExpr(a['expression']! as String, variable: false)(0);
+      value = compileExpr(expression, variable: false)(0);
     } on FormatException catch (e) {
-      return ToolResult.failed(e.message);
+      return ToolResult.failed(
+        e.message,
+        const Failure('Couldn’t work that out.'),
+      );
     }
     if (!value.isFinite) {
-      return ToolResult.failed('The result is not a finite number.');
+      return const ToolResult.failed(
+        'The result is not a finite number.',
+        Failure('The result isn’t a finite number.'),
+      );
     }
-    return ToolResult.ok(formatNumber(value));
+    final text = formatNumber(value);
+    return ToolResult.ok(
+      text,
+      Outcome(OutcomeKind.read, '$expression = $text'),
+    );
   }
 }
 
@@ -59,6 +76,8 @@ class GetDateTime extends Tool {
       "The current local date, time and weekday and the phone's time zone.";
   @override
   String get title => 'Date and time';
+  @override
+  String verb(Map<String, Object?> a) => 'Check';
 
   @override
   String get blurb => 'Tell the date, time and time zone.';
@@ -71,7 +90,11 @@ class GetDateTime extends Tool {
   String summary(Map<String, Object?> a) => 'Now';
 
   @override
-  Future<ToolResult> run(ToolEnv env, Map<String, Object?> a) async {
+  Future<ToolResult> run(
+    ToolEnv env,
+    Map<String, Object?> a,
+    RunContext context,
+  ) async {
     final now = env.now();
     final zone = await env.device('timezone', {});
     const days = [
@@ -86,9 +109,15 @@ class GetDateTime extends Tool {
     final offset = now.timeZoneOffset;
     final sign = offset.isNegative ? '-' : '+';
     final o = offset.abs();
+    final utc = 'UTC$sign${two(o.inHours)}:${two(o.inMinutes % 60)}';
     return ToolResult.ok(
       '${dayAndTime(now)} ${days[now.weekday - 1]}, time zone ${zone.text} '
-      '(UTC$sign${two(o.inHours)}:${two(o.inMinutes % 60)})',
+      '($utc)',
+      Outcome(
+        OutcomeKind.read,
+        cardDayTime(now),
+        detail: '${zone.text} · $utc',
+      ),
     );
   }
 }
@@ -99,11 +128,9 @@ class InfoProvider extends ToolProvider {
   @override
   String get id => 'info';
   @override
-  String get title => 'Calculator and clock';
+  String get title => 'Math and time';
   @override
-  String get description =>
-      'Exact arithmetic and unit conversion; the current date, time and '
-      'time zone.';
+  String get description => 'Exact sums, the date and time';
   @override
   bool get builtIn => true;
   @override

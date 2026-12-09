@@ -18,6 +18,7 @@ import 'library/library_indexer.dart';
 import 'memory/memory_keeper.dart';
 import 'memory/memory_store.dart';
 import 'memory/recall_index.dart';
+import 'models/catalog.dart';
 import 'models/model_manager.dart';
 import 'platform/native.dart';
 import 'tools/tool_kit.dart';
@@ -97,7 +98,11 @@ class Services {
   );
 
   /// The tools the model can call, from the providers the user enabled.
-  late final ToolKit tools = ToolKit(native, settings);
+  late final ToolKit tools = ToolKit(
+    native,
+    settings,
+    embedder: () => models.pathOf(embeddingModel),
+  );
 
   /// The newer release of Aithra on GitHub, if there is one.
   late final UpdateWatcher updates = UpdateWatcher(
