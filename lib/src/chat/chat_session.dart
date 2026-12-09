@@ -598,6 +598,7 @@ class ChatSession extends ChangeNotifier {
       final known = [
         ...tierPrompts(draft),
         ...turnContextCandidates(related: profile.related, recalled: recalled),
+        nowNote(draft.now),
       ];
       var counted = await _countTokens(
         spec,
