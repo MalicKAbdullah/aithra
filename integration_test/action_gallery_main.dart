@@ -233,11 +233,9 @@ final _cards = <(String, List<ToolRun>)>[
         RunState.pending,
         choices: const [
           Choice('Sam Lee', {'to': 'Sam Lee'}, detail: '+1 555 0142 · mobile'),
-          Choice(
-            'Sam Patel',
-            {'to': 'Sam Patel'},
-            detail: '+1 555 0199 · work',
-          ),
+          Choice('Sam Patel', {
+            'to': 'Sam Patel',
+          }, detail: '+1 555 0199 · work'),
         ],
       ),
       _run(

@@ -899,7 +899,13 @@ final evalCases = <EvalCase>[
   ),
   // Phone.
   EvalCase(69, 'phone_call', Style.chain, 'Call Mom', Does([dial('15550100')])),
-  EvalCase(70, 'phone_call', Style.colloquial, 'ring alex', Does([dial('15550177')])),
+  EvalCase(
+    70,
+    'phone_call',
+    Style.colloquial,
+    'ring alex',
+    Does([dial('15550177')]),
+  ),
   const EvalCase(71, 'phone_call', Style.ambiguous, 'Call Sam', NoAction()),
   EvalCase(
     72,
@@ -908,7 +914,13 @@ final evalCases = <EvalCase>[
     'Call 0300 1234567',
     Does([dial('03001234567')]),
   ),
-  EvalCase(73, 'phone_call', Style.urdu, 'امی کو کال کرو', Does([dial('15550100')])),
+  EvalCase(
+    73,
+    'phone_call',
+    Style.urdu,
+    'امی کو کال کرو',
+    Does([dial('15550100')]),
+  ),
   EvalCase(
     74,
     'phone_call',
