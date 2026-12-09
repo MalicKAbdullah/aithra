@@ -20,6 +20,10 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         app.surfaces++
+        // A screen restored after Android killed the process looks the
+        // engine group up while super.onCreate restores its Flutter
+        // fragment, so the group has to exist before that.
+        app.ensureEngineGroup()
         super.onCreate(savedInstanceState)
         // Started by QuickActionActivity with no task to bring forward. A
         // relaunch from Recents carries the same intent and must not
@@ -41,7 +45,7 @@ class MainActivity : FlutterFragmentActivity() {
         Inbox.hold(mapOf("kind" to "chat", "id" to chat))
     }
 
-    override fun getCachedEngineGroupId(): String = app.engineGroupId()
+    override fun getCachedEngineGroupId(): String = AithraApplication.ENGINE_GROUP
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

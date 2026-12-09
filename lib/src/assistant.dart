@@ -149,6 +149,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
           spec,
           path,
           models.sizeOf(spec),
+          tokensPerByte: tokensPerByte(spec),
           onProgress: (done, total, label) {
             calibrating = CalibrationStatus(spec, done, total, label);
             notifyListeners();
@@ -237,9 +238,22 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// The context measurement in progress, which a reply cancels.
   ContextMeter? _meter;
 
+  /// Counts the times warm-up left the model loaded with nothing running:
+  /// the moments to prepare work ahead of the next reply.
+  final ValueNotifier<int> warm = ValueNotifier(0);
+
+  /// Whether the model is loaded and nothing (a reply, tuning, a context
+  /// measurement) is using the engine.
+  bool get idle =>
+      engine.lastLoad != null &&
+      !engine.replying &&
+      _calibration == null &&
+      _meter == null;
+
   /// Measures what context costs [spec] on [backend] (ContextMeter) and
   /// keeps it, unless a reply stopped it or Android took the model back
-  /// meanwhile.
+  /// meanwhile. A backend whose output is corrupt at the length chats send
+  /// is marked so in [spec]'s calibration, which picks another.
   Future<void> _measureContext(
     ModelSpec spec,
     String path,
@@ -250,7 +264,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     final releases = engine.releases;
     final meter = _meter = ContextMeter(engine);
     try {
-      final cost = await meter.measure(
+      final found = await meter.measure(
         spec,
         path,
         backend,
@@ -259,8 +273,16 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
         tokensPerByte: tokensPerByte(spec),
         limit: spec.contextLimit!,
       );
-      if (cost != null && engine.releases == releases) {
-        await settings.putContextCost(cost);
+      if (engine.releases != releases) return;
+      switch (found) {
+        case Measured(:final cost):
+          await settings.putContextCost(cost);
+        case WrongAtLength(:final answer):
+          await settings.putCalibration(
+            calibrationFor(spec)!.withLengthAnswer(backend.id, answer),
+          );
+        case null:
+          break;
       }
     } finally {
       _meter = null;
@@ -344,17 +366,25 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   void warmUp() {
     final spec = activeModel;
     if (spec == null || _calibration != null || engine.replying) return;
-    final backend = backendFor(spec);
-    if (backend == null) return;
+    if (backendFor(spec) == null) return;
     unawaited(
       () async {
-        final measure = await _mustMeasure(spec, backend);
-        if (measure && _calibration == null && !engine.replying) {
+        // A backend the measurement finds corrupt at length is replaced in
+        // the calibration, and the one picked instead is measured in turn.
+        var backend = backendFor(spec);
+        while (backend != null &&
+            _calibration == null &&
+            !engine.replying &&
+            await _mustMeasure(spec, backend)) {
           await _measureInSlot(spec, backend);
-          // Loads at the size just measured.
-          if (!engine.replying) await prepare();
-        } else if (!engine.isLoaded(spec, backend)) {
+          final next = backendFor(spec);
+          if (next?.id == backend.id) break;
+          backend = next;
+        }
+        // Loads at the size just measured, or as the engine picks it.
+        if (!engine.replying) {
           await prepare();
+          warm.value++;
         }
       }().then((_) {}, onError: (_) {}),
     );

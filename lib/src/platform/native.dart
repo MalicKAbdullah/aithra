@@ -130,6 +130,22 @@ class NativeBridge {
   /// Exact tokens each turn adds to a prompt and the prompt's remaining
   /// overhead, from the loaded model's tokenizer; both null when its
   /// runtime has none.
+  /// Has the engine process a new chat's opening ahead of its first reply
+  /// (LlmEngine.prepareOpening).
+  Future<void> prepareOpening({
+    required String system,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required String? tools,
+  }) => _channel.invokeMethod<void>('engine.prepareOpening', {
+    'system': system,
+    'temperature': temperature,
+    'topK': topK,
+    'topP': topP,
+    'tools': tools,
+  });
+
   Future<({List<int>? counts, int? overhead})> countTokens(
     List<EngineTurn> turns,
   ) async {

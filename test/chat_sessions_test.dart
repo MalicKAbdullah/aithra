@@ -83,6 +83,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     _events.add({'type': 'token', 'requestId': id, 'text': text});
     done.complete({
       'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
       'cancelled': cancelled,
       'decodeTokens': decodeTokens,
       'contextFull': contextFull,
@@ -243,6 +244,7 @@ class FakeNative extends NativeBridge with FakeReplies {
       final bytes = turns.fold(0, (n, t) => n + utf8.encode(t.text).length);
       return Future.value({
         'toolCalls': const <Object?>[],
+        'unreadableCalls': const <Object?>[],
         'cancelled': false,
         'stopped': false,
         'promptTokens': (bytes * 0.3).round(),
@@ -260,6 +262,7 @@ class FakeNative extends NativeBridge with FakeReplies {
         answer();
         return Future.value({
           'toolCalls': const <Object?>[],
+          'unreadableCalls': const <Object?>[],
           'cancelled': false,
           'stopped': false,
         });
@@ -268,6 +271,7 @@ class FakeNative extends NativeBridge with FakeReplies {
         answer();
         return {
           'toolCalls': const <Object?>[],
+          'unreadableCalls': const <Object?>[],
           'cancelled': false,
           'stopped': false,
         };
@@ -286,6 +290,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     if (i < 0) return;
     replies.removeAt(i).$3.complete({
       'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
       'cancelled': true,
       'stopped': false,
     });

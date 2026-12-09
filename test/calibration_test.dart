@@ -17,11 +17,13 @@ BackendResult result(
   List<String> answers, {
   double? decodeTps,
   String? error,
+  String? lengthAnswer = '1874',
 }) => BackendResult(
   backendId: id,
   loadMs: 3200,
   loadPeakRssMb: 1900,
   answers: answers,
+  lengthAnswer: error == null ? lengthAnswer : null,
   error: error,
   speed: decodeTps == null
       ? null
@@ -77,6 +79,7 @@ class CancellingEngine extends NativeBridge with FakeReplies {
     String? tools,
   }) async => {
     'toolCalls': const <Object?>[],
+    'unreadableCalls': const <Object?>[],
     'cancelled': cancelled,
     'stopped': false,
     'promptTokens': 10,
@@ -141,6 +144,7 @@ class LeavingEngine extends NativeBridge with FakeReplies {
     }
     return {
       'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
       'cancelled': false,
       'promptTokens': 10,
     };
@@ -150,7 +154,11 @@ class LeavingEngine extends NativeBridge with FakeReplies {
   Future<void> cancel(int requestId) async {
     final first = _first!;
     if (!first.isCompleted) {
-      first.complete({'toolCalls': const <Object?>[], 'cancelled': true});
+      first.complete({
+        'toolCalls': const <Object?>[],
+        'unreadableCalls': const <Object?>[],
+        'cancelled': true,
+      });
     }
   }
 
@@ -168,6 +176,13 @@ void main() {
       expect(probes[0].passes('17 + 25 = 42.'), isTrue);
       expect(probes[1].passes('PARIS'), isTrue);
       expect(probes[2].passes('<think>9*8</think>72'), isTrue);
+    });
+
+    test('the length probe needs the year, not digits near it', () {
+      expect(lengthProbe.passes('1874'), isTrue);
+      expect(lengthProbe.passes('It was built in 1874.'), isTrue);
+      expect(lengthProbe.passes('1310'), isFalse);
+      expect(lengthProbe.passes('18744'), isFalse);
     });
 
     test('reject wrong or garbled answers', () {
@@ -198,6 +213,34 @@ void main() {
         ]),
         'cpu',
       );
+    });
+
+    test('a faster backend that corrupts a prompt of real length loses to '
+        'a correct one', () {
+      expect(
+        pickBackend([
+          result('gpu', right, decodeTps: 14, lengthAnswer: '1310'),
+          result('gpu_fp32', right, decodeTps: 9),
+          result('cpu', right, decodeTps: 6),
+        ]),
+        'gpu_fp32',
+      );
+    });
+
+    test('a wrong answer at a larger size picks the backend again', () {
+      final c = Calibration(
+        modelId: 'gemma4-e2b',
+        fileSize: 10,
+        results: [
+          result('gpu', right, decodeTps: 14),
+          result('cpu', right, decodeTps: 6),
+        ],
+        chosenBackend: 'gpu',
+        finishedAt: DateTime(2026, 12, 9),
+      );
+      final again = c.withLengthAnswer('gpu', 'You reveling 2-19-09');
+      expect(again.chosenBackend, 'cpu');
+      expect(again.results.first.allCorrect, isFalse);
     });
 
     test('failed loads are never chosen', () {
@@ -241,6 +284,7 @@ void main() {
         'totalRamMb': 7680,
         'appVersion': '0.1.0',
         'appBuild': 1,
+        'runtimeVersions': {'litertlm': '0.20.1', 'llamacpp': 'b11935'},
       }),
       calibrations: [
         Calibration(
@@ -274,18 +318,19 @@ void main() {
     expect(
       report,
       contains(
-        '| Gemma 4 E2B | GPU | 3.20 | 1.10 | 500.0 (500) | 14.0 (128) | 2100 | ✗ 1/3 |  |',
+        '| Gemma 4 E2B | GPU | 3.20 | 1.10 | 500.0 (500) | 14.0 (128) | 2100 | ✗ 2/4 |  |',
       ),
     );
     expect(
       report,
       contains(
-        '| Gemma 4 E2B | GPU (FP32) | 3.20 | 1.10 | 500.0 (500) | 13.0 (128) | 2100 | ✓ 3/3 | ★ |',
+        '| Gemma 4 E2B | GPU (FP32) | 3.20 | 1.10 | 500.0 (500) | 13.0 (128) | 2100 | ✓ 4/4 | ★ |',
       ),
     );
     expect(report, contains('- Gemma 4 E2B / NPU: no NPU'));
     expect(report, contains('42 → "<pad><pad>"'));
     expect(report, contains('search 3.4 ms'));
+    expect(report, contains('- Engines: LiteRT-LM 0.20.1, llama.cpp b11935'));
   });
 
   group('calibration run', () {
@@ -295,6 +340,7 @@ void main() {
         catalog.first,
         '/m',
         1,
+        tokensPerByte: 0.3,
         onProgress: (_, _, _) {},
       );
       expect(result, isNull);
@@ -306,7 +352,7 @@ void main() {
       final spec = catalog.first;
       final run = CalibrationRunner(
         EngineService(engine),
-      ).run(spec, '/m', 1, onProgress: (_, _, _) {});
+      ).run(spec, '/m', 1, tokensPerByte: 0.3, onProgress: (_, _, _) {});
       await pumpEventQueue();
       expect(engine.loads, [spec.backends.first.nativeId]);
       engine.setVisible(true);
@@ -323,7 +369,7 @@ void main() {
       final spec = catalog.first;
       final result = await CalibrationRunner(
         EngineService(engine),
-      ).run(spec, '/m', 1, onProgress: (_, _, _) {});
+      ).run(spec, '/m', 1, tokensPerByte: 0.3, onProgress: (_, _, _) {});
       expect(result!.results, hasLength(spec.backends.length));
     });
   });

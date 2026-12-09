@@ -25,6 +25,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'tool_fakes.dart';
 
 void main() {
+  test('a call the engine could not parse keeps its tool name and tells '
+      'the model to write it again', () {
+    final call = unreadableCall('<|tool_call>call:phone_call{to:<|"|>}');
+    expect(call.name, 'phone_call');
+    expect(call.arguments, isNull);
+    expect(call.error, contains('call:phone_call{to:<|"|>}'));
+    expect(unreadableCall('<|tool_call>call:').name, '');
+  });
+
   group('registry', () {
     test('declares every tool with a JSON Schema', () {
       final decl = registry().declarations();

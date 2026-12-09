@@ -28,6 +28,19 @@ Future<void> main() async {
   await NativeBridge().crashClear();
   await app.main();
   final services = await _services();
+  // Runs as a user's chat does once the phone has measured the context it
+  // can hold: the warm-up measurement finishes first.
+  while (services.assistant.activeModel == null) {
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  final spec = services.assistant.activeModel!;
+  while (services.settings.contextCosts[spec.id] == null) {
+    services.assistant.warmUp();
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
+  debugPrint(
+    'EVAL measured ${services.settings.contextCosts[spec.id]!.toJson()}',
+  );
   // Next to the models folder, in the app's external files, where adb
   // can pull it.
   await services.models.refresh();

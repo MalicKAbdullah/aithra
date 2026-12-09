@@ -35,6 +35,7 @@ String calibrationReport({
   required String Function(String modelId) modelName,
   Map<String, Object?>? dbSelfTest,
 }) {
+  final engines = device.raw['runtimeVersions']! as Map;
   final b = StringBuffer()
     ..writeln('## Aithra performance report')
     ..writeln()
@@ -42,7 +43,10 @@ String calibrationReport({
     ..writeln('- ${device.headline}')
     ..writeln('- CPU features: ${device.raw['cpuFeatures'] ?? '?'}')
     ..writeln('- Tensor NPU runtime present: ${device.raw['edgeTpuRuntime']}')
-    ..writeln('- Engines: LiteRT-LM 0.19.1, llama.cpp b11935')
+    ..writeln(
+      '- Engines: LiteRT-LM ${engines['litertlm']}, '
+      'llama.cpp ${engines['llamacpp']}',
+    )
     ..writeln(
       '- Speed run: ~500-token prompt, $speedDecodeTokens decoded tokens, greedy',
     )
@@ -68,7 +72,7 @@ String calibrationReport({
         '| ${fmt(s?.prefillTps)} (${s?.promptTokens ?? '—'}) '
         '| ${fmt(s?.decodeTps)} (${s?.decodeTokens ?? '—'}) '
         '| ${fmt(r.peakRssMb, digits: 0)} '
-        '| ${r.allCorrect ? '✓' : '✗'} ${r.correct}/${probes.length} '
+        '| ${r.allCorrect ? '✓' : '✗'} ${r.correct}/${probes.length + 1} '
         '| ${c.chosenBackend == r.backendId ? '★' : ''} |',
       );
     }
@@ -93,6 +97,8 @@ String calibrationReport({
       final answers = [
         for (var i = 0; i < r.answers.length; i++)
           '${probes[i].expected} → "${_oneLine(r.answers[i])}"',
+        if (r.lengthAnswer case final a?)
+          'at length ${lengthProbe.expected} → "${_oneLine(a)}"',
       ].join('; ');
       b.writeln(
         '- ${modelName(c.modelId)} / ${BackendOption.byId(r.backendId).label}: $answers',

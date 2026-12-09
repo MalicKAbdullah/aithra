@@ -154,6 +154,11 @@ class EngineHost(private val context: Context) {
         }
     }
 
+    /** See [LlmEngine.prepareOpening]; nothing while no model is loaded. */
+    fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {
+        engine?.prepareOpening(system, sampling, tools)
+    }
+
     /** Per-turn token counts and prompt overhead; both null without a tokenizer. */
     fun countTokens(turns: List<ChatTurn>): Map<String, Any?> {
         val current = engine ?: throw IllegalStateException("No model is loaded")

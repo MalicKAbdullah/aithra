@@ -85,13 +85,12 @@ class AithraApplication : Application() {
     /**
      * The app and the Ask sheet run in engines of one group: a second
      * engine starts in a fraction of the time and memory of the first.
-     * Created on first use, from an activity's onCreate, because creating
-     * it finishes Flutter's initialization on the calling thread.
+     * Created by the first activity before its super.onCreate, because
+     * creating it finishes Flutter's initialization on the calling thread.
      */
-    fun engineGroupId(): String {
+    fun ensureEngineGroup() {
         val cache = FlutterEngineGroupCache.getInstance()
         if (cache.get(ENGINE_GROUP) == null) cache.put(ENGINE_GROUP, FlutterEngineGroup(this))
-        return ENGINE_GROUP
     }
 
     /**
@@ -105,7 +104,7 @@ class AithraApplication : Application() {
         embedder.releaseNow()
     }
 
-    private companion object {
+    companion object {
         const val ENGINE_GROUP = "aithra"
     }
 

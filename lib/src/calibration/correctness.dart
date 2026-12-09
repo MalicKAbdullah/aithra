@@ -1,3 +1,5 @@
+import 'context_cost.dart';
+
 /// A question with one known answer, used to catch backends that run fast
 /// but produce wrong output (seen with some GPU drivers).
 class Probe {
@@ -29,6 +31,26 @@ final List<Probe> probes = [
     RegExp(r'(^|[^0-9])72([^0-9]|$)'),
   ),
 ];
+
+/// A question asked at the end of a prompt as long as the chats a model
+/// will answer: some backends answer short probes correctly but corrupt
+/// their output once a prompt is long (a GPU path whose reduced precision
+/// overflows), which only a prompt of real length shows.
+final lengthProbe = Probe(
+  'In what year was the lighthouse in the passage above built? Reply with '
+      'only the year.',
+  '1874',
+  RegExp(r'(^|[^0-9])1874([^0-9]|$)'),
+);
+
+/// [lengthProbe]'s question after [speedPassage] repeated to about
+/// [tokens] tokens at [tokensPerByte].
+String lengthProbePrompt({
+  required int tokens,
+  required double tokensPerByte,
+}) =>
+    '${probePrompt(speedPassage, tokens: tokens, tokensPerByte: tokensPerByte)}'
+    '\n${lengthProbe.prompt}';
 
 /// Drops reasoning blocks some models emit before the answer.
 String cleanAnswer(String raw) =>

@@ -45,6 +45,15 @@ void main() {
     });
   });
 
+  test('a larger limit than the one measured under is not used: the output '
+      'was checked only at the size chosen then', () {
+    final measured = ContextCost.fromJson({
+      ...emulatorCpu(budgetBytes: pixel8BudgetBytes).toJson(),
+      'checkedLimit': 8192,
+    });
+    expect(measured.contextTokens(limit: 32003), 8192);
+  });
+
   test('with no room to try a larger size, the measured one', () {
     expect(
       chooseContext(

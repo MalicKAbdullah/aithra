@@ -202,6 +202,11 @@ class ToolRun {
 
   /// What the model reads as this call's result.
   String get modelResult => switch (state) {
+    // The user sees no card for a call that was not understood, so the
+    // model corrects it rather than tells them about it.
+    RunState.rejected when failure == null =>
+      'Not run: $result Call it again with that corrected. The user does '
+          'not see this message.',
     RunState.done || RunState.failed || RunState.rejected => result!,
     RunState.undone => '$result The user then undid it.',
     RunState.declined => 'The user declined this action.',

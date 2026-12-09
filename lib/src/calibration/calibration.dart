@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../chat/context_builder.dart';
 import '../engine/engine_service.dart';
 import '../engine/run_metrics.dart';
 import '../models/catalog.dart';
@@ -20,6 +22,7 @@ class BackendResult {
     this.loadPeakRssMb,
     this.speed,
     this.answers = const [],
+    this.lengthAnswer,
     this.error,
   });
 
@@ -31,6 +34,7 @@ class BackendResult {
         ? null
         : RunMetrics.fromMap(Map<String, Object?>.from(j['speed']! as Map)),
     answers: [for (final a in j['answers']! as List) a as String],
+    lengthAnswer: j['lengthAnswer'] as String?,
     error: j['error'] as String?,
   );
 
@@ -41,17 +45,36 @@ class BackendResult {
 
   /// Raw replies to [probes], in order.
   final List<String> answers;
+
+  /// Raw reply to [lengthProbe], at the length chats send; null when the
+  /// backend did not load.
+  final String? lengthAnswer;
+
   final String? error;
 
+  /// Probes passed, [lengthProbe] among them.
   int get correct {
     var n = 0;
     for (var i = 0; i < answers.length && i < probes.length; i++) {
       if (probes[i].passes(answers[i])) n++;
     }
+    if (lengthAnswer case final a? when lengthProbe.passes(a)) n++;
     return n;
   }
 
-  bool get allCorrect => error == null && correct == probes.length;
+  bool get allCorrect => error == null && correct == probes.length + 1;
+
+  /// This result with [answer] as its reply to [lengthProbe], as the
+  /// context measurement got it at a size the model really loads with.
+  BackendResult withLengthAnswer(String answer) => BackendResult(
+    backendId: backendId,
+    loadMs: loadMs,
+    loadPeakRssMb: loadPeakRssMb,
+    speed: speed,
+    answers: answers,
+    lengthAnswer: answer,
+    error: error,
+  );
 
   double? get peakRssMb {
     final values = [loadPeakRssMb, speed?.peakRssMb].whereType<double>();
@@ -64,6 +87,7 @@ class BackendResult {
     'loadPeakRssMb': loadPeakRssMb,
     'speed': speed?.toJson(),
     'answers': answers,
+    'lengthAnswer': lengthAnswer,
     'error': error,
   };
 }
@@ -99,6 +123,27 @@ class Calibration {
   final String? chosenBackend;
   final DateTime finishedAt;
 
+  /// This calibration once [backendId] answered [lengthProbe] with
+  /// [answer] at a larger size, with the backend picked again from that.
+  Calibration withLengthAnswer(String backendId, String answer) =>
+      _with(backendId, (r) => r.withLengthAnswer(answer));
+
+  Calibration _with(
+    String backendId,
+    BackendResult Function(BackendResult) change,
+  ) {
+    final updated = [
+      for (final r in results) r.backendId == backendId ? change(r) : r,
+    ];
+    return Calibration(
+      modelId: modelId,
+      fileSize: fileSize,
+      results: updated,
+      chosenBackend: pickBackend(updated),
+      finishedAt: finishedAt,
+    );
+  }
+
   bool get chosenIsCorrect =>
       results.any((r) => r.backendId == chosenBackend && r.allCorrect);
 
@@ -111,10 +156,10 @@ class Calibration {
   };
 }
 
-/// The fastest backend that answered every probe correctly. When none did,
-/// the one with the most correct answers (ties: fastest), so the app still
-/// works and Settings → Performance shows the warning. Null when nothing
-/// loaded.
+/// The fastest backend that answered every probe correctly, the one at the
+/// length chats send among them. When none did, the one with the most
+/// correct answers (ties: fastest), so the app still works and Settings →
+/// Performance shows the warning. Null when nothing loaded.
 String? pickBackend(List<BackendResult> results) {
   final loaded = results.where((r) => r.error == null).toList();
   if (loaded.isEmpty) return null;
@@ -153,6 +198,7 @@ class CalibrationRunner {
     ModelSpec spec,
     String path,
     int fileSize, {
+    required double tokensPerByte,
     required CalibrationProgress onProgress,
   }) async {
     final results = <BackendResult>[];
@@ -168,7 +214,13 @@ class CalibrationRunner {
           final pauses = _engine.pauses;
           bool paused() => _engine.pauses != pauses && !_engine.replying;
           try {
-            final result = await _tryBackend(spec, path, backend, paused);
+            final result = await _tryBackend(
+              spec,
+              path,
+              backend,
+              paused,
+              tokensPerByte,
+            );
             if (_engine.releases != releases) return null;
             if (paused()) continue;
             results.add(result);
@@ -196,6 +248,7 @@ class CalibrationRunner {
     String path,
     BackendOption backend,
     bool Function() paused,
+    double tokensPerByte,
   ) async {
     LoadResult? load;
     // A load cannot be stopped; a pause during it is noticed before the
@@ -236,12 +289,38 @@ class CalibrationRunner {
       await speedRun.text.drain<void>();
       final speed = await speedRun.done;
       if (speedRun.cancelled) throw _Interrupted();
+      // The longest prompt the app sends at the size the model loads with,
+      // sized with the tokens per byte the speed run just measured.
+      final ratio = switch (speed.promptTokens) {
+        final tokens? => tokens / utf8.encode(speedPrompt).length,
+        null => tokensPerByte,
+      };
+      final low = spec.contextTokens;
+      final long = start(
+        _engine.generate(
+          [
+            EngineTurn(
+              'user',
+              lengthProbePrompt(
+                tokens: low - replyHeadroom(low),
+                tokensPerByte: ratio,
+              ),
+            ),
+          ],
+          maxTokens: probeMaxTokens,
+          temperature: 0,
+        ),
+      );
+      final lengthAnswer = await long.text.join();
+      await long.done;
+      if (long.cancelled) throw _Interrupted();
       return BackendResult(
         backendId: backend.id,
         loadMs: load?.loadMs,
         loadPeakRssMb: load?.peakRssMb,
         speed: speed,
         answers: answers,
+        lengthAnswer: lengthAnswer,
       );
     } on _Interrupted {
       rethrow;

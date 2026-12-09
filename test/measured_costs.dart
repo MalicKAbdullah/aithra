@@ -35,4 +35,5 @@ ContextCost emulatorCpu({int budgetBytes = emulatorBudgetBytes}) => ContextCost(
   highTokens: emulatorHighTokens,
   highPeakBytes: emulatorHighPeakBytes,
   budgetBytes: budgetBytes,
+  checkedLimit: 32003,
 );

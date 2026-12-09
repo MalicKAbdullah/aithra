@@ -129,7 +129,14 @@ class SettingsStore extends ChangeNotifier {
       ];
     }
     for (final c in (j['calibrations'] as List? ?? const [])) {
-      final cal = Calibration.fromJson(Map<String, Object?>.from(c as Map));
+      final stored = Map<String, Object?>.from(c as Map);
+      // A calibration whose backends never answered a prompt of real length
+      // may have picked one that corrupts it, so the model is tuned again.
+      final checked = (stored['results']! as List).every(
+        (r) => (r as Map)['error'] != null || r.containsKey('lengthAnswer'),
+      );
+      if (!checked) continue;
+      final cal = Calibration.fromJson(stored);
       calibrations[cal.modelId] = cal;
     }
     for (final c in (j['contextCosts'] as List? ?? const [])) {
@@ -137,6 +144,8 @@ class SettingsStore extends ChangeNotifier {
       // A cost stored without its engine runtime version cannot be matched
       // to the runtime that loads the model, so it is measured again.
       if (!stored.containsKey('runtime')) continue;
+      // Nor can one whose sizes were never checked for correct output.
+      if (!stored.containsKey('checkedLimit')) continue;
       final cost = ContextCost.fromJson(stored);
       contextCosts[cost.modelId] = cost;
     }

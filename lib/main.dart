@@ -109,7 +109,9 @@ void reportErrorsTo(NativeBridge native) {
 
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
-    record('Flutter error', details.exceptionAsString(), details.stack);
+    // The full description names the widget that raised it, which the
+    // message alone does not.
+    record('Flutter error', details.toString(), details.stack);
   };
   PlatformDispatcher.instance.onError = (error, stack) {
     record('Uncaught Dart error', error, stack);

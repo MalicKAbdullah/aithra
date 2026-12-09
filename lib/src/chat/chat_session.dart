@@ -855,7 +855,8 @@ class ChatSession extends ChangeNotifier {
         'doneMs=${clock.elapsedMilliseconds} '
             'engineTtftMs=${metrics.ttftMs?.round()} '
             'promptTokens=${metrics.promptTokens} '
-            'reusedTokens=${metrics.reusedTokens}',
+            'reusedTokens=${metrics.reusedTokens} '
+            'decodeTps=${metrics.decodeTps?.toStringAsFixed(1)}',
       );
       // Only a prompt prefilled in full, every token of it from the text
       // counted here, measures the ratio: images, tool declarations, calls
@@ -891,6 +892,7 @@ class ChatSession extends ChangeNotifier {
         rawCalls = [
           for (final c in generation.toolCalls)
             RawCall(c['name']! as String, c['arguments']),
+          for (final c in generation.unreadableCalls) unreadableCall(c),
         ];
         shownText = streaming.full;
       }
@@ -1784,6 +1786,65 @@ class ChatSession extends ChangeNotifier {
   }
 
   /// Answers again after an error.
+  /// Has the engine process the opening this new chat's first reply will
+  /// send, its system message and declared tools, while the app is idle on
+  /// the empty chat, so that reply prefills only the user's message. Built
+  /// as the reply builds it, with an empty message; a reply whose opening
+  /// comes out different (a long message that leaves room for fewer tools,
+  /// a voice reply) prefills in full. Only when every tool is declared: a
+  /// partial selection depends on the message.
+  Future<void> prepareOpening() async {
+    if (_conversation != null || busy || !_assistant.idle) return;
+    final spec = _assistant.engine.lastLoad!.spec;
+    final contextSize = _assistant.engine.contextSize!;
+    final settings = _assistant.settings;
+    final profile = _remembering
+        ? await _keeper.forPrompt('')
+        : (stable: const <String>[], related: const <String>[]);
+    final draft = SystemContext(
+      now: DateTime.now(),
+      aboutUser: settings.aboutUser,
+      replyStyle: settings.replyStyle,
+      memories: profile.stable,
+      summary: null,
+      spoken: false,
+      direct: direct,
+    );
+    final counted = await _countTokens(
+      spec,
+      buildSystemPrompt(draft),
+      const [],
+      tierPrompts(draft),
+    );
+    final tier = await chooseTier(
+      draft,
+      budget: systemBudget(contextSize),
+      cost: counted.cost,
+    );
+    final offer = await _tools?.offer(
+      native: spec.runtime == Runtime.litertlm,
+      budget: toolBudget(contextSize, overhead: counted.overhead, message: 0),
+      modelId: spec.id,
+      request: '',
+      costs: counted.costs,
+    );
+    if (offer == null ||
+        offer.declarations == null ||
+        offer.instructions.isNotEmpty) {
+      return;
+    }
+    final context = draft.withTier(tier).withTools('', canAct: true);
+    final full = buildSystemPrompt(context);
+    final system = await fitSystemPrompt(
+      context,
+      budget: systemBudget(contextSize),
+      firstCost: await counted.cost(full),
+      cost: counted.cost,
+    );
+    if (_conversation != null || busy || !_assistant.idle) return;
+    await _assistant.engine.prepareOpening(system, tools: offer.declarations);
+  }
+
   Future<void> retry() async {
     if (busy || _messages.isEmpty) return;
     final lastUser = _messages.firstWhere((m) => m.role == Role.user);
