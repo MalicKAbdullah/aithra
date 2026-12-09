@@ -2,7 +2,7 @@ name: aithra
 description: "Aithra — a private AI assistant that runs entirely on your phone."
 publish_to: 'none'
 
-version: 0.8.0+12
+version: 0.9.0+13
 
 environment:
   sdk: ^3.11.1
