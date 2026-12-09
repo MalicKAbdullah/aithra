@@ -648,9 +648,9 @@ Future<void> _runCase(
     final runner = ToolRunner(registry, env);
     final runs = <ToolRun>[];
     for (final call in turn.calls) {
-      // The first form of the call this tool design has.
+      // The first form of the call this tool design takes.
       final (name, args) = call.firstWhere(
-        (x) => registry.byName(x.$1) != null,
+        (x) => registry.check(x.$1, x.$2) is ToolValid,
       );
       runs.add(
         await runner.execute(
