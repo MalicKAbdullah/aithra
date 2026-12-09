@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Network is used to download model files from Hugging Face and, unless
          switched off, to ask GitHub for a newer Aithra release. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -22,6 +23,14 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Sends a text directly on the user's own tap, only when Aithra is the assistant and this is granted. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Aithra's own reminders fire at an exact time. The user grants this under
+         "Alarms & reminders"; USE_EXACT_ALARM is not used because Play restricts
+         it to alarm-clock and calendar apps. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Alarms are cleared at reboot; reminders are set again then. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Screen brightness tool; the user grants it under "Modify system settings". -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Lists Aithra under Do Not Disturb access, which the DND tool needs. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Defined here only. Apps that offer tools to Aithra name it on their
@@ -164,6 +173,27 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="On-device language model inference" />
+        </service>
+
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <!-- Exported so the system can deliver these broadcasts. -->
+        <receiver android:name=".ReminderRescheduler" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Lets Aithra read and control the active media session; reads no notification. -->
+        <service
+            android:name=".MediaAccessService"
+            android:exported="true"
+            android:label="Aithra"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
 
         <provider
