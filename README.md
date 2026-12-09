@@ -39,11 +39,11 @@ with a ~500-token prompt and 128 generated tokens:
 
 | Backend | First word | Reading speed (prefill) | Writing speed (decode) | Peak RAM |
 |---|---|---|---|---|
-| **GPU** ★ | **1.45 s** | **367 tok/s** | **15.0 tok/s** | 2.4 GB |
-| GPU (FP32) | 3.00 s | 181 tok/s | 11.2 tok/s | 3.1 GB |
+| **GPU (full precision)** ★ | **3.00 s** | **181 tok/s** | **11.2 tok/s** | 3.1 GB |
 | CPU | 4.22 s | 119 tok/s | 9.7 tok/s | 1.8 GB |
+| GPU (half precision) | 1.45 s | 367 tok/s | 15.0 tok/s | 2.4 GB |
 
-★ The backend Aithra picked automatically: it was the fastest one that answered every check correctly.
+★ The backend Aithra picked automatically: the fastest one that answered every check correctly, including a question at the end of a prompt as long as a chat sends. On this phone the half-precision GPU fails that check: past a few thousand tokens it scrambles digits ([LiteRT-LM issue 4001](https://github.com/google-ai-edge/LiteRT-LM/issues/4001)), so Aithra does not use it.
 Every reply shows its own speed. To run the same benchmark on your phone and share the result as a card, open **Settings → Performance**.
 
 ## What it can do
