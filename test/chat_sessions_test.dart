@@ -861,6 +861,23 @@ void main() {
       expect(a.notices, isEmpty);
     });
 
+    test('two turns with different requests declare byte-identical tools, '
+        'so the engine keeps what it prefilled', () async {
+      final h = await Harness.start(tools: true, loadedContext: 32000);
+      final a = h.sessions.current;
+      unawaited(a.send('Set an alarm for 7am', const []));
+      await h.settle();
+      h.native.finish('Done.');
+      await h.settle();
+      unawaited(a.send('What is on my calendar on Friday?', const []));
+      await h.settle();
+      h.native.finish('Nothing.');
+      await h.settle();
+      expect(h.native.declaredTools, hasLength(2));
+      expect(h.native.declaredTools[1], isNotNull);
+      expect(h.native.declaredTools[1], h.native.declaredTools[0]);
+    });
+
     test('a prompt carrying declarations does not change the measured '
         'tokens per byte', () async {
       final h = await Harness.start(tools: true, loadedContext: 32000);

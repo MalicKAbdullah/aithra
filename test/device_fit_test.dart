@@ -8,6 +8,7 @@ import 'package:aithra/src/models/import_candidate.dart';
 import 'package:aithra/src/tools/builtin_providers.dart';
 import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
+import 'package:aithra/src/tools/tool_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'measured_costs.dart';
@@ -338,22 +339,34 @@ void main() {
       expect(tier, PromptTier.full);
     });
 
-    test('at the file default every tool still fits a short message', () {
+    test('at the file default a short message still gets tools', () async {
       final registry = ToolRegistry.of([
         const PlanProvider(),
         ...builtInProviders,
       ], mode: (_, _) => ActionMode.auto);
       // The ratio Gemma 4 E2B showed on the emulator: 0.214 tokens a byte.
-      final tokens = (utf8.encode(registry.declarationsJson()).length * 0.214)
-          .ceil();
-      // With the conversation taking the rest, selection offers part
-      // (tool_selector.dart); an empty one leaves room for all.
-      expect(
-        tokens,
-        lessThanOrEqualTo(
-          toolBudget(fileFacts.maxContextTokens, overhead: 0, message: 0),
-        ),
+      int tokens(String text) => (utf8.encode(text).length * 0.214).ceil();
+      final budget = toolBudget(
+        fileFacts.maxContextTokens,
+        overhead: 0,
+        message: 0,
       );
+      final s = (await selectTools(
+        canonical: registry.tools,
+        ranked: registry.tools,
+        budget: budget,
+        measure: (offered, named) async => tokens(
+          '${registry.withOffered(offered).declarationsJson()}'
+          '${catalogLine(named)}',
+        ),
+        unit: (tools) async => [
+          for (final t in tools) tokens(jsonEncode(t.declaration())),
+        ],
+      ))!;
+      // Part is declared and every other tool is named, within the room.
+      expect(s.offered, isNotEmpty);
+      expect(s.offered.length + s.named.length, registry.tools.length);
+      expect(s.tokens, lessThanOrEqualTo(budget));
     });
   });
 }

@@ -1,8 +1,20 @@
-import 'builtin/calendar_tools.dart';
-import 'builtin/clock_tools.dart';
-import 'builtin/communication_tools.dart';
-import 'builtin/device_tools.dart';
-import 'builtin/info_tools.dart';
+import 'builtin/apps/apps.dart';
+import 'builtin/calendar/calendar.dart';
+import 'builtin/camera/camera.dart';
+import 'builtin/clock/clock.dart';
+import 'builtin/contacts/contacts.dart';
+import 'builtin/device/device.dart';
+import 'builtin/dnd/dnd.dart';
+import 'builtin/email/email.dart';
+import 'builtin/files/files.dart';
+import 'builtin/info/info.dart';
+import 'builtin/maps/maps.dart';
+import 'builtin/media/media.dart';
+import 'builtin/messages/messages.dart';
+import 'builtin/phone/phone.dart';
+import 'builtin/reminders/reminders.dart';
+import 'builtin/settings/settings.dart';
+import 'builtin/share/share.dart';
 import 'plan.dart';
 import 'tool.dart';
 
@@ -12,15 +24,18 @@ import 'tool.dart';
 const List<ToolProvider> builtInProviders = [
   ClockProvider(),
   CalendarProvider(),
+  RemindersProvider(),
+  ContactsProvider(),
   PhoneProvider(),
   MessagesProvider(),
-  ContactsProvider(),
-  DndProvider(),
   EmailProvider(),
-  MapsProvider(),
-  AppsProvider(),
+  MediaProvider(),
   DeviceProvider(),
+  DndProvider(),
   SettingsProvider(),
+  MapsProvider(),
+  CameraProvider(),
+  AppsProvider(),
   ShareProvider(),
   FilesProvider(),
   InfoProvider(),

@@ -1,11 +1,15 @@
 import 'dart:convert';
 
 import 'package:aithra/src/data/settings_store.dart' show readModes;
-import 'package:aithra/src/tools/builtin/calendar_tools.dart';
-import 'package:aithra/src/tools/builtin/clock_tools.dart';
-import 'package:aithra/src/tools/builtin/device_tools.dart';
-import 'package:aithra/src/tools/builtin/info_tools.dart';
-import 'package:aithra/src/tools/builtin_providers.dart';
+import 'package:aithra/src/tools/builtin/apps/open_app.dart';
+import 'package:aithra/src/tools/builtin/calendar/add_event.dart';
+import 'package:aithra/src/tools/builtin/calendar/calendar.dart';
+import 'package:aithra/src/tools/builtin/calendar/find_events.dart';
+import 'package:aithra/src/tools/builtin/clock/clock.dart';
+import 'package:aithra/src/tools/builtin/clock/set_alarm.dart';
+import 'package:aithra/src/tools/builtin/clock/set_timer.dart';
+import 'package:aithra/src/tools/builtin/device/flashlight.dart';
+import 'package:aithra/src/tools/builtin/info/calculate.dart';
 import 'package:aithra/src/tools/external_provider.dart';
 import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/tools/plan.dart';
@@ -18,87 +22,7 @@ import 'package:aithra/src/tools/tool_run.dart';
 import 'package:aithra/src/tools/tool_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const clockApp = AppRef('com.google.android.deskclock', 'Clock');
-const calendarApp = AppRef('com.google.android.calendar', 'Calendar');
-
-/// A phone that records what tools ask of it and answers as configured.
-class FakeEnv implements ToolEnv {
-  final List<Map<String, Object?>> intents = [];
-  final List<(String, Map<String, Object?>)> devices = [];
-  final List<String> asked = [];
-  final List<(String, String, Map<String, Object?>)> providerCalls = [];
-
-  bool grant = true;
-  Launch launch = const Launched(clockApp);
-  AppRef? resolves = clockApp;
-  Map<String, DeviceReply> replies = {};
-  List<String> labels = ['Maps', 'Notes', 'Google Keep'];
-  List<String> relatedLabels = [];
-  String providerAnswer = '{"content":[{"type":"text","text":"ok"}]}';
-
-  @override
-  Future<Launch> startIntent(Map<String, Object?> intent) async {
-    intents.add(intent);
-    return launch;
-  }
-
-  @override
-  Future<AppRef?> resolve(Map<String, Object?> intent) async => resolves;
-
-  @override
-  Future<DeviceReply> device(String op, Map<String, Object?> args) async {
-    devices.add((op, args));
-    return replies[op] ?? const DeviceReply(true, 'done');
-  }
-
-  @override
-  Future<String> callProvider(
-    String package,
-    String tool,
-    Map<String, Object?> arguments, {
-    required void Function(Progress) onProgress,
-  }) async {
-    providerCalls.add((package, tool, arguments));
-    return providerAnswer;
-  }
-
-  @override
-  Future<bool> permission(String permission) async {
-    asked.add(permission);
-    return grant;
-  }
-
-  @override
-  Future<bool> granted(String permission) async => grant;
-
-  @override
-  Future<List<String>> appLabels() async => labels;
-
-  @override
-  Future<List<String>> related(String query, List<String> candidates) async =>
-      relatedLabels;
-
-  @override
-  DateTime now() => DateTime(2026, 3, 14, 9, 30);
-}
-
-ToolRegistry registry({
-  ActionMode Function(ToolProvider, Tool)? mode,
-  List<ToolProvider> extra = const [],
-}) => ToolRegistry.of([
-  const PlanProvider(),
-  ...builtInProviders,
-  ...extra,
-], mode: mode ?? (_, _) => ActionMode.ask);
-
-RunContext context({bool tapped = true}) =>
-    RunContext(tapped: tapped, status: (_) {});
-
-Future<ToolRun> runIt(ToolRunner runner, String name, Object? args) async {
-  final run = await runner.propose(name, args);
-  expect(run.state, RunState.pending, reason: run.result);
-  return runner.execute(run, tapped: true, update: (_) {});
-}
+import 'tool_fakes.dart';
 
 void main() {
   group('registry', () {
@@ -106,10 +30,10 @@ void main() {
       final decl = registry().declarations();
       final alarm = decl.firstWhere((d) => d['name'] == 'set_alarm');
       final params = alarm['parameters']! as Map;
-      expect(params['required'], ['hour', 'minute']);
+      expect(params['required'], ['time']);
       expect(
-        (params['properties']! as Map)['hour'],
-        containsPair('maximum', 23),
+        (params['properties']! as Map)['time'],
+        containsPair('format', 'local-time'),
       );
       expect(jsonDecode(registry().declarationsJson()), isA<List>());
     });
@@ -127,7 +51,7 @@ void main() {
       final r = registry();
       expect(
         ToolRegistry.signature(r.byName('set_timer')!),
-        'set_timer(seconds: integer, label?: string)',
+        'set_timer(duration: ISO 8601 duration, label?: string)',
       );
       expect(
         ToolRegistry.signature(r.byName(PlanTool.toolName)!),
@@ -138,8 +62,8 @@ void main() {
     test('a tool not declared this turn is told its signature', () {
       final r = registry().withOffered(const []);
       final error = (r.check('set_timer', {}) as ToolInvalid).error;
-      expect(error, contains('It takes set_timer(seconds: integer'));
-      expect(r.check('set_timer', {'seconds': 60}), isA<ToolValid>());
+      expect(error, contains('It takes set_timer(duration:'));
+      expect(r.check('set_timer', {'duration': 'PT1M'}), isA<ToolValid>());
     });
   });
 
@@ -149,8 +73,10 @@ void main() {
         (r.check(name, args) as ToolInvalid).error;
 
     test('accepts a valid call and keeps typed values', () {
-      final ok = r.check('set_alarm', {'hour': 7.0, 'minute': 30}) as ToolValid;
-      expect(ok.args, {'hour': 7, 'minute': 30});
+      final ok =
+          r.check('set_volume', {'percent': 30.0, 'stream': 'media'})
+              as ToolValid;
+      expect(ok.args, {'percent': 30, 'stream': 'media'});
     });
 
     test('unknown tool names the available ones', () {
@@ -160,26 +86,34 @@ void main() {
 
     test('missing, extra, mistyped and out-of-range arguments', () {
       expect(
-        error('set_alarm', {'hour': 7}),
-        contains('needs the argument "minute"'),
+        error('set_volume', {'percent': 30}),
+        contains('needs the argument "stream"'),
       );
       expect(
-        error('set_timer', {'seconds': 5, 'volume': 1}),
+        error('set_timer', {'duration': 'PT5S', 'volume': 1}),
         contains('no argument "volume"'),
       );
       expect(
-        error('set_alarm', {'hour': '7', 'minute': 0}),
+        error('set_volume', {'percent': '30', 'stream': 'media'}),
         contains('must be an integer'),
       );
       expect(
-        error('set_alarm', {'hour': 24, 'minute': 0}),
-        contains('at most 23'),
+        error('set_volume', {'percent': 130, 'stream': 'media'}),
+        contains('at most 100'),
       );
-      expect(error('set_timer', {'seconds': 86401}), contains('at most 86400'));
-      expect(error('open_settings', {'panel': 'nfc'}), contains('one of wifi'));
+      expect(error('set_alarm', {'time': '7am'}), contains('24-hour time'));
+      expect(error('set_alarm', {'time': '24:00'}), contains('24-hour time'));
       expect(
-        error('set_reminder', {'title': 'x', 'time': 'tomorrow'}),
-        contains('local time'),
+        error('set_timer', {'duration': '10 minutes'}),
+        contains('ISO 8601'),
+      );
+      expect(
+        error('open_settings', {'panel': 'radio'}),
+        contains('one of wifi'),
+      );
+      expect(
+        error('set_reminder', {'text': 'x', 'at': 'tomorrow'}),
+        contains('local date and time'),
       );
       expect(error('set_alarm', 'seven'), contains('JSON object'));
     });
@@ -218,11 +152,11 @@ void main() {
   group('protocol', () {
     test('parses calls and prose', () {
       final p = parseToolReply(
-        'Sure.\n```tool\n{"name":"set_timer","arguments":{"seconds":600}}\n```',
+        'Sure.\n```tool\n{"name":"set_timer","arguments":{"duration":"PT10M"}}\n```',
       );
       expect(p.text, 'Sure.');
       expect(p.calls.single.name, 'set_timer');
-      expect(p.calls.single.arguments, {'seconds': 600});
+      expect(p.calls.single.arguments, {'duration': 'PT10M'});
     });
 
     test('several calls, invalid JSON and an unclosed block', () {
@@ -256,7 +190,10 @@ void main() {
         [r.byName('set_timer')!],
         ['set_alarm', 'flashlight'],
       );
-      expect(text, contains('set_timer(seconds: integer, label?: string)'));
+      expect(
+        text,
+        contains('set_timer(duration: ISO 8601 duration, label?: string)'),
+      );
       expect(text, contains('call by name'));
       expect(text, contains('set_alarm, flashlight.'));
       expect(text, isNot(contains('set_alarm(')));
@@ -267,7 +204,7 @@ void main() {
     test('a proposal waits; running it emits running then done', () async {
       final env = FakeEnv();
       final runner = ToolRunner(registry(), env);
-      final run = await runner.propose('set_timer', {'seconds': 90});
+      final run = await runner.propose('set_timer', {'duration': 'PT1M30S'});
       expect(run.state, RunState.pending);
       expect(run.verb, 'Start timer');
       expect(runner.runsOnItsOwn(run), isFalse);
@@ -288,15 +225,15 @@ void main() {
         registry(mode: (_, _) => ActionMode.auto),
         FakeEnv(),
       );
-      final run = await runner.propose('set_timer', {'seconds': 90});
+      final run = await runner.propose('set_timer', {'duration': 'PT1M30S'});
       expect(runner.runsOnItsOwn(run), isTrue);
     });
 
     test('an invalid call is rejected with the error for the model', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final run = await runner.propose('set_alarm', {'hour': 99, 'minute': 0});
+      final run = await runner.propose('set_alarm', {'time': '25:00'});
       expect(run.state, RunState.rejected);
-      expect(run.modelResult, contains('at most 23'));
+      expect(run.modelResult, contains('24-hour time'));
       expect(shownRun(run), isFalse);
     });
 
@@ -307,7 +244,7 @@ void main() {
         ),
         FakeEnv(),
       );
-      final run = await runner.propose('set_timer', {'seconds': 90});
+      final run = await runner.propose('set_timer', {'duration': 'PT1M30S'});
       expect(run.state, RunState.rejected);
       expect(run.failure!.headline, 'Clock is off');
       expect(run.failure!.fix, isA<TurnOnFix>());
@@ -317,7 +254,7 @@ void main() {
     test('a denied permission fails with the fix to allow it', () async {
       final env = FakeEnv()..grant = false;
       final runner = ToolRunner(registry(), env);
-      final run = await runIt(runner, 'read_calendar', {'days': 1});
+      final run = await runIt(runner, 'find_events', {'from': '2026-03-14'});
       expect(run.state, RunState.failed);
       expect(run.failure!.fix, isA<PermissionFix>());
       expect(run.failure!.retry, isTrue);
@@ -327,10 +264,10 @@ void main() {
 
     test('edited arguments are checked like a call', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final run = await runner.propose('set_alarm', {'hour': 7, 'minute': 0});
-      final bad = await runner.edit(run, {'hour': 30, 'minute': 0});
-      expect(bad.error, contains('at most 23'));
-      final good = await runner.edit(run, {'hour': 8, 'minute': 0});
+      final run = await runner.propose('set_alarm', {'time': '07:00'});
+      final bad = await runner.edit(run, {'time': '30:00'});
+      expect(bad.error, contains('24-hour time'));
+      final good = await runner.edit(run, {'time': '08:00'});
       expect(good.run!.summary, '08:00');
       expect(good.run!.state, RunState.pending);
     });
@@ -338,7 +275,7 @@ void main() {
     test('runs survive storage; a stored running run was interrupted', () {
       final run = ToolRun(
         name: 'set_timer',
-        arguments: const {'seconds': 90},
+        arguments: const {'duration': 'PT1M30S'},
         app: 'clock',
         title: 'Start a timer',
         verb: 'Start timer',
@@ -363,7 +300,7 @@ void main() {
     test('runs stored by Aithra 0.7 read with the words they showed', () {
       final done = ToolRun.fromJson({
         'name': 'set_timer',
-        'arguments': {'seconds': 90},
+        'arguments': {'duration': 'PT1M30S'},
         'title': 'Start a timer',
         'summary': '1 min 30 s',
         'risk': 'confirm',
@@ -398,7 +335,7 @@ void main() {
 
     test('history turns per mode', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final run = await runIt(runner, 'set_timer', {'seconds': 60});
+      final run = await runIt(runner, 'set_timer', {'duration': 'PT1M'});
       final text = expandRuns('On it.', [run], ToolMode.text);
       expect(text.map((t) => t.role), ['model', 'user']);
       expect(text[1].text, contains('tool_result'));
@@ -415,11 +352,12 @@ void main() {
       () async {
         final env = FakeEnv();
         final r = await const SetAlarm().run(env, {
-          'hour': 7,
-          'minute': 5,
+          'time': '07:05',
           'days': ['mon', 'sun'],
         }, context());
         final extras = env.intents.single['extras']! as Map;
+        expect(extras['android.intent.extra.alarm.HOUR'], 7);
+        expect(extras['android.intent.extra.alarm.MINUTES'], 5);
         expect(extras['android.intent.extra.alarm.DAYS'], [2, 1]);
         expect(extras['android.intent.extra.alarm.SKIP_UI'], isTrue);
         expect(r.outcome!.kind, OutcomeKind.handedOff);
@@ -430,7 +368,9 @@ void main() {
 
     test('no app to take it fails plainly', () async {
       final env = FakeEnv()..launch = const NoHandler();
-      final r = await const SetTimer().run(env, {'seconds': 60}, context());
+      final r = await const SetTimer().run(env, {
+        'duration': 'PT1M',
+      }, context());
       expect(r.ok, isFalse);
       expect(r.failure!.headline, 'No app on this phone can do this.');
     });
@@ -447,7 +387,7 @@ void main() {
               data: {'eventId': 42, 'calendar': 'Home'},
             ),
           };
-        final r = await const CreateCalendarEvent().run(env, {
+        final r = await const AddEvent().run(env, {
           'title': 'Lunch',
           'start': '2026-03-14T12:00',
         }, context());
@@ -475,13 +415,13 @@ void main() {
         final env = FakeEnv()
           ..grant = false
           ..launch = const Launched(calendarApp);
-        final r = await const SetReminder().run(env, {
+        final r = await const AddEvent().run(env, {
           'title': 'Call mum',
-          'time': '2026-03-14T18:00',
+          'start': '2026-03-14T18:00',
         }, context());
         expect(r.outcome!.kind, OutcomeKind.awaitingUser);
         expect(r.outcome!.headline, 'Opened in Calendar');
-        expect((env.intents.single['extras']! as Map)['hasAlarm'], 1);
+        expect(env.intents.single['action'], 'android.intent.action.INSERT');
       },
     );
 
@@ -505,11 +445,14 @@ void main() {
       env.replies = {
         'volume.set': const DeviceReply(true, 'set', data: {'previous': 4}),
       };
-      final done = await runIt(runner, 'set_volume', {'percent': 50});
+      final done = await runIt(runner, 'set_volume', {
+        'percent': 50,
+        'stream': 'ring',
+      });
       final undone = await ToolRunner.undo(env, done);
       expect(undone.run.state, RunState.undone);
       expect(env.devices.last.$1, 'volume.restore');
-      expect(env.devices.last.$2, {'index': 4});
+      expect(env.devices.last.$2, {'stream': 'ring', 'index': 4});
     });
   });
 
@@ -518,7 +461,7 @@ void main() {
       final r = await const OpenApp().resolve(FakeEnv(), {
         'app': 'google keep',
       });
-      expect(r.args, {'app': 'Google Keep'});
+      expect((r as Resolved).args, {'app': 'Google Keep'});
     });
 
     test(
@@ -526,10 +469,10 @@ void main() {
       () async {
         final env = FakeEnv()..relatedLabels = ['Google Keep'];
         final near = await const OpenApp().resolve(env, {'app': 'Keep notes'});
-        expect(near.error, contains('Google Keep'));
+        expect((near as Unresolved).error, contains('Google Keep'));
         env.relatedLabels = [];
         final none = await const OpenApp().resolve(env, {'app': 'Zoom'});
-        expect(none.error, contains('No app named "Zoom"'));
+        expect((none as Unresolved).error, contains('No app named "Zoom"'));
       },
     );
 
@@ -566,14 +509,14 @@ void main() {
 
     test('read-only built-ins run unless the app is set', () {
       const m = ModeChoices(autoRun: false, apps: {}, tools: {});
-      expect(m.tool(calendar, const ReadCalendar()), ActionMode.auto);
-      expect(m.tool(calendar, const CreateCalendarEvent()), ActionMode.ask);
+      expect(m.tool(calendar, const FindEvents()), ActionMode.auto);
+      expect(m.tool(calendar, const AddEvent()), ActionMode.ask);
       const set = ModeChoices(
         autoRun: false,
         apps: {'calendar': ActionMode.ask},
         tools: {},
       );
-      expect(set.tool(calendar, const ReadCalendar()), ActionMode.ask);
+      expect(set.tool(calendar, const FindEvents()), ActionMode.ask);
     });
 
     test('an action choice overrides its app; an app off wins', () {
@@ -619,6 +562,7 @@ void main() {
 
     test('everything is offered when it fits', () async {
       final s = (await selectTools(
+        canonical: all,
         ranked: all,
         budget: 10000,
         measure: measure,
@@ -641,22 +585,60 @@ void main() {
       ]);
       final budget = 100 + 3 * all.length + 40 * 3;
       final s = (await selectTools(
+        canonical: all,
         ranked: ranked,
         budget: budget,
         measure: measure,
         unit: unit,
       ))!;
+      // Declared in the registry's order, never by rank.
       expect(s.offered.map((t) => t.name), [
         PlanTool.toolName,
-        'set_timer',
         'set_alarm',
+        'set_timer',
       ]);
       expect(s.named, hasLength(all.length - 3));
       expect(s.tokens, lessThanOrEqualTo(budget));
     });
 
+    test('the declared set stays as it was while it holds the most '
+        'related tool', () async {
+      final budget = 100 + 3 * all.length + 40 * 3;
+      Future<ToolSelection> turn(
+        Map<String, double> scores,
+        Set<String> keep,
+      ) async => (await selectTools(
+        canonical: all,
+        ranked: rankTools(all, scores, pinned: {PlanTool.toolName}),
+        budget: budget,
+        measure: measure,
+        unit: unit,
+        keep: keep,
+        pinned: {PlanTool.toolName},
+      ))!;
+      final first = await turn({'set_timer': 0.9, 'set_alarm': 0.8}, {});
+      final kept = {for (final t in first.offered) t.name};
+      // A different request whose best tool was declared already.
+      final second = await turn({'set_alarm': 0.9, 'flashlight': 0.8}, kept);
+      expect(second.offered, first.offered);
+      expect(second.named, first.named);
+      // A request for a tool not declared: it joins, and of last turn's
+      // only the least related gives way.
+      final third = await turn({
+        'flashlight': 0.9,
+        'set_alarm': 0.5,
+        'set_timer': 0.4,
+      }, kept);
+      expect(third.offered.map((t) => t.name), [
+        PlanTool.toolName,
+        'set_alarm',
+        'flashlight',
+      ]);
+    });
+
     test('names give way when even they do not all fit', () async {
       final s = (await selectTools(
+        canonical: all,
         ranked: all,
         budget: 110,
         measure: measure,
@@ -666,6 +648,7 @@ void main() {
       expect(s.named, hasLength(3));
       expect(
         await selectTools(
+          canonical: all,
           ranked: all,
           budget: 50,
           measure: measure,
@@ -678,7 +661,7 @@ void main() {
     test('a named-only tool called with good arguments runs', () async {
       final r = registry().withOffered(const []);
       final runner = ToolRunner(r, FakeEnv());
-      final run = await runner.propose('set_timer', {'seconds': 60});
+      final run = await runner.propose('set_timer', {'duration': 'PT1M'});
       expect(run.state, RunState.pending);
     });
   });

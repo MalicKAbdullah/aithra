@@ -2,6 +2,7 @@ import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 
 import '../../tools/builtin_providers.dart';
+import '../../tools/schema.dart';
 import '../../tools/tool.dart';
 import '../../tools/tool_run.dart';
 import '../aithra_type.dart';
@@ -188,6 +189,47 @@ class _EditSheetState extends State<_EditSheet> {
         ],
       );
     }
+    if (p['format'] == 'local-time') {
+      final at = switch (_values[key]) {
+        final String v => timeOfDay(v),
+        _ => null,
+      };
+      return _picker(
+        label,
+        at == null ? '' : '${two(at.$1)}:${two(at.$2)}',
+        () async {
+          final time = await showTimePicker(
+            context: context,
+            initialTime: at == null
+                ? TimeOfDay.now()
+                : TimeOfDay(hour: at.$1, minute: at.$2),
+          );
+          if (time == null) return;
+          setState(
+            () => _values[key] = '${two(time.hour)}:${two(time.minute)}',
+          );
+        },
+      );
+    }
+    if (p['format'] == 'local-date') {
+      final at = switch (_values[key]) {
+        final String v => localDate(v),
+        _ => null,
+      };
+      return _picker(label, at == null ? '' : cardDay(at), () async {
+        final start = at ?? DateTime.now();
+        final day = await showDatePicker(
+          context: context,
+          initialDate: start,
+          firstDate: DateTime(start.year - 1),
+          lastDate: DateTime(start.year + 10),
+        );
+        if (day == null) return;
+        setState(
+          () => _values[key] = '${day.year}-${two(day.month)}-${two(day.day)}',
+        );
+      });
+    }
     if (p['format'] == 'local-datetime') {
       final at = _values[key] == null
           ? null
@@ -231,6 +273,22 @@ class _EditSheetState extends State<_EditSheet> {
           : TextInputType.multiline,
       maxLines: numeric ? 1 : null,
       decoration: InputDecoration(labelText: label),
+    );
+  }
+
+  /// A field that opens a platform picker on a tap.
+  Widget _picker(String label, String shown, Future<void> Function() pick) {
+    final c = SuiteColors.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+      onTap: pick,
+      child: InputDecorator(
+        decoration: InputDecoration(labelText: label),
+        child: Text(
+          shown,
+          style: AithraType.body.copyWith(color: c.textPrimary),
+        ),
+      ),
     );
   }
 

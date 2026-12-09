@@ -188,7 +188,7 @@ void main() {
           summary: 'Sam is planning a trip.',
         ),
       );
-      expect(p, contains('Today is 2026-03-04.'));
+      expect(p, contains('Today is Wednesday 2026-03-04.'));
       expect(p, contains('LaTeX'));
       expect(p, contains(customInstructionsIntro));
       expect(p, contains('know about them:\nI teach physics.'));

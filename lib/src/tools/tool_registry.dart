@@ -95,7 +95,16 @@ class ToolRegistry {
     String type(Map p) {
       final options = (p['enum'] as List?)?.cast<String>();
       if (options != null) return options.join('|');
-      if (p['format'] == 'local-datetime') return 'YYYY-MM-DDTHH:MM';
+      switch (p['format']) {
+        case 'local-datetime':
+          return 'YYYY-MM-DDTHH:MM';
+        case 'local-date':
+          return 'YYYY-MM-DD';
+        case 'local-time':
+          return 'HH:MM';
+        case 'duration':
+          return 'ISO 8601 duration';
+      }
       if (p['type'] == 'array') {
         final items = p['items']! as Map;
         if (items['type'] == 'object') {

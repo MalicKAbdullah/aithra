@@ -348,8 +348,10 @@ class ToolKit {
   }
 
   /// The tools for one turn, as many declared as fit [budget] tokens and
-  /// the rest named (see selectTools), ranked by how related each is to
-  /// [request] when an embedding model is downloaded. [costs] counts texts
+  /// the rest named (see selectTools), chosen by how related each is to
+  /// [request] when an embedding model is downloaded. [keep] names the
+  /// tools the conversation's previous turn declared, so its prefix can
+  /// stay the same. [costs] counts texts
   /// with model [modelId]'s tokenizer. Null when acting is off, or not even
   /// a tool's name fits.
   Future<ToolOffer?> offer({
@@ -358,6 +360,7 @@ class ToolKit {
     required String modelId,
     required String request,
     required Future<List<int>> Function(List<String> texts) costs,
+    Set<String> keep = const {},
   }) async {
     final registry = await this.registry();
     if (registry == null || budget <= 0) return null;
@@ -389,10 +392,13 @@ class ToolKit {
     }
 
     final selection = await selectTools(
+      canonical: registry.tools,
       ranked: await _rank(registry.tools, request),
       budget: budget,
       measure: measure,
       unit: (tools) => cost([for (final t in tools) unitText(t)]),
+      keep: keep,
+      pinned: const {PlanTool.toolName},
     );
     if (selection == null) return null;
     final offered = registry.withOffered(selection.offered);

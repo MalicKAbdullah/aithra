@@ -124,6 +124,11 @@ class ChatSession extends ChangeNotifier {
   final RecallIndex _recallIndex;
   final ReplyQueue _queue;
   final ToolKit? _tools;
+
+  /// The tools each conversation's last reply declared, so the next reply
+  /// declares the same ones while they fit and the engine keeps the
+  /// processed prefix (see selectTools).
+  final Map<String, Set<String>> _declared = {};
   bool _disposed = false;
 
   ConversationInfo? _conversation;
@@ -625,7 +630,11 @@ class ChatSession extends ChangeNotifier {
         modelId: spec.id,
         request: _documentQuestion(history),
         costs: counted.costs,
+        keep: _declared[conv.id] ?? const {},
       );
+      if (offer != null) {
+        _declared[conv.id] = {for (final t in offer.registry.offered) t.name};
+      }
       final (toolMode, toolText, toolTokens, toolTextTokens) = switch (offer) {
         null => (ToolMode.off, '', 0, 0),
         final o => (
@@ -725,19 +734,24 @@ class ChatSession extends ChangeNotifier {
         (null, final b) => b,
       };
       final docTokens = cited?.tokens ?? 0;
+      // The time of day goes with every message: tools take local times
+      // and "in 20 minutes" needs the clock.
+      final now = nowNote(draft.now);
+      final nowTokens = await counted.cost(now);
       final turnContext = await fitTurnContext(
         related: profile.related,
         recalled: recalled,
-        room: room - fitted.tokens - docTokens,
+        room: room - fitted.tokens - docTokens - nowTokens,
         cost: counted.cost,
       );
       final contextText = [
         ?cited?.text,
         turnContext.text,
+        now,
       ].where((t) => t.isNotEmpty).join('\n\n');
       final newest = fitted.withText(
         fitted.text,
-        fitted.tokens + docTokens + turnContext.tokens,
+        fitted.tokens + docTokens + turnContext.tokens + nowTokens,
       );
       messages.last = newest;
       final prompt = continuing == null
@@ -1216,6 +1230,14 @@ class ChatSession extends ChangeNotifier {
       notifyListeners();
     }
     return r.error;
+  }
+
+  /// Settles action [ord] of [m], which waits on the user's pick, with
+  /// [choice], and runs it: the pick is the user's go-ahead.
+  Future<void> chooseAction(ChatMessage m, int ord, Choice choice) async {
+    final error = await editAction(m, ord, choice.args);
+    if (error != null) throw StateError('A choice did not settle: $error');
+    await resolveAction(m, ord, run: true);
   }
 
   /// The model's replies to one user message, oldest first, that [m] is

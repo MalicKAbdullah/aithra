@@ -289,7 +289,7 @@ String buildSystemPrompt(SystemContext context) {
     ..writeln(
       spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
     )
-    ..writeln('Today is ${now.year}-${_two(now.month)}-${_two(now.day)}.');
+    ..writeln(dateLine(now));
   b.writeln(canAct ? canActNote : cannotActNote);
   if (tools.isNotEmpty) b.writeln('\n$tools');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
@@ -320,6 +320,40 @@ String buildSystemPrompt(SystemContext context) {
 }
 
 String _two(int v) => v.toString().padLeft(2, '0');
+
+const _weekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+String _isoDay(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
+
+/// Today with its weekday and the date of each of the next seven days, so
+/// the model reads "Friday" or "next Monday" off a list instead of counting
+/// days from a bare date, which small models get wrong. It changes once a
+/// day, so the system message stays the same from turn to turn.
+String dateLine(DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final ahead = [
+    for (var i = 1; i <= 7; i++)
+      DateTime(today.year, today.month, today.day + i),
+  ];
+  return 'Today is ${_weekdays[today.weekday - 1]} ${_isoDay(today)}. '
+      'The next days: '
+      '${ahead.map((d) => '${_weekdays[d.weekday - 1]} ${_isoDay(d)}').join(', ')}.';
+}
+
+/// The time of day for the newest message, which goes with that turn (see
+/// EngineTurn.context) rather than in the system message, so the system
+/// message stays the same while the clock moves.
+String nowNote(DateTime now) =>
+    '(Now: ${_weekdays[now.weekday - 1]} ${_isoDay(now)} '
+    '${_two(now.hour)}:${_two(now.minute)}.)';
 
 /// Material for the newest user turn only: the profile lines picked for
 /// this message ([related]) and messages [recalled] from other chats.

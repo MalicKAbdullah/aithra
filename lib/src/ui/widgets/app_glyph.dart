@@ -12,6 +12,9 @@ import '../../tools/tool_kit.dart';
 IconData appIconFor(String? appId) => switch (appId) {
   'clock' => Icons.alarm_outlined,
   'calendar' => Icons.calendar_today_outlined,
+  'reminders' => Icons.notifications_none_outlined,
+  'media' => Icons.music_note_outlined,
+  'camera' => Icons.photo_camera_outlined,
   'phone' => Icons.call_outlined,
   'messages' => Icons.sms_outlined,
   'contacts' => Icons.contacts_outlined,

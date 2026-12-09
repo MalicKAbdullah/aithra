@@ -3,8 +3,9 @@
 Aithra's model can act on the phone by calling tools. Everything runs on the
 device. A tool is a name, a description, a JSON Schema for its arguments, a
 risk level and an executor. Tools belong to linked apps (Clock, Calendar,
-Phone, Messages, Contacts, Do Not Disturb, apps that offer tools of their
-own), and the user decides per app, and per action, how they run:
+Reminders, Contacts, Phone, Messages, Email, Media, Phone controls, Do Not
+Disturb, Settings, Maps, Camera, Apps, Share, Files, apps that offer tools
+of their own), and the user decides per app, and per action, how they run:
 
 - **Auto**: the action runs as soon as the model asks for it. The default
   for built-in apps, set by Settings → Linked apps → Run without asking.
@@ -38,6 +39,10 @@ whether trying again can help. A card shows at most two buttons. A
 proposal opens a form generated from the tool's schema on a tap, so the
 user can correct an argument before it runs.
 
+When a name in a call matches several contacts, the call waits as a card
+listing them ("Which one?"); the model hears that the user is choosing,
+and the user's tap settles the call and runs it.
+
 When a request needs more than one action, the model writes a plan with
 the built-in `update_plan` tool (steps, each `pending`, `in_progress` or
 `done`). The chat shows one checklist instead of a card per action; a step
@@ -56,17 +61,33 @@ never gets a plan.
 
 Both read the same registry (`tool_registry.dart`).
 
+The system prompt states the date, the weekday and the dates of the next
+seven days (`dateLine`); each user message carries the weekday, date and
+time it was sent (`nowNote`, in the turn's context, so the engine keeps the
+prefix it already processed). Times reach tools as local `HH:MM`, dates as
+`YYYY-MM-DD`, moments as `YYYY-MM-DDTHH:MM` and lengths as ISO 8601
+durations (`PT10M`); code checks and converts them (`schema.dart`), so the
+model does no arithmetic on seconds or hours.
+
 ## Which tools a turn offers
 
 Declarations take context room, so each turn offers what fits
 (`tool_selector.dart`, `ToolKit.offer`). The room is what the measured
 context leaves after the reply's headroom, the system prompt's share, the
 conversation and the newest message (`toolBudget` in
-`context_builder.dart`). Every tool is offered when all fit. Otherwise the
-tools are ranked by how related the embedding model finds each to the
-request (the plan tool first), declarations are added in that order while
-the measured total fits, and the others are listed by name on one line:
-"More tools you can call by name". A call to a named tool with good
+`context_builder.dart`).
+
+The declarations and the catalog line sit at the start of the prompt, and
+the engine reuses what it processed only while that start is byte for
+byte the same, so they are always written in the registry's order and the
+set stays as it was while it can. Every tool is offered when all fit.
+Otherwise the set the conversation declared last turn is declared again
+when it holds the tool the embedding model finds most related to the new
+request. If not, that tool joins and declarations are added in the order
+plan tool, most related, last turn's, the rest by relatedness, while the
+measured total fits; last turn's give way only to make room. The others
+are listed by name on one line: "More tools you can call by name". A call
+to a named tool with good
 arguments runs; with wrong ones, the model hears the tool's signature and
 description and calls again. Token costs and tool embeddings are measured
 once per model and kept.
@@ -109,9 +130,12 @@ class Vibrate extends Tool {
 }
 ```
 
-List it in a `ToolProvider` (`lib/src/tools/builtin/*.dart`); providers are
+Each tool is one file in its app's folder (`lib/src/tools/builtin/<app>/`),
+listed in that app's `ToolProvider` (`<app>/<app>.dart`); providers are
 listed in `builtin_providers.dart`, and Linked apps shows each with the
-real app that handles its `handlerIntent`.
+real app that handles its `handlerIntent`, its runtime permissions and the
+settings-screen access its tools need (`ToolProvider.access`, checked with
+the `access` device operation).
 
 How a tool reaches Android:
 
@@ -129,14 +153,41 @@ How a tool reaches Android:
   Declare it in `AndroidManifest.xml`.
 
 Arguments reach `run` already validated against `inputSchema`. The schema
-subset is `string` (with `enum`, or `format: local-datetime`), `integer`,
+subset is `string` (with `enum`, or `format` `local-datetime`,
+`local-date`, `local-time` or `duration`), `integer`,
 `number`, `boolean`, and `array` of strings or of objects of this subset;
 `minimum` and `maximum` apply to numbers. A call that does not match is
 not run: the error text goes back to the model as the tool's result. A
 tool can also settle its arguments against the phone before it is
-proposed (`Tool.resolve`): `open_app` matches the name to an installed
-app's label and, without one, tells the model which installed apps the
-embedding model finds related.
+proposed (`Tool.resolve`, returning `Resolved`, `Unresolved` or
+`Ambiguous`): `open_app` matches the name to an installed app's label and,
+without one, tells the model which installed apps the embedding model
+finds related; `call` and `draft_text` look a name up in the contacts and,
+with several matches, wait on the user's choice.
+
+## What Aithra keeps, and what Android does not allow
+
+- Clock apps show other apps none of their alarms or timers. Aithra keeps
+  an encrypted ledger of those it set itself (`ActionLedger.kt`, its own
+  Keystore key) and says its lists cover only those; `list_alarms` also
+  reads the next alarm on the phone (`AlarmManager.getNextAlarmClock`).
+- No intent edits an alarm: `update_alarm` turns the old one off
+  (`DISMISS_ALARM`, by time or label) and sets the new one, on one card. On
+  a repeating alarm `DISMISS_ALARM` skips only the next ring.
+- A running timer can be cancelled only by the clock app:
+  `DISMISS_TIMER` reaches timers that went off, so `cancel_timer` opens
+  the timers screen for a running one.
+- Reminders are Aithra's own: an exact alarm
+  (`SCHEDULE_EXACT_ALARM`, granted under Alarms & reminders) raises a
+  notification with Snooze and Done; they are kept in the ledger and set
+  again after a restart, a clock change or the access being granted again.
+- What is playing is visible only to an app with notification access
+  (`MediaSessionManager.getActiveSessions`); play, pause and skip still
+  work without it as media keys.
+- Brightness needs Modify system settings (`Settings.System.canWrite`);
+  Do Not Disturb and a silent ringer need Do Not Disturb access.
+- Wi-Fi, Bluetooth, mobile data, NFC and location are switched by the
+  user; `open_settings` opens the panel or screen.
 
 ## Tools from other apps
 

@@ -44,6 +44,7 @@ class ToolRun {
     this.outcome,
     this.failure,
     this.status,
+    this.choices = const [],
   });
 
   /// A stored run. One stored while it was running did not finish: Aithra
@@ -71,6 +72,10 @@ class ToolRun {
         ),
         _ => null,
       },
+      choices: [
+        for (final c in (j['choices'] as List?) ?? const [])
+          Choice.fromJson(Map<String, Object?>.from(c as Map)),
+      ],
     );
     return run.state == RunState.running ? run.interrupted() : run;
   }
@@ -117,6 +122,11 @@ class ToolRun {
   /// What a running action is doing now, for the card; not stored.
   final String? status;
 
+  /// The matches a proposal waits on the user to pick from (several
+  /// contacts with the name asked for), with [result] telling the model
+  /// so; empty for a settled call.
+  final List<Choice> choices;
+
   Map<String, Object?> toJson() => {
     'name': name,
     'arguments': arguments,
@@ -129,6 +139,7 @@ class ToolRun {
     'result': result,
     'outcome': ?outcome?.toJson(),
     'failure': ?failure?.toJson(),
+    if (choices.isNotEmpty) 'choices': [for (final c in choices) c.toJson()],
   };
 
   ToolRun _with({
@@ -195,6 +206,7 @@ class ToolRun {
     RunState.undone => '$result The user then undid it.',
     RunState.declined => 'The user declined this action.',
     RunState.skipped => 'The user moved on without confirming this action.',
+    RunState.pending when choices.isNotEmpty => result!,
     RunState.pending => 'Waiting for the user to confirm this action.',
     RunState.running => 'This action is still running.',
   };
@@ -241,11 +253,26 @@ class ToolRunner {
       case ToolInvalid(:final error):
         return _rejected(name, arguments, error);
       case ToolValid(:final tool, :final args):
-        final resolved = await tool.resolve(env, args);
-        if (resolved.error case final error?) {
-          return _rejected(name, arguments, error);
+        final Map<String, Object?> settled;
+        switch (await tool.resolve(env, args)) {
+          case Unresolved(:final error):
+            return _rejected(name, arguments, error);
+          case Ambiguous(:final choices, :final modelText):
+            return ToolRun(
+              name: name,
+              arguments: args,
+              app: registry.providerOf(name)!.id,
+              title: tool.title,
+              verb: tool.verb(args),
+              summary: tool.summary(args),
+              risk: tool.risk,
+              state: RunState.pending,
+              result: modelText,
+              choices: choices,
+            );
+          case Resolved(:final args):
+            settled = args;
         }
-        final settled = resolved.args!;
         return ToolRun(
           name: name,
           arguments: settled,
@@ -262,6 +289,7 @@ class ToolRunner {
   /// Whether a proposal runs without waiting for the user.
   bool runsOnItsOwn(ToolRun run) =>
       run.state == RunState.pending &&
+      run.choices.isEmpty &&
       registry.modeOf(run.name) == ActionMode.auto;
 
   ToolRun _rejected(String name, Object? arguments, String error) => ToolRun(
@@ -334,10 +362,11 @@ class ToolRunner {
   ) async {
     switch (registry.check(run.name, args)) {
       case ToolValid(:final tool, args: final valid):
-        final resolved = await tool.resolve(env, valid);
-        return resolved.error == null
-            ? (run: run.edited(tool, resolved.args!), error: null)
-            : (run: null, error: resolved.error);
+        return switch (await tool.resolve(env, valid)) {
+          Resolved(:final args) => (run: run.edited(tool, args), error: null),
+          Unresolved(:final error) => (run: null, error: error),
+          Ambiguous(:final modelText) => (run: null, error: modelText),
+        };
       case ToolInvalid(:final error):
         return (run: null, error: error);
       case ToolOff(:final provider):

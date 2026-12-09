@@ -373,7 +373,8 @@ abstract class Tool {
   String get description;
 
   /// A JSON Schema of the arguments: an object whose properties are
-  /// `string` (optionally with `enum` or `format: local-datetime`),
+  /// `string` (optionally with `enum`, or `format` `local-datetime`,
+  /// `local-date`, `local-time` or `duration`),
   /// `integer`, `number`, `boolean`, or `array` of strings or of objects
   /// with such properties.
   Map<String, Object?> get inputSchema;
@@ -406,17 +407,63 @@ abstract class Tool {
   );
 
   /// Checks what the schema cannot (an app name against the installed
-  /// apps): the arguments to run with, or why the call cannot run, for the
-  /// model.
-  Future<({Map<String, Object?>? args, String? error})> resolve(
-    ToolEnv env,
-    Map<String, Object?> args,
-  ) async => (args: args, error: null);
+  /// apps, a contact name against the contacts): the arguments to run
+  /// with, why the call cannot run, or the matches the user picks from.
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async =>
+      Resolved(args);
 
   Map<String, Object?> declaration() => {
     'name': name,
     'description': description,
     'parameters': inputSchema,
+  };
+}
+
+/// What [Tool.resolve] settled about a call.
+sealed class Resolution {
+  const Resolution();
+}
+
+/// The call runs with [args].
+class Resolved extends Resolution {
+  const Resolved(this.args);
+  final Map<String, Object?> args;
+}
+
+/// The call cannot run; [error] tells the model why.
+class Unresolved extends Resolution {
+  const Unresolved(this.error);
+  final String error;
+}
+
+/// The call names something several things on the phone match (two
+/// contacts called Sam): the user picks one of [choices] on the card, and
+/// the model hears [modelText] meanwhile.
+class Ambiguous extends Resolution {
+  const Ambiguous(this.choices, this.modelText);
+  final List<Choice> choices;
+  final String modelText;
+}
+
+/// One match the user can pick: its name, a detail that tells it apart,
+/// and the arguments the call runs with when picked.
+class Choice {
+  const Choice(this.label, this.args, {this.detail});
+
+  factory Choice.fromJson(Map<String, Object?> j) => Choice(
+    j['label']! as String,
+    Map<String, Object?>.from(j['args']! as Map),
+    detail: j['detail'] as String?,
+  );
+
+  final String label;
+  final String? detail;
+  final Map<String, Object?> args;
+
+  Map<String, Object?> toJson() => {
+    'label': label,
+    'detail': ?detail,
+    'args': args,
   };
 }
 
@@ -446,6 +493,29 @@ abstract class ToolProvider {
 
   /// Runtime permissions some of its tools use, for the app's page.
   List<String> get permissions => const [];
+
+  /// Access some of its tools need that Android grants on a settings
+  /// screen, for the app's page.
+  List<SpecialAccess> get access => const [];
+}
+
+/// Access Android grants on one of its settings screens rather than in a
+/// permission dialog (exact alarms, notification access, changing system
+/// settings). Whether Aithra holds it is read with the `access` device
+/// operation, by [what].
+class SpecialAccess {
+  const SpecialAccess(this.what, this.label, this.reason, this.settings);
+
+  final String what;
+
+  /// Android's name for it, as its settings screen shows it.
+  final String label;
+
+  /// What it lets Aithra do, for the app's page.
+  final String reason;
+
+  /// The screen where the user grants it.
+  final Map<String, Object?> settings;
 }
 
 /// Builds an object schema from [properties] (each a property schema).
@@ -460,7 +530,27 @@ Map<String, Object?> stringProp(String description, {List<String>? options}) =>
 Map<String, Object?> dateTimeProp(String description) => {
   'type': 'string',
   'format': 'local-datetime',
-  'description': '$description Local time as YYYY-MM-DDTHH:MM.',
+  'description': '$description YYYY-MM-DDTHH:MM, local.',
+};
+
+Map<String, Object?> dateProp(String description) => {
+  'type': 'string',
+  'format': 'local-date',
+  'description': '$description YYYY-MM-DD.',
+};
+
+Map<String, Object?> timeProp(String description) => {
+  'type': 'string',
+  'format': 'local-time',
+  'description': '$description 24-hour HH:MM.',
+};
+
+/// A length of time as ISO 8601 (PT10M), which models write from "ten
+/// minutes" or "an hour and a half" without arithmetic; code converts it.
+Map<String, Object?> durationProp(String description) => {
+  'type': 'string',
+  'format': 'duration',
+  'description': '$description ISO 8601, like PT10M or PT1H30M.',
 };
 
 Map<String, Object?> intProp(String description, {int? min, int? max}) => {
@@ -526,6 +616,13 @@ ToolResult launchResult(
   required String Function(AppRef? handler) model,
 }) => switch (launch) {
   Launched(:final handler) => ToolResult.ok(model(handler), outcome(handler)),
+  _ => launchFailed(launch)!,
+};
+
+/// What Android reported for an activity that did not start; null when it
+/// started.
+ToolResult? launchFailed(Launch launch) => switch (launch) {
+  Launched() => null,
   NoHandler() => const ToolResult.failed(
     'No app on this phone can do that.',
     Failure('No app on this phone can do this.'),

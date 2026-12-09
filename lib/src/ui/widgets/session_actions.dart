@@ -33,6 +33,7 @@ class SessionActions extends StatelessWidget {
     retry: () => unawaited(session.retryAction(m, ord)),
     undo: () => session.undoAction(m, ord),
     edit: (args) => session.editAction(m, ord, args),
+    choose: (choice) => session.chooseAction(m, ord, choice),
   );
 
   @override

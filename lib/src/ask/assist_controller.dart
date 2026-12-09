@@ -106,6 +106,7 @@ class AssistController extends ChangeNotifier {
         'user',
         first ? _firstTurn(question.trim()) : question.trim(),
         images,
+        nowNote(DateTime.now()),
       ),
     );
     notifyListeners();
@@ -405,6 +406,19 @@ class AssistController extends ChangeNotifier {
       reply.runs[ord] = r.run;
       notifyListeners();
       return r.error;
+    },
+    choose: (choice) async {
+      final registry = await base.tools.registry();
+      if (registry == null) return;
+      final r = await ToolRunner(
+        registry,
+        base.tools.env,
+      ).edit(reply.runs[ord], choice.args);
+      if (r.error != null) {
+        throw StateError('A choice did not settle: ${r.error}');
+      }
+      reply.runs[ord] = r.run!;
+      await resolve(reply, ord, run: true);
     },
   );
 

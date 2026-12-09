@@ -19,6 +19,7 @@ class RunControls {
     this.retry,
     this.undo,
     this.edit,
+    this.choose,
   });
 
   final VoidCallback confirm;
@@ -32,6 +33,9 @@ class RunControls {
 
   /// Changes a proposal's arguments; the reason they cannot run, if so.
   final Future<String?> Function(Map<String, Object?> args)? edit;
+
+  /// Settles a proposal that waits on the user's pick, and runs it.
+  final Future<void> Function(Choice choice)? choose;
 }
 
 /// What cards need from the app: icons and names of the apps that act,
@@ -292,6 +296,9 @@ List<CardButton> runButtons(
   ActionsHost host,
 ) {
   switch (run.state) {
+    case RunState.pending when run.choices.isNotEmpty:
+      // The choices themselves are the way forward; see [ChoiceList].
+      return [CardButton('Cancel', controls.cancel)];
     case RunState.pending:
       return [
         CardButton(run.verb, controls.confirm, kind: CardButtonKind.primary),
@@ -368,7 +375,8 @@ class ActionCard extends StatelessWidget {
         run.state == RunState.skipped ||
         run.state == RunState.undone;
     final edit = controls.edit;
-    final editable = run.state == RunState.pending && edit != null;
+    final editable =
+        run.state == RunState.pending && run.choices.isEmpty && edit != null;
     final buttons = runButtons(context, run, controls, host);
     return Material(
       color: c.surface,
@@ -415,6 +423,12 @@ class ActionCard extends StatelessWidget {
                     color: muted ? c.textTertiary : c.textSecondary,
                   ),
                 ),
+              ],
+              if (run.state == RunState.pending &&
+                  run.choices.isNotEmpty &&
+                  controls.choose != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                ChoiceList(run: run, choose: controls.choose!),
               ],
               if (buttons.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.smd),
@@ -496,45 +510,125 @@ class CompactActionCard extends StatelessWidget {
     final c = SuiteColors.of(context);
     final words = runWords(run);
     final button = runButtons(context, run, controls, host).firstOrNull;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.smd,
-        vertical: AppSpacing.sm,
-      ),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border.all(color: c.border),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      ),
-      child: Row(
-        children: [
-          RunApp(run: run, host: host, size: 24, showName: false),
-          const SizedBox(width: AppSpacing.smd),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
+    final choose = controls.choose;
+    final choosing =
+        run.state == RunState.pending &&
+        run.choices.isNotEmpty &&
+        choose != null;
+    final decoration = BoxDecoration(
+      color: c.surface,
+      border: Border.all(color: c.border),
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+    );
+    final row = Row(
+      children: [
+        RunApp(run: run, host: host, size: 24, showName: false),
+        const SizedBox(width: AppSpacing.smd),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                words.headline,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AithraType.label.copyWith(color: c.textPrimary),
+              ),
+              if (words.detail case final detail?)
                 Text(
-                  words.headline,
+                  detail,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AithraType.label.copyWith(color: c.textPrimary),
+                  style: AithraType.caption.copyWith(color: c.textSecondary),
                 ),
-                if (words.detail case final detail?)
-                  Text(
-                    detail,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AithraType.caption.copyWith(color: c.textSecondary),
-                  ),
-              ],
-            ),
+            ],
           ),
-          const SizedBox(width: AppSpacing.sm),
-          button ?? RunStateGlyph(run: run, size: 18),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        button ?? RunStateGlyph(run: run, size: 18),
+      ],
+    );
+    if (!choosing) {
+      return Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.smd,
+          vertical: AppSpacing.sm,
+        ),
+        decoration: decoration,
+        child: row,
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.smd),
+      decoration: decoration,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row,
+          ChoiceList(run: run, choose: choose),
         ],
       ),
+    );
+  }
+}
+
+/// The matches a proposal waits on, one row each: who or what, and the
+/// detail that tells them apart. A tap settles the proposal and runs it.
+class ChoiceList extends StatelessWidget {
+  const ChoiceList({required this.run, required this.choose, super.key});
+
+  final ToolRun run;
+  final Future<void> Function(Choice choice) choose;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SuiteColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Which one?',
+          style: AithraType.caption.copyWith(color: c.textTertiary),
+        ),
+        for (final choice in run.choices)
+          InkWell(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+            onTap: () => unawaited(choose(choice)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          choice.label,
+                          style: AithraType.label.copyWith(
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        if (choice.detail case final detail?)
+                          Text(
+                            detail,
+                            style: AithraType.caption.copyWith(
+                              color: c.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: c.textTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

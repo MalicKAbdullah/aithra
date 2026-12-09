@@ -8,9 +8,11 @@ import 'package:flutter/material.dart';
 import '../../chat/chat_models.dart';
 import '../../platform/native.dart';
 import '../../services.dart';
-import '../../tools/builtin/calendar_tools.dart';
-import '../../tools/builtin/communication_tools.dart';
-import '../../tools/builtin/device_tools.dart';
+import '../../tools/builtin/calendar/calendar.dart';
+import '../../tools/builtin/contacts/contacts.dart';
+import '../../tools/builtin/messages/messages.dart';
+import '../../tools/builtin/phone/phone.dart';
+import '../../tools/builtin/reminders/reminders.dart';
 import '../../tools/builtin_providers.dart';
 import '../../tools/external_provider.dart';
 import '../../tools/modes.dart';
@@ -29,6 +31,7 @@ const _permissionWords = {
   readContacts: 'Find numbers in your contacts',
   callPhone: 'Call directly when you tap Call',
   sendSms: 'Send texts directly when you tap Send',
+  postNotifications: 'Show reminders as notifications',
 };
 
 /// One linked app: how its actions run, what Android lets it do, and what
@@ -81,11 +84,14 @@ class _LinkedAppScreenState extends State<LinkedAppScreen>
 
   Future<_Access> _readAccess() async {
     final p = await _provider;
-    if (p == null) return const _Access({}, dnd: null, assistant: false);
+    if (p == null) return const _Access({}, {}, assistant: false);
     final env = _kit.env;
     return _Access(
       {for (final perm in p.permissions) perm: await env.granted(perm)},
-      dnd: p.id == 'dnd' ? (await env.device('dnd.access', {})).ok : null,
+      {
+        for (final a in p.access)
+          a: (await env.device('access', {'what': a.what})).ok,
+      },
       assistant: await _native.assistIsDefault(),
     );
   }
@@ -235,11 +241,13 @@ class _LinkedAppScreenState extends State<LinkedAppScreen>
             final access = snap.data;
             if (access == null) return const SizedBox.shrink();
             final rows = [
-              if (access.dnd case final granted?)
+              for (final MapEntry(key: special, value: granted)
+                  in access.special.entries)
                 _PermissionRow(
-                  title: 'Change Do Not Disturb',
+                  title: special.reason,
+                  detail: special.label,
                   granted: granted,
-                  onAllow: () => _kit.open(dndAccessSettings),
+                  onAllow: () => _kit.open(special.settings),
                 ),
               for (final MapEntry(key: perm, value: granted)
                   in access.granted.entries)
@@ -320,13 +328,13 @@ class _LinkedAppScreenState extends State<LinkedAppScreen>
 }
 
 class _Access {
-  const _Access(this.granted, {required this.dnd, required this.assistant});
+  const _Access(this.granted, this.special, {required this.assistant});
 
   /// Each runtime permission of the app, and whether it is granted.
   final Map<String, bool> granted;
 
-  /// Whether Aithra may change Do Not Disturb; null for other apps.
-  final bool? dnd;
+  /// Each settings-screen access of the app, and whether Aithra holds it.
+  final Map<SpecialAccess, bool> special;
 
   /// Whether Aithra is the phone's assistant.
   final bool assistant;
@@ -337,9 +345,13 @@ class _PermissionRow extends StatelessWidget {
     required this.title,
     required this.granted,
     required this.onAllow,
+    this.detail,
   });
 
   final String title;
+
+  /// Android's name for the access, shown so the user finds it there.
+  final String? detail;
   final bool granted;
   final Future<void> Function() onAllow;
 
@@ -348,7 +360,7 @@ class _PermissionRow extends StatelessWidget {
     final c = SuiteColors.of(context);
     return AppListRow(
       title: title,
-      subtitle: granted ? 'Allowed' : 'Not allowed',
+      subtitle: [granted ? 'Allowed' : 'Not allowed', ?detail].join(' · '),
       trailing: granted
           ? Icon(Icons.check_rounded, color: c.positive, size: 20)
           : TextButton(
