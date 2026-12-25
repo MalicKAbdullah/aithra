@@ -45,7 +45,7 @@ class SettingsStore extends ChangeNotifier {
   bool checkForUpdates = true;
 
   /// Whether the model is offered tools (Linked apps).
-  bool actionsEnabled = true;
+  bool actionsEnabled = false;
 
   /// Built-in apps' actions run as soon as the model calls them, without a
   /// tap on the card (see ModeChoices). Handing over to another app stays
@@ -113,7 +113,7 @@ class SettingsStore extends ChangeNotifier {
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
     showSpeed = j['showSpeed'] as bool? ?? true;
-    actionsEnabled = j['actionsEnabled'] as bool? ?? true;
+    actionsEnabled = j['actionsEnabled'] as bool? ?? false;
     checkForUpdates = j['checkForUpdates'] as bool? ?? true;
     autoRun = j['autoRun'] as bool? ?? true;
     final (apps, tools) = readModes(j);

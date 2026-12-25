@@ -87,7 +87,7 @@ class _LinkedAppsScreenState extends State<LinkedAppsScreen>
               children: [
                 SettingsTile(
                   icon: Icons.touch_app_outlined,
-                  title: 'Let Aithra act',
+                  title: 'Act on your phone',
                   subtitle: settings.actionsEnabled
                       ? 'Set alarms, add events, open apps and more'
                       : 'Off · Aithra only answers',

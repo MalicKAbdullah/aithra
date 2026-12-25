@@ -9,7 +9,6 @@ import 'package:aithra/src/chat/chat_session.dart';
 import 'package:aithra/src/chat/chat_sessions.dart';
 import 'package:aithra/src/chat/chat_store.dart';
 import 'package:aithra/src/chat/context_builder.dart';
-import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/chat/reply_queue.dart';
 import 'package:aithra/src/data/settings_store.dart';
 import 'package:aithra/src/data/vault.dart';
@@ -21,7 +20,14 @@ import 'package:aithra/src/memory/recall_index.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
+import 'package:aithra/src/tools/phone_areas.dart';
+import 'package:aithra/src/tools/tool_run.dart';
 import 'package:aithra/src/tools/tool_kit.dart';
+import 'package:aithra/src/ui/widgets/home_star_card.dart';
+import 'package:aithra/src/updates.dart';
+import 'package:core_star/core_star.dart';
+import 'package:core_update/core_update.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -78,11 +84,12 @@ class FakeNative extends NativeBridge with FakeReplies {
     int? decodeTokens,
     bool contextFull = false,
     int? promptTokens,
+    List<Map<String, Object?>> toolCalls = const [],
   }) {
     final (id, _, done) = replies.removeAt(0);
     _events.add({'type': 'token', 'requestId': id, 'text': text});
     done.complete({
-      'toolCalls': const <Object?>[],
+      'toolCalls': toolCalls,
       'unreadableCalls': const <Object?>[],
       'cancelled': cancelled,
       'decodeTokens': decodeTokens,
@@ -91,6 +98,9 @@ class FakeNative extends NativeBridge with FakeReplies {
       'reusedTokens': 0,
     });
   }
+
+  /// The calls the model writes for what a reply hands over.
+  List<Map<String, Object?>> written = const [];
 
   /// The launcher labels the phone's apps have (open_app lists them).
   List<String> appLabels = ['Clock', 'Maps'];
@@ -206,6 +216,10 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<List<Map<String, Object?>>> citations(String convId) async => stored;
   @override
   Future<List<Map<String, Object?>>> dbActions(String convId) async => [];
+  @override
+  Future<void> dbPutActions(int msgId, List<String> calls) async {}
+  @override
+  Future<void> dbUpdateAction(int msgId, int ord, String data) async {}
 
   @override
   Future<Map<String, Object?>> load({
@@ -236,6 +250,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    bool holdOpening = false,
     String? tools,
   }) {
     // A one-token run measures a prompt's tokens (as a real engine reports
@@ -261,7 +276,9 @@ class FakeNative extends NativeBridge with FakeReplies {
       if (gate == null) {
         answer();
         return Future.value({
-          'toolCalls': const <Object?>[],
+          'toolCalls': turns.first.text.startsWith('You carry out')
+              ? written
+              : const <Object?>[],
           'unreadableCalls': const <Object?>[],
           'cancelled': false,
           'stopped': false,
@@ -487,6 +504,21 @@ class FakeNative extends NativeBridge with FakeReplies {
 
 ModelSpec get _e2b => catalog.firstWhere((m) => m.id == 'gemma4-e2b');
 
+class _MemoryStarStore implements StarStore {
+  String? _value;
+  @override
+  Future<String?> read() async => _value;
+  @override
+  Future<void> write(String value) async => _value = value;
+}
+
+class _NoUpdates implements IUpdateService {
+  @override
+  Future<UpdateCheck> check() async => const UpToDate();
+  @override
+  Future<bool> openDownload(UpdateInfo info) async => true;
+}
+
 class Harness {
   Harness._(
     this.native,
@@ -494,10 +526,12 @@ class Harness {
     this.store,
     this.memories,
     this.settings,
+    this.assistant,
   );
 
   final FakeNative native;
   final SettingsStore settings;
+  final Assistant assistant;
   final ChatSessions sessions;
   final ChatStore store;
   final MemoryStore memories;
@@ -507,6 +541,7 @@ class Harness {
     bool tools = false,
     int loadedContext = 8192,
     List<String>? appLabels,
+    DateTime Function() clock = DateTime.now,
   }) async {
     final native = FakeNative()
       ..loadedContext = loadedContext
@@ -514,6 +549,7 @@ class Harness {
     final vault = MemVault();
     final settings = SettingsStore(vault)
       ..onboarded = true
+      ..actionsEnabled = tools
       ..selectedModelId = _e2b.id
       // What a Gemma tokenizer measured on a real phone, so the full
       // built-in prompt fits its budget as it does once a model has run.
@@ -557,9 +593,10 @@ class Harness {
         queue: queue,
         tools: tools ? toolKit : null,
         conversation: c,
+        clock: clock,
       ),
     );
-    return Harness._(native, sessions, store, memories, settings);
+    return Harness._(native, sessions, store, memories, settings, assistant);
   }
 
   /// Lets every pending future and microtask run.
@@ -956,8 +993,8 @@ void main() {
       final a = h.sessions.current;
       unawaited(a.send('Set an alarm for 7am', const []));
       await h.settle();
-      expect(h.native.declaredTools.single, contains('set_alarm'));
-      expect(h.native.replies.single.$2.first.text, contains(canActNote));
+      expect(h.native.declaredTools.single, contains(phoneToolName));
+      expect(h.native.replies.single.$2.first.text, contains(PhoneOffer.note));
       h.native.finish('Done.');
       await h.settle();
       expect(a.notices, isEmpty);
@@ -992,6 +1029,138 @@ void main() {
       h.native.finish('Done.', promptTokens: 6000);
       await h.settle();
       expect(h.settings.tokensPerByte[_e2b.id], 0.3);
+    });
+  });
+
+  test('a model that hands over again what it was told the outcome of is '
+      'not run again', () async {
+    final h = await Harness.start(tools: true, loadedContext: 32000);
+    final a = h.sessions.current;
+    h.native.written = [
+      {
+        'name': 'calculate',
+        'arguments': {'expression': '6*7'},
+      },
+    ];
+    const handoff = {
+      'name': phoneToolName,
+      'arguments': {'part': 'calculator', 'request': '6 times 7'},
+    };
+    unawaited(a.send('What is 6 times 7?', const []));
+    await h.settle();
+    h.native.finish('', toolCalls: const [handoff]);
+    await h.settle();
+    // The result goes back with the request it answers.
+    final told = h.native.replies.single.$2;
+    expect(told.map((t) => t.role), ['system', 'user', 'model', 'tool']);
+    expect('${told.last.toolResults}', contains('42'));
+    h.native.finish('', toolCalls: const [handoff]);
+    await h.settle();
+    expect(h.native.replies, isEmpty);
+    expect(a.busy, isFalse);
+    expect(a.actions.values.expand((r) => r), hasLength(1));
+  });
+
+  test(
+    'in Auto, a tool runs on its own in one reply to a message only',
+    () async {
+      final h = await Harness.start(tools: true, loadedContext: 32000);
+      h.settings.update((x) => x.autoRun = true);
+      final a = h.sessions.current;
+      Map<String, Object?> sum(int n) => {
+        'name': 'calculate',
+        'arguments': {'expression': '$n*7'},
+      };
+      Map<String, Object?> handoff(int n) => {
+        'name': phoneToolName,
+        'arguments': {'part': 'calculator', 'request': '$n times 7'},
+      };
+      unawaited(a.send('Sum it all', const []));
+      await h.settle();
+      h.native.written = [sum(1)];
+      h.native.finish('', toolCalls: [handoff(1)]);
+      await h.settle();
+      h.native.written = [sum(2)];
+      h.native.finish('', toolCalls: [handoff(2)]);
+      await h.settle();
+      // The second waits for a tap, and with it the chain.
+      expect(h.native.replies, isEmpty);
+      expect(a.busy, isFalse);
+      expect([
+        for (final r in a.actions.values.expand((r) => r)) r.state,
+      ], unorderedEquals([RunState.done, RunState.pending]));
+    },
+  );
+
+  testWidgets('the star card shows over a new chat only, two weeks in and '
+      'with no update offered', (tester) async {
+    final h = (await tester.runAsync(Harness.start))!;
+    final session = h.sessions.current;
+    final updates = UpdateWatcher(service: _NoUpdates(), settings: h.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeStarCard(
+            prompt: StarPrompt(
+              const StarProject(appName: 'Aithra', owner: 'o', repo: 'r'),
+              store: _MemoryStarStore(),
+              installTime: () async => DateTime(2026, 12),
+              now: () => DateTime(2026, 12, 20),
+            ),
+            session: session,
+            assistant: h.assistant,
+            updates: updates,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.text('Star on GitHub');
+    expect(card, findsNothing, reason: 'the update check has not answered');
+    await tester.runAsync(updates.checkOnOpen);
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    await tester.runAsync(() async {
+      unawaited(session.send('Hello', const []));
+      await h.settle();
+    });
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    await tester.runAsync(() async {
+      h.native.finish('Hi.');
+      await h.settle();
+    });
+  });
+
+  group('acting off', () {
+    // Every request the engine got in a chat of two messages.
+    Future<(List<Object?>, int)> requests(Harness h) async {
+      final a = h.sessions.current;
+      final seen = <Object?>[];
+      for (final said in ['Set an alarm for 7am', 'And what is a prime?']) {
+        unawaited(a.send(said, const []));
+        await h.settle();
+        seen.add([
+          h.native.declaredTools.last,
+          for (final t in h.native.replies.single.$2) t.toMap(),
+        ]);
+        h.native.finish('Seven is a prime.');
+        await h.settle();
+      }
+      return (seen, h.native.background.length);
+    }
+
+    test('sends exactly what an Aithra without tools sends', () async {
+      final at = DateTime(2026, 12, 8, 9);
+      final none = await requests(await Harness.start(clock: () => at));
+      final off = await Harness.start(tools: true, clock: () => at);
+      off.settings.update((x) => x.actionsEnabled = false);
+      expect(jsonEncode((await requests(off)).$1), jsonEncode(none.$1));
+      final off2 = await Harness.start(tools: true, clock: () => at);
+      off2.settings.update((x) => x.actionsEnabled = false);
+      expect((await requests(off2)).$2, none.$2);
+      final on = await Harness.start(tools: true, clock: () => at);
+      expect(jsonEncode((await requests(on)).$1), isNot(jsonEncode(none.$1)));
     });
   });
 

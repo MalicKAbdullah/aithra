@@ -7,7 +7,7 @@ class CancelReminder extends Tool {
   @override
   String get name => 'cancel_reminder';
   @override
-  String get description => 'Cancel a reminder by its id.';
+  String get description => 'Cancel a reminder.';
   @override
   String get title => 'Cancel a reminder';
   @override
@@ -17,13 +17,15 @@ class CancelReminder extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema(
-    {'id': stringProp('Reminder id, from list_reminders or set_reminder.')},
-    required: ['id'],
-  );
+  Map<String, Object?> get inputSchema =>
+      objectSchema(whichReminder, required: ['which']);
 
   @override
-  String summary(Map<String, Object?> a) => 'Reminder ${a['id']}';
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) =>
+      settleReminder(env, args, (_, args) => Resolved(args));
+
+  @override
+  String summary(Map<String, Object?> a) => '${a['which']}';
 
   @override
   Future<ToolResult> run(
@@ -35,7 +37,7 @@ class CancelReminder extends Tool {
     final r = await env.device('reminder.cancel', {'id': id});
     if (!r.ok) {
       return ToolResult.failed(
-        'No reminder has id $id. Find it with list_reminders.',
+        'The reminder "${a['which']}" is no longer set.',
         const Failure('That reminder isn’t set'),
       );
     }

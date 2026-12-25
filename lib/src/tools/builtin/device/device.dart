@@ -1,5 +1,4 @@
 import '../../tool.dart';
-import 'copy_to_clipboard.dart';
 import 'device_status.dart';
 import 'flashlight.dart';
 import 'set_brightness.dart';
@@ -24,7 +23,6 @@ class DeviceProvider extends ToolProvider {
     SetBrightness(),
     Flashlight(),
     DeviceStatus(),
-    CopyToClipboard(),
   ];
   @override
   List<SpecialAccess> get access => const [writeSettingsAccess, dndAccess];

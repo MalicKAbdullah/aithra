@@ -133,6 +133,7 @@ class _Engine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    bool holdOpening = false,
     String? tools,
   }) {
     final done = Completer<Map<String, Object?>>();

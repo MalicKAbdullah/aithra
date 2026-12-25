@@ -1,4 +1,3 @@
-import '../../schema.dart';
 import '../../tool.dart';
 import 'media.dart';
 
@@ -53,7 +52,7 @@ class MediaControl extends Tool {
     final seek = a['action'] == 'seek';
     final r = seek
         ? await env.device('media.seek', {
-            'ms': durationSeconds(a['position']! as String)! * 1000,
+            'ms': lengthOf(a['position']).inMilliseconds,
           })
         : await env.device('media.key', {'command': a['action']});
     if (!r.ok) {

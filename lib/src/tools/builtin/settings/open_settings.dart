@@ -17,7 +17,10 @@ class OpenSettings extends Tool {
     'nfc': ('NFC', 'android.settings.panel.action.NFC'),
     'volume': ('Volume', 'android.settings.panel.action.VOLUME'),
     'display': ('Display', 'android.settings.DISPLAY_SETTINGS'),
-    'battery': ('Battery saver', 'android.settings.BATTERY_SAVER_SETTINGS'),
+    'battery_saver': (
+      'Battery saver',
+      'android.settings.BATTERY_SAVER_SETTINGS',
+    ),
     'location': ('Location', 'android.settings.LOCATION_SOURCE_SETTINGS'),
   };
 

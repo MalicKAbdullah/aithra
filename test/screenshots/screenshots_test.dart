@@ -139,6 +139,7 @@ class FakeNative extends NativeBridge {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    bool holdOpening = false,
     String? tools,
   }) {
     lastRequest = requestId;

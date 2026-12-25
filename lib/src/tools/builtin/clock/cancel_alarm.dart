@@ -26,6 +26,10 @@ class CancelAlarm extends Tool {
   String summary(Map<String, Object?> a) => '${a['which']}';
 
   @override
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) =>
+      settleAlarm(env, args);
+
+  @override
   Future<ToolResult> run(
     ToolEnv env,
     Map<String, Object?> a,

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'modes.dart';
 import 'schema.dart';
 import 'tool.dart';
@@ -28,13 +26,9 @@ class ToolOff extends ToolCheck {
   final ToolProvider provider;
 }
 
-/// The tools the user allows, as offered in one reply: every one can be
-/// called, and [offered] are those whose declarations the model is given
-/// this turn. A call to one the model knows only by name is checked the
-/// same way; when its arguments are wrong, the error carries the tool's
-/// full signature so the model can call it right.
+/// The tools the user allows, each in the mode they chose.
 class ToolRegistry {
-  ToolRegistry._(this._entries, this.offered) {
+  ToolRegistry._(this._entries) {
     tools = [
       for (final e in _entries.values)
         if (e.mode != ActionMode.off) e.tool,
@@ -53,21 +47,13 @@ class ToolRegistry {
         entries[t.name] = (provider: p, tool: t, mode: mode(p, t));
       }
     }
-    final registry = ToolRegistry._(entries, const []);
-    return registry.withOffered(registry.tools);
+    return ToolRegistry._(entries);
   }
 
   final Map<String, _Entry> _entries;
 
   /// Every tool the user allows, in the providers' order.
   late final List<Tool> tools;
-
-  /// The tools declared to the model this turn.
-  final List<Tool> offered;
-
-  /// The same tools with [offered] declared.
-  ToolRegistry withOffered(List<Tool> offered) =>
-      ToolRegistry._(_entries, List.unmodifiable(offered));
 
   bool get isEmpty => tools.isEmpty;
 
@@ -78,51 +64,16 @@ class ToolRegistry {
 
   ActionMode modeOf(String name) => _entries[name]!.mode;
 
+  /// The app [id] ([ToolProvider.id]), whether or not it is switched on.
+  ToolProvider? provider(String id) {
+    for (final e in _entries.values) {
+      if (e.provider.id == id) return e.provider;
+    }
+    return null;
+  }
+
   /// The app a tool belongs to, whether or not it is switched on.
   ToolProvider? providerOf(String name) => _entries[name]?.provider;
-
-  List<Map<String, Object?>> declarations() => [
-    for (final t in offered) t.declaration(),
-  ];
-
-  /// The declarations as the JSON the native engine takes.
-  String declarationsJson() => jsonEncode(declarations());
-
-  /// A one-line signature per tool for text prompts.
-  static String signature(Tool t) {
-    final props = (t.inputSchema['properties']! as Map).cast<String, Map>();
-    final required = (t.inputSchema['required']! as List).cast<String>();
-    String type(Map p) {
-      final options = (p['enum'] as List?)?.cast<String>();
-      if (options != null) return options.join('|');
-      switch (p['format']) {
-        case 'local-datetime':
-          return 'YYYY-MM-DDTHH:MM';
-        case 'local-date':
-          return 'YYYY-MM-DD';
-        case 'local-time':
-          return 'HH:MM';
-        case 'duration':
-          return 'ISO 8601 duration';
-      }
-      if (p['type'] == 'array') {
-        final items = p['items']! as Map;
-        if (items['type'] == 'object') {
-          final fields = (items['properties']! as Map).cast<String, Map>();
-          return 'list of {${[for (final f in fields.entries) '${f.key}: ${type(f.value)}'].join(', ')}}';
-        }
-        final options = (items['enum'] as List?)?.join('|');
-        return 'list of ${options ?? 'strings'}';
-      }
-      return '${p['type']}';
-    }
-
-    final args = [
-      for (final e in props.entries)
-        '${e.key}${required.contains(e.key) ? '' : '?'}: ${type(e.value)}',
-    ];
-    return '${t.name}(${args.join(', ')})';
-  }
 
   /// Checks [name] and [args] against the tool's schema.
   ToolCheck check(String name, Object? args) {
@@ -138,11 +89,7 @@ class ToolRegistry {
     final out = <String, Object?>{};
     final error = checkArguments(name, tool.inputSchema, args, out);
     if (error == null) return ToolValid(tool, out);
-    return ToolInvalid(
-      offered.contains(tool)
-          ? error
-          : '$error It takes ${signature(tool)}: ${tool.description}',
-    );
+    return ToolInvalid(error);
   }
 }
 

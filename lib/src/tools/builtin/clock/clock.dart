@@ -6,7 +6,6 @@ import 'list_alarms.dart';
 import 'list_timers.dart';
 import 'set_alarm.dart';
 import 'set_timer.dart';
-import 'show_clock.dart';
 import 'snooze_alarm.dart';
 import 'update_alarm.dart';
 
@@ -37,7 +36,6 @@ class ClockProvider extends ToolProvider {
     SetTimer(),
     CancelTimer(),
     ListTimers(),
-    ShowClock(),
   ];
   @override
   Map<String, Object?> get handlerIntent => showAlarms;
@@ -164,15 +162,29 @@ Future<List<Map<String, Object?>>> ledgerAlarms(
       Map<String, Object?>.from(i as Map),
   ];
   final time = timeOfDay(which);
-  return [
-    for (final i in items)
-      if (time != null
-          ? timeOfDay(i['time']! as String) == time
-          : '${i['label'] ?? ''}'.toLowerCase().contains(
-              which.toLowerCase().trim(),
-            ))
-        i,
-  ];
+  if (time != null) {
+    return [
+      for (final i in items)
+        if (timeOfDay(i['time']! as String) == time) i,
+    ];
+  }
+  final (items: named, :sure) = namedBy(
+    which,
+    items,
+    (i) => '${i['label'] ?? ''}',
+  );
+  return sure ? named : const [];
+}
+
+/// Settles "the gym alarm" to the name the clock app holds, "gym": it finds
+/// an alarm by its label. One Aithra did not set keeps the user's words.
+Future<Resolution> settleAlarm(ToolEnv env, Map<String, Object?> args) async {
+  final which = args['which']! as String;
+  if (timeOfDay(which) != null) return Resolved(args);
+  return switch (await ledgerAlarms(env, which)) {
+    [final one] => Resolved({...args, 'which': one['label']}),
+    _ => Resolved(args),
+  };
 }
 
 /// The timers Aithra started that are still counting down at [now].

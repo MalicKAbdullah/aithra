@@ -7,7 +7,7 @@ class ListReminders extends Tool {
   @override
   String get name => 'list_reminders';
   @override
-  String get description => 'List upcoming reminders with their ids.';
+  String get description => 'List upcoming reminders.';
   @override
   String get title => 'Your reminders';
   @override

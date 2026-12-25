@@ -1,3 +1,4 @@
+import '../../schema.dart';
 import '../../tool.dart';
 import 'calendar.dart';
 
@@ -23,25 +24,27 @@ class AddEvent extends Tool {
   Map<String, Object?> get inputSchema => objectSchema(
     {
       'title': stringProp('Event title.'),
-      'start': dateTimeProp('Start.'),
-      'end': dateTimeProp('End.'),
+      ...dayProps('The day.'),
+      'start': timeProp('Start; leave out if the user gave none.'),
+      'end': timeProp('End, if the user gave one.'),
+      'length': durationProp('Or: how long it lasts.'),
+      ...dayProps('The day it ends, when it is a later one.', 'last_'),
       'location': stringProp('Where.'),
       'notes': stringProp('Details.'),
       'calendar': stringProp('Calendar name, if the user names one.'),
     },
-    required: ['title', 'start'],
+    required: ['title'],
   );
 
-  int _ms(Object? v) => localTime(v).millisecondsSinceEpoch;
-
-  Map<String, Object?> _event(Map<String, Object?> a) => {
-    'title': a['title'],
-    'begin': _ms(a['start']),
-    // A calendar event needs an end; with none stated it is a moment, not
-    // a length Aithra would have to invent.
-    'end': a['end'] == null ? _ms(a['start']) : _ms(a['end']),
-    'location': ?a['location'],
-  };
+  Map<String, Object?> _event(Map<String, Object?> a) {
+    final (begin, end) = eventSpan(a)!;
+    return {
+      'title': a['title'],
+      'begin': begin.millisecondsSinceEpoch,
+      'end': end.millisecondsSinceEpoch,
+      'location': ?a['location'],
+    };
+  }
 
   @override
   String summary(Map<String, Object?> a) => [
@@ -51,11 +54,27 @@ class AddEvent extends Tool {
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
-    if (args['end'] != null &&
-        localTime(args['end']).isBefore(localTime(args['start']))) {
-      return const Unresolved('The end is before the start.');
+    if (args['start'] == null) {
+      return const Unresolved('No start time was given. Ask when it starts.');
     }
-    return Resolved(args);
+    if (args['end'] != null && args['length'] != null) {
+      return const Unresolved('Give the end or the length, not both.');
+    }
+    final now = env.now();
+    final day =
+        dayIn(args, now) ??
+        (momentOf(isoDay(now), args['start']).isAfter(now)
+            ? now
+            : dayOf('tomorrow', now));
+    final settled = withDay(
+      withDay(args, day),
+      dayIn(args, now, 'last_'),
+      'last_',
+    );
+    final (begin, end) = eventSpan(settled)!;
+    return end.isBefore(begin)
+        ? const Unresolved('The end is before the start.')
+        : Resolved(settled);
   }
 
   @override
@@ -99,8 +118,8 @@ class AddEvent extends Tool {
         final open = openEvent(id);
         final app = await env.resolve(open);
         return ToolResult.ok(
-          'Event "${a['title']}" added to the calendar "${r.data['calendar']}" '
-          '(id $id).',
+          'Event "${a['title']}" (${eventCard(event)}) added to the calendar '
+          '"${r.data['calendar']}".',
           Outcome(
             OutcomeKind.completed,
             'Event added',

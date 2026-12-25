@@ -17,17 +17,34 @@ class SetAlarm extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema(
-    {
-      'time': timeProp('When it rings.'),
-      'label': stringProp('Alarm name.'),
-      'days': stringListProp(
-        'Weekdays it repeats on; leave out for once.',
-        options: weekdays,
-      ),
-    },
-    required: ['time'],
-  );
+  Map<String, Object?> get inputSchema => objectSchema({
+    'time': timeProp('When it rings; leave out if the user gave no time.'),
+    'in': durationProp('Or: how long from now.'),
+    'label': stringProp('What it is for, if they said.'),
+    'days': stringListProp(
+      'Only if it repeats: the weekdays.',
+      options: weekdays,
+    ),
+  });
+
+  @override
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
+    if (args['time'] != null) return Resolved(args);
+    if (args['in'] == null) {
+      return const Unresolved('No time was given. Ask for what time.');
+    }
+    final wait = lengthOf(args['in']);
+    if (wait.inHours >= 24) {
+      return const Unresolved(
+        'An alarm rings within a day. Offer a reminder instead.',
+      );
+    }
+    return Resolved({
+      for (final MapEntry(:key, :value) in args.entries)
+        if (key != 'in') key: value,
+      'time': clock(env.now().add(wait)),
+    });
+  }
 
   @override
   String summary(Map<String, Object?> a) => alarmText(a);

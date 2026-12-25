@@ -17,6 +17,7 @@ class UpdateWatcher extends ChangeNotifier {
   final SettingsStore _settings;
 
   UpdateInfo? _found;
+  bool _checked = false;
   String? _dismissedVersion;
 
   /// The release to offer: null when checking is switched off, no newer
@@ -26,6 +27,10 @@ class UpdateWatcher extends ChangeNotifier {
     if (!_settings.checkForUpdates || found == null) return null;
     return found.version == _dismissedVersion ? null : found;
   }
+
+  /// Whether [offered] is the last word for now: the check on open is
+  /// switched off or has answered.
+  bool get settled => !_settings.checkForUpdates || _checked;
 
   /// The automatic check when the app opens. It stays silent unless a newer
   /// release exists: only [checkNow] reports why a check failed.
@@ -59,9 +64,8 @@ class UpdateWatcher extends ChangeNotifier {
   }
 
   void _record(UpdateCheck result) {
-    if (result case UpdateAvailable(:final info)) {
-      _found = info;
-      notifyListeners();
-    }
+    _checked = true;
+    if (result case UpdateAvailable(:final info)) _found = info;
+    notifyListeners();
   }
 }

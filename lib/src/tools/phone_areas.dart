@@ -1,0 +1,178 @@
+import 'dart:convert';
+
+import 'external_provider.dart';
+import 'tool.dart';
+import 'tool_registry.dart';
+
+/// The one tool the chat model is given: it names a part of the phone and
+/// says what is to be done there. The tools of that part reach only the
+/// separate request that writes the call (ActionWriter), so a chat's prompt
+/// stays short and the same from message to message.
+const String phoneToolName = 'use_phone';
+
+/// A part of the phone the chat model can hand a request to: the tools of
+/// one or several linked apps, under one plain name.
+class PhoneArea {
+  const PhoneArea(this.id, this.covers, this.providers, {this.only});
+
+  /// The value the model writes.
+  final String id;
+
+  /// What it is for, in a few words for the model.
+  final String covers;
+
+  /// The ids of the linked apps ([ToolProvider.id]) whose tools it holds.
+  final List<String> providers;
+
+  /// The names of the tools it holds, when not all of [providers]'.
+  final Set<String>? only;
+
+  bool holds(ToolProvider provider, Tool tool) =>
+      providers.contains(provider.id) && (only?.contains(tool.name) ?? true);
+}
+
+/// The built-in parts, under the names the model itself uses for them: a
+/// name it has to translate to is one it gets wrong.
+const List<PhoneArea> builtInAreas = [
+  PhoneArea(
+    'alarm',
+    'set, change, snooze or list alarms',
+    ['clock'],
+    only: {
+      'set_alarm',
+      'update_alarm',
+      'cancel_alarm',
+      'snooze_alarm',
+      'list_alarms',
+    },
+  ),
+  PhoneArea(
+    'timer',
+    'countdown timers',
+    ['clock'],
+    only: {'set_timer', 'cancel_timer', 'list_timers'},
+  ),
+  PhoneArea(
+    'calendar',
+    'what they have on a day or week, whether they are free, meetings and '
+        'plans such as lunch with someone: look up, add, rename, move, delete',
+    ['calendar'],
+  ),
+  PhoneArea('reminder', 'set, change, delete or list reminders', ['reminders']),
+  PhoneArea('contacts', "look up a person's number or email, save a person", [
+    'contacts',
+  ]),
+  PhoneArea('phone', 'calls', ['phone']),
+  PhoneArea('messages', 'text or email someone', ['messages', 'email']),
+  PhoneArea(
+    'music',
+    'the song playing now, its title and singer, play, pause, skip',
+    ['media'],
+  ),
+  PhoneArea(
+    'device',
+    'volume, ringer, Do Not Disturb, flashlight, brightness, battery, '
+        'storage, Wi-Fi, Bluetooth and other settings',
+    ['device', 'dnd', 'settings'],
+  ),
+  PhoneArea('maps', 'places and directions', ['maps']),
+  PhoneArea('camera', 'take a photo or video', ['camera']),
+  PhoneArea('apps', "open an app, or an app's settings page", ['apps']),
+  PhoneArea(
+    'clipboard',
+    'copy a text they give',
+    ['share'],
+    only: {'copy_to_clipboard'},
+  ),
+  PhoneArea(
+    'share',
+    'share a text without naming a person',
+    ['share'],
+    only: {'share_text'},
+  ),
+  PhoneArea('files', 'write a text to a file or note', ['files']),
+  PhoneArea('calculator', 'exact sums and percentages', ['info']),
+];
+
+/// The part a provider app is: under its own name, for what its tools do.
+PhoneArea externalArea(ExternalProvider p) =>
+    PhoneArea(p.label, [for (final t in p.tools) t.title].join(', '), [p.id]);
+
+/// What a chat is told about the phone while the user lets Aithra act.
+class PhoneOffer {
+  PhoneOffer(this.registry, this.areas);
+
+  final ToolRegistry registry;
+  final List<PhoneArea> areas;
+
+  /// The system prompt's words on acting.
+  static const String note =
+      'On the phone\n'
+      'Most messages are talk: questions, advice, recommendations, ideas, '
+      'plans to think up, texts to write, news about the user. Answer those '
+      'in words. Call $phoneToolName only for a request to operate the phone '
+      'now (set, add, send, call, open, play, copy, change, delete), for a '
+      'sum, or to read what is on it: alarms, timers, events, reminders, '
+      'contacts, battery, what is playing. For those, never say you have '
+      'no access: call the tool and it will tell you. One call for each '
+      'thing asked. Say something was done only when the tool answered that '
+      'it was.';
+
+  late final Map<String, Object?> declaration = {
+    'name': phoneToolName,
+    'description':
+        "Operate the user's phone, or read what is on it: their calendar, "
+        'contacts, alarms, reminders, music and battery. Not for advice or '
+        'ideas.',
+    'parameters': objectSchema(
+      {
+        'part': stringProp(
+          areas.map((a) => '${a.id}: ${a.covers}').join('; '),
+          options: [for (final a in areas) a.id],
+        ),
+        'request': stringProp(
+          "The user's request in their own words and language, with the "
+          'details they gave and no others.',
+        ),
+      },
+      required: ['part', 'request'],
+    ),
+  };
+
+  /// The declarations a runtime with native tool calling takes.
+  late final String declarations = jsonEncode([declaration]);
+
+  PhoneArea? area(String id) {
+    for (final a in areas) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
+  /// The tools the user allows in [area].
+  List<Tool> toolsOf(PhoneArea area) => [
+    for (final t in registry.tools)
+      if (area.holds(registry.providerOf(t.name)!, t)) t,
+  ];
+}
+
+/// What the chat model handed over: [part] of the phone, and the [request]
+/// in words.
+class Handoff {
+  const Handoff(this.part, this.request);
+
+  factory Handoff.fromJson(Map<String, Object?> j) =>
+      Handoff(j['part']! as String, j['request']! as String);
+
+  final String part;
+  final String request;
+
+  Map<String, Object?> toJson() => {'part': part, 'request': request};
+
+  @override
+  bool operator ==(Object other) =>
+      other is Handoff && other.part == part && other.request == request;
+
+  @override
+  int get hashCode => Object.hash(part, request);
+}

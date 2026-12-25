@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'schema.dart';
+
 /// Whether running a tool changes anything outside Aithra. Read-only tools
 /// have no side effects; the rest change the phone or hand work to an app.
 enum ToolRisk { readOnly, confirm }
@@ -373,8 +377,8 @@ abstract class Tool {
   String get description;
 
   /// A JSON Schema of the arguments: an object whose properties are
-  /// `string` (optionally with `enum`, or `format` `local-datetime`,
-  /// `local-date`, `local-time` or `duration`),
+  /// `string` (optionally with `enum`, or `format` `date`, `local-time` or
+  /// `duration`),
   /// `integer`, `number`, `boolean`, or `array` of strings or of objects
   /// with such properties.
   Map<String, Object?> get inputSchema;
@@ -415,9 +419,14 @@ abstract class Tool {
   Map<String, Object?> declaration() => {
     'name': name,
     'description': description,
-    'parameters': inputSchema,
+    'parameters': {...inputSchema, 'properties': askedProperties(inputSchema)},
   };
 }
+
+/// The declarations of [tools] as the JSON a runtime with native tool
+/// calling takes.
+String declarationsJson(List<Tool> tools) =>
+    jsonEncode([for (final t in tools) t.declaration()]);
 
 /// What [Tool.resolve] settled about a call.
 sealed class Resolution {
@@ -437,10 +446,14 @@ class Unresolved extends Resolution {
 }
 
 /// The call names something several things on the phone match (two
-/// contacts called Sam): the user picks one of [choices] on the card, and
-/// the model hears [modelText] meanwhile.
+/// contacts called Sam), or one thing only loosely: the user picks one of
+/// [choices] on the card, and the model hears [modelText] meanwhile.
 class Ambiguous extends Resolution {
-  const Ambiguous(this.choices, this.modelText);
+  const Ambiguous(this.named, this.choices, this.modelText);
+
+  /// The user's words that match more than one thing. The card shows them:
+  /// the call has no summary before it is settled.
+  final String named;
   final List<Choice> choices;
   final String modelText;
 }
@@ -518,6 +531,48 @@ class SpecialAccess {
   final Map<String, Object?> settings;
 }
 
+/// Those of [items] that the user's words [which] name: the ones called
+/// exactly so, else those whose [text] holds the words or is held by them,
+/// else those that share the most words with it ("the rent reminder" and
+/// "Pay rent"). [sure] is false for the last: a shared word may be a mere
+/// "the", so the user confirms such a match.
+({List<T> items, bool sure}) namedBy<T>(
+  String which,
+  Iterable<T> items,
+  String Function(T item) text,
+) {
+  final key = which.trim().toLowerCase();
+  String of(T item) => text(item).trim().toLowerCase();
+  final exact = [
+    for (final i in items)
+      if (of(i) == key) i,
+  ];
+  if (exact.isNotEmpty) return (items: exact, sure: true);
+  final held = [
+    for (final i in items)
+      if (of(i).isNotEmpty && (of(i).contains(key) || key.contains(of(i)))) i,
+  ];
+  if (held.isNotEmpty) return (items: held, sure: true);
+
+  Set<String> words(String s) =>
+      s.split(_notWord).where((w) => w.isNotEmpty).toSet();
+  final said = words(key);
+  var most = 1;
+  var closest = <T>[];
+  for (final i in items) {
+    final shared = words(of(i)).intersection(said).length;
+    if (shared > most) {
+      most = shared;
+      closest = [i];
+    } else if (shared == most) {
+      closest.add(i);
+    }
+  }
+  return (items: closest, sure: false);
+}
+
+final RegExp _notWord = RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true);
+
 /// Builds an object schema from [properties] (each a property schema).
 Map<String, Object?> objectSchema(
   Map<String, Map<String, Object?>> properties, {
@@ -527,16 +582,47 @@ Map<String, Object?> objectSchema(
 Map<String, Object?> stringProp(String description, {List<String>? options}) =>
     {'type': 'string', 'description': description, 'enum': ?options};
 
-Map<String, Object?> dateTimeProp(String description) => {
-  'type': 'string',
-  'format': 'local-datetime',
-  'description': '$description YYYY-MM-DDTHH:MM, local.',
+/// A day as the user said it: a word from a fixed list, or a date they
+/// named. In one field, Gemma 4 works out the date of "next Monday" itself,
+/// and gets it wrong. [prefix] tells several days of one call apart.
+Map<String, Map<String, Object?>> dayProps(
+  String description, [
+  String prefix = '',
+]) => {
+  '${prefix}day': {
+    'type': 'string',
+    'format': 'day',
+    'enum': dayWords,
+    'description': '$description If they said today, tomorrow or a weekday.',
+  },
+  '${prefix}date': {
+    'type': 'string',
+    'format': 'date',
+    'description':
+        'Or the date, only if they named one like 5 March: MM-DD, or '
+        'YYYY-MM-DD if they said the year.',
+  },
 };
 
-Map<String, Object?> dateProp(String description) => {
-  'type': 'string',
-  'format': 'local-date',
-  'description': '$description YYYY-MM-DD.',
+/// The day the [dayProps] of [a] name; null when they name none. A date is
+/// more exact than the weekday said with it.
+DateTime? dayIn(Map<String, Object?> a, DateTime now, [String prefix = '']) =>
+    switch ((a['${prefix}date'], a['${prefix}day'])) {
+      (final String date, _) => dateOf(date, now),
+      (_, final String word) => dayOf(word, now),
+      _ => null,
+    };
+
+/// [a] with its day settled to [day], so a card that waits means the same
+/// day tomorrow.
+Map<String, Object?> withDay(
+  Map<String, Object?> a,
+  DateTime? day, [
+  String prefix = '',
+]) => {
+  for (final MapEntry(:key, :value) in a.entries)
+    if (key != '${prefix}day' && key != '${prefix}date') key: value,
+  if (day != null) '${prefix}date': isoDay(day),
 };
 
 Map<String, Object?> timeProp(String description) => {
@@ -545,13 +631,18 @@ Map<String, Object?> timeProp(String description) => {
   'description': '$description 24-hour HH:MM.',
 };
 
-/// A length of time as ISO 8601 (PT10M), which models write from "ten
-/// minutes" or "an hour and a half" without arithmetic; code converts it.
+/// A length of time as ISO 8601 (PT10M). Gemma 4 writes it from "ten minutes"
+/// or "an hour and a half" in any language, where separate fields for hours,
+/// minutes and seconds make it convert between them, and get it wrong.
 Map<String, Object?> durationProp(String description) => {
   'type': 'string',
   'format': 'duration',
   'description': '$description ISO 8601, like PT10M or PT1H30M.',
 };
+
+/// The length of a validated `duration` argument.
+Duration lengthOf(Object? v) =>
+    Duration(seconds: durationSeconds(v! as String)!);
 
 Map<String, Object?> intProp(String description, {int? min, int? max}) => {
   'type': 'integer',
@@ -578,8 +669,10 @@ String two(int v) => v.toString().padLeft(2, '0');
 
 String clock(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
 
-String dayAndTime(DateTime t) =>
-    '${t.year}-${two(t.month)}-${two(t.day)} ${clock(t)}';
+/// The date of [t] as a `date` argument.
+String isoDay(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
+
+String dayAndTime(DateTime t) => '${isoDay(t)} ${clock(t)}';
 
 const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _monthNames = [
@@ -604,8 +697,12 @@ String cardDay(DateTime t) =>
 /// "Fri 12 Dec · 15:00".
 String cardDayTime(DateTime t) => '${cardDay(t)} · ${clock(t)}';
 
-/// The local time of a validated `local-datetime` argument.
-DateTime localTime(Object? v) => DateTime.parse(v! as String);
+/// The moment a settled `date` and a `local-time` argument name together.
+DateTime momentOf(Object? day, Object? time) {
+  final date = localDate(day! as String)!;
+  final (h, m) = timeOfDay(time! as String)!;
+  return DateTime(date.year, date.month, date.day, h, m);
+}
 
 /// The result of an activity a tool started: [outcome] when an app took
 /// it, else the failure Android reported. [model] says what happened for

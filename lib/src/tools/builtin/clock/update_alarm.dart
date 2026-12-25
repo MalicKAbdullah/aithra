@@ -37,6 +37,10 @@ class UpdateAlarm extends Tool {
   String summary(Map<String, Object?> a) => '${a['which']} → ${a['time']}';
 
   @override
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) =>
+      settleAlarm(env, args);
+
+  @override
   Future<ToolResult> run(
     ToolEnv env,
     Map<String, Object?> a,

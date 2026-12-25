@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:core_lock/core_lock.dart';
+import 'package:core_star/core_star.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:core_update/core_update.dart';
 import 'package:flutter/material.dart';
@@ -108,6 +109,15 @@ class Services {
   late final UpdateWatcher updates = UpdateWatcher(
     service: GithubUpdateService(owner: 'MalicKAbdullah', repo: 'aithra'),
     settings: settings,
+  );
+
+  /// The quiet request for a GitHub star.
+  late final StarPrompt star = StarPrompt(
+    const StarProject(
+      appName: 'Aithra',
+      owner: 'MalicKAbdullah',
+      repo: 'aithra',
+    ),
   );
 
   /// Launcher shortcuts and the Quick Settings tile.

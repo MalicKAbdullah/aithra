@@ -83,7 +83,40 @@ void main() {
     });
   });
 
+  group('acting on the phone', () {
+    test('is off until turned on, and a stored choice is kept', () async {
+      final vault = _MemVault();
+      final fresh = SettingsStore(vault);
+      await fresh.load();
+      expect(fresh.actionsEnabled, isFalse);
+
+      // Settings written before there were any actions.
+      vault.docs['settings'] = <String, Object?>{'onboarded': true};
+      final older = SettingsStore(vault);
+      await older.load();
+      expect(older.actionsEnabled, isFalse);
+
+      for (final on in [true, false]) {
+        await older.update((s) => s.actionsEnabled = on);
+        final updated = SettingsStore(vault);
+        await updated.load();
+        expect(updated.actionsEnabled, on);
+      }
+    });
+  });
+
   group('the check on open', () {
+    test('is settled once it answered, or at once when switched off', () async {
+      final on = await _watcher(const UpToDate());
+      expect(on.watcher.settled, isFalse);
+      await on.watcher.checkOnOpen();
+      expect(on.watcher.settled, isTrue);
+
+      final off = await _watcher(const UpToDate());
+      await off.settings.update((s) => s.checkForUpdates = false);
+      expect(off.watcher.settled, isTrue);
+    });
+
     test('offers a release only when one is available', () async {
       for (final result in <UpdateCheck>[
         const UpToDate(),
