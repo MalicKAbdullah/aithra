@@ -15,8 +15,8 @@ offer tools of their own), and the user decides per app, and per action, how the
 - **Off**: the model is not offered the action, and a call to it shows a
   card that opens the app's page to turn it on.
 
-**Act on your phone**, in Settings and in the chat's menu, is off on a new
-install. While it is off, the model is not told of any tool.
+**Act on your phone**, in Settings and in the chat's menu, is off
+until the user turns it on. While it is off, the model is not told of any tool.
 
 Read-only actions (reading the calendar, a sum) run on their own unless
 the user set their app's mode. Apps from other developers are Off until

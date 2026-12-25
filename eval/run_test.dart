@@ -71,7 +71,9 @@ class Rig {
       'settings': {
         'onboarded': true,
         'selectedModel': spec.id,
+        // Each release reads its own name for the switch.
         'actionsEnabled': actions,
+        'actOnPhone': actions,
         // What a Gemma tokenizer measured on the owner's phone.
         'textTokensPerByte': {spec.id: 0.3},
         'tokensPerByte': {spec.id: 0.3},

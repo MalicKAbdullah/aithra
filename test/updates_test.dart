@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:aithra/src/data/settings_store.dart';
 import 'package:aithra/src/data/vault.dart';
+import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/ui/widgets/update_card.dart';
 import 'package:aithra/src/ui/widgets/update_tiles.dart';
 import 'package:aithra/src/updates.dart';
@@ -84,23 +85,44 @@ void main() {
   });
 
   group('acting on the phone', () {
-    test('is off until turned on, and a stored choice is kept', () async {
+    test('is off after an update, whatever 0.9.1 stored', () async {
+      // 0.9.1 saved its switch, on by default, with every other setting.
       final vault = _MemVault();
-      final fresh = SettingsStore(vault);
-      await fresh.load();
-      expect(fresh.actionsEnabled, isFalse);
+      vault.docs['settings'] = <String, Object?>{
+        'onboarded': true,
+        'actionsEnabled': true,
+        'autoRun': false,
+        'appModes': {'clock': 'ask'},
+        'toolModes': {'set_alarm': 'off'},
+      };
+      final updated = SettingsStore(vault);
+      await updated.load();
+      expect(updated.onboarded, isTrue);
+      expect(updated.actionsEnabled, isFalse);
 
-      // Settings written before there were any actions.
-      vault.docs['settings'] = <String, Object?>{'onboarded': true};
-      final older = SettingsStore(vault);
-      await older.load();
-      expect(older.actionsEnabled, isFalse);
+      // Saving another setting makes no choice for the user.
+      await updated.update((s) => s.showSpeed = false);
+      final stored = vault.docs['settings']! as Map;
+      expect(stored.containsKey('actionsEnabled'), isFalse);
+      expect(stored.containsKey('actOnPhone'), isFalse);
 
+      // Turned on, it finds the user's own set-up.
+      await updated.update((s) => s.actionsEnabled = true);
+      expect(updated.autoRun, isFalse);
+      expect(updated.appModes, {'clock': ActionMode.ask});
+      expect(updated.toolModes, {'set_alarm': ActionMode.off});
+    });
+
+    test('stays as the user set it after a restart', () async {
+      final vault = _MemVault();
+      final settings = SettingsStore(vault);
+      await settings.load();
+      expect(settings.actionsEnabled, isFalse);
       for (final on in [true, false]) {
-        await older.update((s) => s.actionsEnabled = on);
-        final updated = SettingsStore(vault);
-        await updated.load();
-        expect(updated.actionsEnabled, on);
+        await settings.update((s) => s.actionsEnabled = on);
+        final restarted = SettingsStore(vault);
+        await restarted.load();
+        expect(restarted.actionsEnabled, on);
       }
     });
   });

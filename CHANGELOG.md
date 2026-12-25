@@ -3,7 +3,7 @@
 ## 0.10.0
 
 - One switch, **Act on your phone**, turns every phone action off. It is in Settings and in the chat's menu. With it off, Aithra is only a chat: nothing about actions is sent to the model.
-- On a new install phone actions are off. To let Aithra set alarms, add events or open apps, turn on **Act on your phone** under Settings → Actions. If you update from a version that had phone actions, your setting stays as it is.
+- Phone actions now start off, also if you update. To let Aithra set alarms, add events or open apps, turn on **Act on your phone** under Settings → Actions. Your choices for each app come back with it.
 - An ordinary question or photo gives the model about half as much to read as in 0.9.1, so the first word comes sooner.
 - Documents are read again. Aithra had stopped seeing most of a file when actions were on.
 - Long chats keep the facts from their beginning, and later messages no longer start by reading the whole chat again.

@@ -33,8 +33,8 @@ script stops asking after 9 minutes; what did not fit is reported as not run.
 `python eval/phone_check.py go <serial>`
 
 Do not touch the phone while it runs. It first says how it found the switch:
-an update keeps what was stored (0.9.1 stores "on" with every setting), and a
-new install starts with it off.
+off, on a new install and after an update alike, unless the user has turned it
+on in this version.
 
 | Check | Question | Passes when |
 |---|---|---|
