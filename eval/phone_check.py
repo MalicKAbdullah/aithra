@@ -134,6 +134,11 @@ class Phone:
             raise RuntimeError(f"no finished answer after {seconds} s")
         seen = [t for t, _ in self.screen()]
         after = seen[max(i for i, t in enumerate(seen) if question in t) + 1:] if any(question in t for t in seen) else seen
+        # The speed line and buttons under an answer hold numbers of their own.
+        for i, t in enumerate(after):
+            if "tok/s" in t or t == "Copy":
+                after = after[:i]
+                break
         merged = {}
         for m in self.log():
             for k, v in m.items():
