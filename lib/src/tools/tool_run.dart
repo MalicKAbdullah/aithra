@@ -234,6 +234,11 @@ class ToolRun {
   };
 
   bool get isError => state == RunState.failed || state == RunState.rejected;
+
+  /// Whether the phone cannot do this at all (see [Unresolved.failure]). An
+  /// app switched off in Linked apps can be switched on, so that is not one.
+  bool get refusedForGood =>
+      state == RunState.rejected && failure != null && failure!.fix == null;
 }
 
 /// Checks calls against the registry and runs them: on their own in Auto
@@ -262,8 +267,22 @@ class ToolRunner {
       case ToolValid(:final tool, :final args):
         final Map<String, Object?> settled;
         switch (await tool.resolve(env, args)) {
-          case Unresolved(:final error):
+          case Unresolved(:final error, failure: null):
             return _rejected(name, arguments, error, handoff);
+          case Unresolved(:final error, :final failure):
+            return ToolRun(
+              name: name,
+              arguments: args,
+              app: registry.providerOf(name)!.id,
+              title: tool.title,
+              verb: tool.verb(args),
+              summary: tool.summary(args),
+              risk: tool.risk,
+              state: RunState.rejected,
+              result: error,
+              failure: failure,
+              handoff: handoff,
+            );
           case Ambiguous(:final named, :final choices, :final modelText):
             return ToolRun(
               name: name,
@@ -310,8 +329,11 @@ class ToolRunner {
   /// Whether the model is asked again, with the outcome of [runs], without
   /// the user having tapped. Only a reply that brought in something new
   /// earns that: there are finitely many tools, so every chain ends.
+  ///
+  /// Nor is it asked about one its card explains in full.
   static bool goesOn(List<ToolRun> runs, Iterable<ToolRun> already) =>
       runs.every((r) => r.resolved) &&
+      !runs.any((r) => r.refusedForGood) &&
       runs.any((r) => !already.any((a) => a.name == r.name));
 
   /// What came of [handoff] when no call was made for it: [why], for the

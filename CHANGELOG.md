@@ -2,6 +2,9 @@
 
 ## 0.10.1
 
+- An alarm for tomorrow, tonight or a named day rings once, on that day. Before, Aithra often set it to repeat every week, and it could first ring a week late.
+- If your clock app can't set a one-time alarm for the day you asked for, Aithra says so and sets nothing.
+- Alarm cards start with the day the alarm rings, or the days it repeats on.
 - On some phones the GPU's half-precision mode can mix up digits in long chats, photos and files, and Aithra's check could miss it. That mode must now copy five long numbers exactly before it is used, and it keeps the chat length it passed at.
 - If your phone was using that mode, Aithra switches to an exact one. Answers may come more slowly. To give the mode another chance, choose "Re-run speed test" under Settings, Performance.
 - A message sent while Aithra measures your phone's memory no longer waits for the measurement to finish, and closing the app stops it.

@@ -21,15 +21,12 @@ class SetAlarm extends Tool {
     'time': timeProp('When it rings; leave out if the user gave no time.'),
     'in': durationProp('Or: how long from now.'),
     'label': stringProp('What it is for, if they said.'),
-    'days': stringListProp(
-      'Only if it repeats: the weekdays.',
-      options: weekdays,
-    ),
+    ...alarmDays,
   });
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
-    if (args['time'] != null) return Resolved(args);
+    if (args['time'] != null) return settleRing(args, env.now());
     if (args['in'] == null) {
       return const Unresolved('No time was given. Ask for what time.');
     }
@@ -39,11 +36,11 @@ class SetAlarm extends Tool {
         'An alarm rings within a day. Offer a reminder instead.',
       );
     }
-    return Resolved({
+    return settleRing({
       for (final MapEntry(:key, :value) in args.entries)
         if (key != 'in') key: value,
       'time': clock(env.now().add(wait)),
-    });
+    }, env.now());
   }
 
   @override
@@ -55,6 +52,7 @@ class SetAlarm extends Tool {
     Map<String, Object?> a,
     RunContext context,
   ) async {
+    if (ringPassed(a, env.now()) case final passed?) return passed;
     final launch = await env.startIntent(setAlarmIntent(a));
     final handler = launch is Launched ? launch.handler : null;
     if (launch is Launched) {

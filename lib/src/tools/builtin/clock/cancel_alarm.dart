@@ -55,7 +55,7 @@ class CancelAlarm extends Tool {
         OutcomeKind.handedOff,
         repeating ? 'Next ring skipped${inApp(app)}' : 'Alarm off${inApp(app)}',
         detail: repeating
-            ? '$which · It still repeats; turn it off in the clock app'
+            ? '$which. It still repeats; turn it off in the clock app'
             : which,
         handler: app,
         view: view,

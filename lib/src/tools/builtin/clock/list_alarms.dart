@@ -52,7 +52,7 @@ class ListAlarms extends Tool {
           1 => '1 alarm set by Aithra',
           final n => '$n alarms set by Aithra',
         },
-        detail: items.isEmpty ? null : items.map(alarmText).join(', '),
+        detail: items.isEmpty ? null : items.map(alarmText).join('; '),
       ),
     );
   }
