@@ -17,6 +17,12 @@ class ProcessMemoryTest {
     }
 
     @Test
+    fun aProcessAlreadyRunningWhenTheCheckBeganNeverEnded() {
+        assertTrue(ProcessMemory.wasRunning(sinceMs = 5_000, nowMs = 9_000, upMs = 6_000))
+        assertFalse(ProcessMemory.wasRunning(sinceMs = 5_000, nowMs = 9_000, upMs = 1_000))
+    }
+
+    @Test
     fun aCrashIsNot() {
         assertFalse(clean(ApplicationExitInfo.REASON_CRASH_NATIVE))
         assertFalse(clean(ApplicationExitInfo.REASON_CRASH))
