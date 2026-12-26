@@ -112,6 +112,7 @@ class NativeBridge {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    bool holdOpening = false,
     String? tools,
   }) => _map('engine.generate', {
     'requestId': requestId,
@@ -124,6 +125,7 @@ class NativeBridge {
     'tools': tools,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
+    'holdOpening': holdOpening,
     'background': background,
   });
 

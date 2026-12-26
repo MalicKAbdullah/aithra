@@ -2,7 +2,7 @@ name: aithra
 description: "Aithra — a private AI assistant that runs entirely on your phone."
 publish_to: 'none'
 
-version: 0.9.1+14
+version: 0.10.0+15
 
 environment:
   sdk: ^3.11.1
@@ -23,32 +23,37 @@ dependencies:
     git:
       url: https://github.com/MalicKAbdullah/secure-suite-core.git
       path: core_crypto
-      ref: 39887e542dd6fc7c14b0535db5db44ba11af4c28
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
   core_storage:
     git:
       url: https://github.com/MalicKAbdullah/secure-suite-core.git
       path: core_storage
-      ref: 39887e542dd6fc7c14b0535db5db44ba11af4c28
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
   core_theme:
     git:
       url: https://github.com/MalicKAbdullah/secure-suite-core.git
       path: core_theme
-      ref: 39887e542dd6fc7c14b0535db5db44ba11af4c28
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
   core_ui:
     git:
       url: https://github.com/MalicKAbdullah/secure-suite-core.git
       path: core_ui
-      ref: 39887e542dd6fc7c14b0535db5db44ba11af4c28
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
   core_lock:
     git:
       url: https://github.com/MalicKAbdullah/secure-suite-core.git
       path: core_lock
-      ref: 39887e542dd6fc7c14b0535db5db44ba11af4c28
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
   core_update:
     git:
       url: https://github.com/MalicKAbdullah/secure-suite-core.git
       path: core_update
-      ref: 39887e542dd6fc7c14b0535db5db44ba11af4c28
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
+  core_star:
+    git:
+      url: https://github.com/MalicKAbdullah/secure-suite-core.git
+      path: core_star
+      ref: 95f3ecfe579a8dacb441edd8c380e08bb39bc995
 
 dev_dependencies:
   flutter_test:

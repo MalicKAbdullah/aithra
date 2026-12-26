@@ -7,7 +7,7 @@ class UpdateReminder extends Tool {
   @override
   String get name => 'update_reminder';
   @override
-  String get description => 'Change the time or text of a reminder by its id.';
+  String get description => 'Change the time or text of a reminder.';
   @override
   String get title => 'Change a reminder';
   @override
@@ -19,27 +19,36 @@ class UpdateReminder extends Tool {
   @override
   Map<String, Object?> get inputSchema => objectSchema(
     {
-      'id': stringProp('Reminder id, from list_reminders or set_reminder.'),
-      'text': stringProp('New text.'),
-      'at': dateTimeProp('New time.'),
-      'in': durationProp('Or: how long from now.'),
+      ...whichReminder,
+      'text': stringProp('New text, only to reword it.'),
+      ...reminderTimeProps,
     },
-    required: ['id'],
+    required: ['which'],
   );
 
   @override
-  String summary(Map<String, Object?> a) => [
-    if (a['text'] case final String t) t,
-    if (a['at'] case final String at) cardDayTime(localTime(at)),
-    if (a['in'] case final String after) 'in $after',
-  ].join(' · ');
+  String summary(Map<String, Object?> a) =>
+      [if (a['text'] case final String t) t, ?reminderTimeText(a)].join(' · ');
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
-    if (args.length == 1) {
-      return const Unresolved('Say what to change: text, at or in.');
+    final timed = reminderTimeProps.keys.any((k) => args[k] != null);
+    if (!timed && args['text'] == null) {
+      return const Unresolved('Say what to change: the text or the time.');
     }
-    return checkReminderTime(args, env.now(), needed: false);
+    return settleReminder(
+      env,
+      args,
+      (reminder, args) => timed
+          ? settleReminderTime(
+              args,
+              env.now(),
+              current: DateTime.fromMillisecondsSinceEpoch(
+                reminder['at']! as int,
+              ),
+            )
+          : Resolved(args),
+    );
   }
 
   @override
@@ -54,7 +63,7 @@ class UpdateReminder extends Tool {
     )).where((r) => r['id'] == id).firstOrNull;
     if (old == null) {
       return ToolResult.failed(
-        'No reminder has id $id. Find it with list_reminders.',
+        'The reminder "${a['which']}" is no longer set.',
         const Failure('That reminder isn’t set'),
       );
     }
@@ -69,7 +78,7 @@ class UpdateReminder extends Tool {
     });
     if (!r.ok) return reminderBlocked(r);
     return ToolResult.ok(
-      'Reminder $id is now "$text" at ${cardDayTime(when)}.',
+      'The reminder is now "$text" at ${cardDayTime(when)}.',
       Outcome(
         OutcomeKind.completed,
         'Reminder changed',

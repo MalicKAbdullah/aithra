@@ -1,5 +1,5 @@
 import '../../tool.dart';
-import 'device.dart';
+import '../device/device.dart';
 
 class CopyToClipboard extends Tool {
   const CopyToClipboard();

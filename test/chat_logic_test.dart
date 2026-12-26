@@ -46,6 +46,38 @@ void main() {
       expect(plan.promptTokens, 60 + 4 + 900 + 10);
     });
 
+    test('an exchange stays or goes as one', () {
+      PromptMessage result(int seq, int tokens) => PromptMessage(
+        seq: seq,
+        isUser: true,
+        text: '',
+        tokens: tokens,
+        ofReply: true,
+      );
+      PromptPlan plan(int context) => planPrompt(
+        system: 'sys',
+        history: [
+          msg(0, 'first', tokens: 10),
+          msg(1, '', user: false, tokens: 20),
+          result(2, 30),
+          msg(3, 'done', user: false, tokens: 10),
+          msg(4, 'second', tokens: 10),
+          msg(5, '', user: false, tokens: 20),
+          result(6, 30),
+        ],
+        contextTokens: context,
+        headroomTokens: 0,
+        systemTokens: 100,
+        overheadTokens: 0,
+      );
+      expect(plan(230).messages, hasLength(7));
+      // Room for part of the first exchange is no room for it.
+      expect(plan(229).messages.map((m) => m.seq), [4, 5, 6]);
+      expect(plan(229).promptTokens, 160);
+      // The request stays with its result when nothing fits.
+      expect(plan(110).messages.map((m) => m.seq), [4, 5, 6]);
+    });
+
     test('always keeps the newest message', () {
       final plan = planPrompt(
         system: 'sys',
@@ -167,15 +199,35 @@ void main() {
       },
     );
 
-    test('summarize once another turn would pass 80% of the context', () {
-      expect(shouldSummarize(usedTokens: 2300, contextTokens: 4096), isTrue);
-      expect(shouldSummarize(usedTokens: 2200, contextTokens: 4096), isFalse);
+    test('messages have what the opening and the reply leave them', () {
+      expect(historyRoom(fixed: 900, contextTokens: 4096), 1762);
+      expect(historyRoom(fixed: 2700, contextTokens: 4096), isNegative);
     });
 
-    test('summary folds everything but the recent turns', () {
-      final history = [for (var i = 0; i < 10; i++) msg(i, 'm$i')];
-      expect(messagesToSummarize(history).map((m) => m.seq), [0, 1, 2, 3]);
-      expect(messagesToSummarize(history.take(5).toList()), isEmpty);
+    test('a chat past its room folds down to half of it, whole exchanges', () {
+      int fold(List<int> tokens, int room) => messagesToFold(
+        tokens: tokens,
+        fromUser: [for (var i = 0; i < tokens.length; i++) i.isEven],
+        room: room,
+      );
+      expect(fold([10, 200, 10, 200, 10, 200], 630), 0);
+      // 420 of 840 tokens may stay, a reply never without its question.
+      expect(fold([10, 200, 10, 200, 10, 200, 10, 201], 840), 6);
+      expect(fold([10, 200, 10, 200, 10, 200, 10, 200], 840), 0);
+      // The last exchange stays, however long it is.
+      expect(fold([10, 200, 10, 5000], 1000), 2);
+      expect(fold([10, 5000], 1000), 0);
+      expect(fold([10, 200, 10, 200], -50), 2);
+    });
+
+    test('the built-in instructions stay short', () {
+      // Every first message is read in full before a word appears, and past
+      // about 2,000 tokens a 16-bit GPU misreads. This is what they took
+      // when only answering, 775 tokens in Gemma 4's tokenizer.
+      final system = buildSystemPrompt(
+        SystemContext(now: DateTime(2026, 12, 8)),
+      );
+      expect(system.length, lessThanOrEqualTo(3193));
     });
 
     test('system prompt includes instructions, memories, summary', () {
@@ -322,11 +374,10 @@ void main() {
     });
 
     test('summarize prompt labels speakers', () {
-      final p = summarizePrompt('Earlier.', [
+      final p = summarizePrompt([
         (isUser: true, text: 'Hi'),
         (isUser: false, text: 'Hello'),
       ]);
-      expect(p, contains('Earlier summary:\nEarlier.'));
       expect(p, contains('User: Hi\nAssistant: Hello'));
     });
   });
@@ -442,22 +493,6 @@ void main() {
       expect(friendlyDate(DateTime(2026, 11, 9, 8), now), 'Mon');
       expect(friendlyDate(DateTime(2026, 11, 4), now), '4 Nov');
       expect(friendlyDate(DateTime(2025, 12, 30), now), '30 Dec 2025');
-    });
-  });
-
-  group('tools in the prompt', () {
-    test('tools take what the instructions, reply and message leave', () {
-      // 8192 - 2048 headroom - 2457 instructions - 50 overhead - 300 message.
-      expect(toolBudget(8192, overhead: 50, message: 300), 3337);
-      expect(toolBudget(4096, overhead: 0, message: 4096), isNegative);
-    });
-
-    test('the model is told whether it can act on the phone', () {
-      final bare = SystemContext(now: DateTime(2026));
-      expect(buildSystemPrompt(bare), contains(cannotActNote));
-      final acting = bare.withTools('', canAct: true);
-      expect(buildSystemPrompt(acting), contains(canActNote));
-      expect(buildSystemPrompt(acting), isNot(contains(cannotActNote)));
     });
   });
 }

@@ -4,17 +4,24 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      label:
+        description: Name for the signed test build, which is not published
+        required: true
 
 permissions:
   contents: write
 
 jobs:
   device:
+    # A test build comes from a commit whose pull request already ran these.
+    if: github.event_name == 'push'
     uses: ./.github/workflows/device-test.yml
 
   release:
     name: Build and publish signed APK
     needs: device
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     env:
       HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
@@ -53,18 +60,41 @@ jobs:
           version=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
           cp build/app/outputs/flutter-apk/app-release.apk "aithra-${version}-arm64-v8a.apk"
           cp build/app/outputs/mapping/release/mapping.txt "aithra-${version}-mapping.txt"
+          # A byte-identical copy the in-app updater downloads, so that
+          # per-file download counts tell updates from new installs. The app
+          # is built for arm64 only, so there is no 32-bit one.
+          cp "aithra-${version}-arm64-v8a.apk" "aithra-${version}-update-arm64.apk"
           echo "APK=aithra-${version}-arm64-v8a.apk" >> "$GITHUB_ENV"
+          echo "UPDATE_APK=aithra-${version}-update-arm64.apk" >> "$GITHUB_ENV"
           echo "MAPPING=aithra-${version}-mapping.txt" >> "$GITHUB_ENV"
 
       - name: Clean up signing material
         if: always()
         run: rm -f android/app/aithra-release.jks android/key.properties
 
+      - name: Keep the signed test build
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          LABEL: ${{ inputs.label }}
+        run: |
+          mkdir -p dist
+          cp "$APK" "dist/aithra-${LABEL}-arm64-v8a.apk"
+
+      - name: Upload the signed test build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-apks
+          path: dist/*.apk
+          retention-days: 7
+
       - name: Publish GitHub Release
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           files: |
             ${{ env.APK }}
+            ${{ env.UPDATE_APK }}
             ${{ env.MAPPING }}

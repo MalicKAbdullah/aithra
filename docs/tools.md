@@ -4,14 +4,19 @@ Aithra's model can act on the phone by calling tools. Everything runs on the
 device. A tool is a name, a description, a JSON Schema for its arguments, a
 risk level and an executor. Tools belong to linked apps (Clock, Calendar,
 Reminders, Contacts, Phone, Messages, Email, Media, Phone controls, Do Not
-Disturb, Settings, Maps, Camera, Apps, Share, Files, apps that offer tools
-of their own), and the user decides per app, and per action, how they run:
+Disturb, Settings, Maps, Camera, Apps, Share, Files, Calculator, apps that
+offer tools of their own), and the user decides per app, and per action, how they run:
 
 - **Auto**: the action runs as soon as the model asks for it. The default
   for built-in apps, set by Settings → Linked apps → Run without asking.
+  An action that already ran for the same message waits for a tap the next
+  time, so one message cannot set off a run of them.
 - **Ask first**: the action waits for a tap on its card.
 - **Off**: the model is not offered the action, and a call to it shows a
   card that opens the app's page to turn it on.
+
+**Act on your phone**, in Settings and in the chat's menu, is off
+until the user turns it on. While it is off, the model is not told of any tool.
 
 Read-only actions (reading the calendar, a sum) run on their own unless
 the user set their app's mode. Apps from other developers are Off until
@@ -43,13 +48,11 @@ When a name in a call matches several contacts, the call waits as a card
 listing them ("Which one?"); the model hears that the user is choosing,
 and the user's tap settles the call and runs it.
 
-When a request needs more than one action, the model writes a plan with
-the built-in `update_plan` tool (steps, each `pending`, `in_progress` or
-`done`). The chat shows one checklist instead of a card per action; a step
-ticks as soon as Android reports its action finished. A single action
-never gets a plan.
+## How a request becomes a call
 
-## How a call travels
+[harness.md](harness.md) has the whole path. In short: the chat model has one
+tool, `use_phone(part, request)`. A separate greedy request then holds the
+tools of that part only and writes the call (`action_writer.dart`).
 
 - `.litertlm` models use LiteRT-LM's native tool calling: the declarations
   are passed in the conversation config and the calls arrive as structured
@@ -59,38 +62,29 @@ never gets a plan.
   {...}}`, and results come back as `tool_result` blocks
   (`lib/src/tools/tool_protocol.dart`).
 
-Both read the same registry (`tool_registry.dart`).
+`phone_areas.dart` lists the parts and which tools each holds. A part has the
+name the model uses for it unprompted ("timer", "music").
 
-The system prompt states the date, the weekday and the dates of the next
-seven days (`dateLine`); each user message carries the weekday, date and
-time it was sent (`nowNote`, in the turn's context, so the engine keeps the
-prefix it already processed). Times reach tools as local `HH:MM`, dates as
-`YYYY-MM-DD`, moments as `YYYY-MM-DDTHH:MM` and lengths as ISO 8601
-durations (`PT10M`); code checks and converts them (`schema.dart`), so the
-model does no arithmetic on seconds or hours.
+## What the model writes, and what code works out
 
-## Which tools a turn offers
+The model passes on what the user said, in typed fields:
 
-Declarations take context room, so each turn offers what fits
-(`tool_selector.dart`, `ToolKit.offer`). The room is what the measured
-context leaves after the reply's headroom, the system prompt's share, the
-conversation and the newest message (`toolBudget` in
-`context_builder.dart`).
+| The user says | The model writes | Code works out |
+|---|---|---|
+| "in 20 minutes" | `in: PT20M` | the moment |
+| "Friday at 9" | `day: friday`, `time: 09:00` | the date |
+| "5 March" | `date: 03-05` | the year |
+| "9 to 5" | `start: 09:00`, `end: 17:00` | the span, past midnight too |
+| "an hour and a half" | `duration: PT1H30M` | the length |
+| "the rent reminder" | `which: rent` | which reminder that is |
+| "text Sam" | `to: Sam` | the contact and number |
 
-The declarations and the catalog line sit at the start of the prompt, and
-the engine reuses what it processed only while that start is byte for
-byte the same, so they are always written in the registry's order and the
-set stays as it was while it can. Every tool is offered when all fit.
-Otherwise the set the conversation declared last turn is declared again
-when it holds the tool the embedding model finds most related to the new
-request. If not, that tool joins and declarations are added in the order
-plan tool, most related, last turn's, the rest by relatedness, while the
-measured total fits; last turn's give way only to make room. The others
-are listed by name on one line: "More tools you can call by name". A call
-to a named tool with good
-arguments runs; with wrong ones, the model hears the tool's signature and
-description and calls again. Token costs and tool embeddings are measured
-once per model and kept.
+A tool settles these in `Tool.resolve` before its card shows, so a card that
+waits until tomorrow still means the same day. Words that name nothing are
+answered with what there is, and the model writes the call again; words that
+name several things make the card ask. A field a tool cannot do without is
+not `required` in its schema when the user may have left it out: a model fills
+a required field with a guess, so `resolve` reports it missing instead.
 
 ## Adding a built-in tool
 
@@ -131,7 +125,8 @@ class Vibrate extends Tool {
 ```
 
 Each tool is one file in its app's folder (`lib/src/tools/builtin/<app>/`),
-listed in that app's `ToolProvider` (`<app>/<app>.dart`); providers are
+listed in that app's `ToolProvider` (`<app>/<app>.dart`), whose id a part in
+`phone_areas.dart` names; providers are
 listed in `builtin_providers.dart`, and Linked apps shows each with the
 real app that handles its `handlerIntent`, its runtime permissions and the
 settings-screen access its tools need (`ToolProvider.access`, checked with
@@ -153,12 +148,11 @@ How a tool reaches Android:
   Declare it in `AndroidManifest.xml`.
 
 Arguments reach `run` already validated against `inputSchema`. The schema
-subset is `string` (with `enum`, or `format` `local-datetime`,
-`local-date`, `local-time` or `duration`), `integer`,
-`number`, `boolean`, and `array` of strings or of objects of this subset;
+subset is `string` (with `enum`, or `format` `date`, `local-time` or
+`duration`), `integer`, `number`, `boolean`, and `array` of strings or of objects of this subset;
 `minimum` and `maximum` apply to numbers. A call that does not match is
-not run: the error text goes back to the model as the tool's result. A
-tool can also settle its arguments against the phone before it is
+not run: the error goes back to the request that wrote it, which writes it
+again. A tool can also settle its arguments against the phone before it is
 proposed (`Tool.resolve`, returning `Resolved`, `Unresolved` or
 `Ambiguous`): `open_app` matches the name to an installed app's label and,
 without one, tells the model which installed apps the embedding model

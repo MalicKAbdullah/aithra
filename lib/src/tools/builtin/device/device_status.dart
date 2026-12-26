@@ -7,7 +7,8 @@ class DeviceStatus extends Tool {
   @override
   String get name => 'device_status';
   @override
-  String get description => 'Battery, charging, power saver and free storage.';
+  String get description =>
+      'Tells the battery level, charging, power saver and free storage.';
   @override
   String get title => 'Check the phone';
   @override

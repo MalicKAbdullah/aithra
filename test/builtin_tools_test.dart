@@ -2,7 +2,7 @@
 // asks of Android, and the card it ends with.
 import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/tools/tool.dart';
-import 'package:aithra/src/tools/tool_registry.dart';
+import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool_run.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -175,12 +175,6 @@ void main() {
       final run = await act(env, 'list_timers', {});
       expect(run.result, contains('pasta: 5 min left of 10 min'));
     });
-
-    test('show_clock opens alarms or timers', () async {
-      final env = FakeEnv();
-      await act(env, 'show_clock', {'screen': 'timers'});
-      expect(env.intents.single['action'], 'android.intent.action.SHOW_TIMERS');
-    });
   });
 
   group('calendar', () {
@@ -205,8 +199,9 @@ void main() {
         };
       final run = await act(env, 'add_event', {
         'title': 'Review',
-        'start': '2026-03-16T10:00',
-        'end': '2026-03-16T11:00',
+        'day': 'monday',
+        'start': '10:00',
+        'end': '11:00',
         'calendar': 'work',
       });
       final insert = env.devices.firstWhere((d) => d.$1 == 'calendar.insert');
@@ -219,6 +214,21 @@ void main() {
     test('update_event moves an event and keeps its length', () async {
       final env = FakeEnv()
         ..replies = {
+          'calendar.read': DeviceReply(
+            true,
+            'ok',
+            data: {
+              'count': 1,
+              'events': [
+                {
+                  'id': 14,
+                  'title': 'Dentist',
+                  'begin': _ms(3, 20, 15),
+                  'end': _ms(3, 20, 16),
+                },
+              ],
+            },
+          ),
           'calendar.get': DeviceReply(
             true,
             'ok',
@@ -240,8 +250,8 @@ void main() {
           ),
         };
       final run = await act(env, 'update_event', {
-        'id': 14,
-        'start': '2026-03-20T17:00',
+        'which': 'dentist appointment',
+        'new_start': '17:00',
       });
       final update = env.devices.firstWhere((d) => d.$1 == 'calendar.update');
       expect(update.$2['begin'], _ms(3, 20, 17));
@@ -253,6 +263,21 @@ void main() {
     test('delete_event can be undone with the row it removed', () async {
       final env = FakeEnv()
         ..replies = {
+          'calendar.read': DeviceReply(
+            true,
+            'ok',
+            data: {
+              'count': 1,
+              'events': [
+                {
+                  'id': 14,
+                  'title': 'Dentist',
+                  'begin': _ms(3, 20, 15),
+                  'end': _ms(3, 20, 16),
+                },
+              ],
+            },
+          ),
           'calendar.delete': DeviceReply(
             true,
             'ok',
@@ -265,9 +290,25 @@ void main() {
             },
           ),
         };
-      final run = await act(env, 'delete_event', {'id': 14});
+      final run = await act(env, 'delete_event', {'which': 'dentist'});
       expect(run.outcome!.detail, contains('Dentist'));
       expect((run.outcome!.undo! as DeviceUndo).op, 'calendar.restore');
+    });
+
+    test('a week that has begun is read from its first day', () async {
+      final env = FakeEnv()
+        ..replies = {
+          'calendar.read': const DeviceReply(
+            true,
+            'ok',
+            data: {'count': 0, 'events': <Object?>[]},
+          ),
+        };
+      // Saturday 14 March: this week's Monday was the 9th.
+      await act(env, 'find_events', {'day': 'monday', 'last_day': 'sunday'});
+      final read = env.devices.firstWhere((d) => d.$1 == 'calendar.read');
+      expect(read.$2['from'], _ms(3, 9, 0));
+      expect(read.$2['to'], _ms(3, 16, 0));
     });
 
     test('find_events reads the days asked, the last one included', () async {
@@ -290,13 +331,13 @@ void main() {
           ),
         };
       final run = await act(env, 'find_events', {
-        'from': '2026-03-16',
-        'to': '2026-03-20',
+        'date': '03-16',
+        'last_day': 'friday',
       });
       final read = env.devices.firstWhere((d) => d.$1 == 'calendar.read');
       expect(read.$2['from'], _ms(3, 16, 0));
       expect(read.$2['to'], _ms(3, 21, 0));
-      expect(run.result, contains('id 14'));
+      expect(run.result, contains('Fri 20 Mar · 15:00–16:00 Dentist'));
       expect(run.outcome!.kind, OutcomeKind.read);
     });
   });
@@ -321,7 +362,7 @@ void main() {
       final run = await ToolRunner(
         r,
         FakeEnv(),
-      ).propose('set_reminder', {'text': 'x', 'at': '2026-03-14T08:00'});
+      ).propose('set_reminder', {'text': 'x', 'day': 'today', 'time': '08:00'});
       expect(run.state, RunState.rejected);
       expect(run.modelResult, contains('passed'));
     });
@@ -349,8 +390,8 @@ void main() {
           'reminder.set': const DeviceReply(true, 'ok', data: {'id': 'r1'}),
         };
       final run = await act(env, 'update_reminder', {
-        'id': 'r1',
-        'at': '2026-03-20T18:00',
+        'which': 'rent',
+        'time': '18:00',
       });
       final set = env.devices.firstWhere((d) => d.$1 == 'reminder.set');
       expect(set.$2, {'id': 'r1', 'at': _ms(3, 20, 18), 'text': 'Pay rent'});
@@ -368,13 +409,108 @@ void main() {
             },
           ),
           'reminder.list': _items([
+            {'id': 'r1', 'at': _ms(3, 20, 9), 'text': 'Pay rent'},
             {'id': 'r2', 'at': _ms(3, 17, 18), 'text': 'Water the plants'},
           ]),
         };
-      final cancelled = await act(env, 'cancel_reminder', {'id': 'r1'});
+      final cancelled = await act(env, 'cancel_reminder', {'which': 'rent'});
+      final cancel = env.devices.firstWhere((d) => d.$1 == 'reminder.cancel');
+      expect(cancel.$2, {'id': 'r1'});
       expect(cancelled.outcome!.undo, isA<DeviceUndo>());
       final listed = await act(env, 'list_reminders', {});
-      expect(listed.result, contains('id r2'));
+      expect(listed.result, contains('Water the plants'));
+    });
+  });
+
+  group('naming what is there', () {
+    FakeEnv withReminders(List<Map<String, Object?>> items) => FakeEnv()
+      ..replies = {
+        'reminder.list': _items(items),
+        'reminder.cancel': DeviceReply(
+          true,
+          'ok',
+          data: {'removed': items.last},
+        ),
+      };
+    final rent = {'id': 'r1', 'at': _ms(3, 20, 9), 'text': 'Pay rent'};
+    final deposit = {
+      'id': 'r2',
+      'at': _ms(3, 21, 9),
+      'text': 'Pay rent deposit',
+    };
+
+    test('words that name nothing are answered with what there is', () async {
+      final run = await ToolRunner(
+        registry(),
+        withReminders([rent]),
+      ).propose('cancel_reminder', {'which': 'dentist'});
+      expect(run.state, RunState.rejected);
+      expect(run.modelResult, contains('"Pay rent"'));
+    });
+
+    test('words that name several ask the user, and the pick runs', () async {
+      final env = withReminders([rent, deposit]);
+      final runner = ToolRunner(registry(), env);
+      final run = await runner.propose('cancel_reminder', {'which': 'pay'});
+      expect(run.choices.map((c) => c.label), ['Pay rent', 'Pay rent deposit']);
+      final picked = await runner.edit(run, run.choices.last.args);
+      expect((picked.run!.arguments! as Map)['id'], 'r2');
+    });
+
+    test('the exact text wins over one that holds it', () async {
+      final run = await ToolRunner(
+        registry(),
+        withReminders([rent, deposit]),
+      ).propose('cancel_reminder', {'which': 'pay rent'});
+      expect(run.choices, isEmpty);
+      expect((run.arguments! as Map)['id'], 'r1');
+    });
+
+    test('a loose match is confirmed by the user, even in Auto', () async {
+      final water = {'id': 'r3', 'at': _ms(3, 20, 9), 'text': 'Water plants'};
+      final env = withReminders([rent, water]);
+      final runner = ToolRunner(registry(mode: (_, _) => ActionMode.auto), env);
+      final run = await runner.propose('cancel_reminder', {
+        'which': 'the plants reminder',
+      });
+      expect(run.choices.single.label, 'Water plants');
+      expect(runner.runsOnItsOwn(run, const []), isFalse);
+      final picked = await runner.edit(run, run.choices.single.args);
+      expect((picked.run!.arguments! as Map)['id'], 'r3');
+      expect(picked.run!.choices, isEmpty);
+    });
+
+    test(
+      'a change that names several shows a card before it settles',
+      () async {
+        final runner = ToolRunner(registry(), withReminders([rent, deposit]));
+        final run = await runner.propose('update_reminder', {
+          'which': 'pay',
+          'time': '19:00',
+        });
+        expect(run.summary, 'pay');
+        final picked = await runner.edit(run, run.choices.first.args);
+        expect(picked.run!.summary, contains('19:00'));
+      },
+    );
+
+    test('an alarm goes by the name the clock app holds', () async {
+      final env = FakeEnv()
+        ..replies = {
+          'ledger.list': _items([
+            {'id': 'a1', 'time': '07:00', 'label': 'gym'},
+          ]),
+        };
+      await act(env, 'cancel_alarm', {'which': 'Gym alarm'});
+      final extras = env.intents.single['extras']! as Map;
+      expect(extras['android.intent.extra.alarm.MESSAGE'], 'gym');
+    });
+
+    test('the id is never shown to the model', () {
+      for (final t in registry().tools) {
+        final asked = (t.declaration()['parameters']! as Map)['properties'];
+        expect((asked! as Map).keys, isNot(contains('id')), reason: t.name);
+      }
     });
   });
 
@@ -409,7 +545,7 @@ void main() {
       expect(run.state, RunState.pending);
       expect(run.choices.map((c) => c.label), ['Sam Lee', 'Sam Patel']);
       expect(run.modelResult, contains('choosing'));
-      expect(runner.runsOnItsOwn(run), isFalse);
+      expect(runner.runsOnItsOwn(run, const []), isFalse);
       // The pick settles it; it then runs like any proposal.
       final picked = await runner.edit(run, run.choices[1].args);
       expect(picked.run!.choices, isEmpty);
@@ -615,7 +751,7 @@ void main() {
     final names = {for (final t in r.tools) t.name};
     expect(names, hasLength(r.tools.length));
     for (final t in r.tools) {
-      expect(ToolRegistry.signature(t), startsWith('${t.name}('));
+      expect(signature(t.name, t.inputSchema), startsWith('${t.name}('));
       expect(t.description, isNotEmpty);
     }
   });

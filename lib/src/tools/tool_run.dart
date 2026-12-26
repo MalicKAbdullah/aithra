@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'modes.dart';
+import 'phone_areas.dart';
 import 'tool.dart';
 import 'tool_registry.dart';
 
@@ -45,6 +46,7 @@ class ToolRun {
     this.failure,
     this.status,
     this.choices = const [],
+    this.handoff,
   });
 
   /// A stored run. One stored while it was running did not finish: Aithra
@@ -76,6 +78,10 @@ class ToolRun {
         for (final c in (j['choices'] as List?) ?? const [])
           Choice.fromJson(Map<String, Object?>.from(c as Map)),
       ],
+      handoff: switch (j['handoff']) {
+        final Map m => Handoff.fromJson(Map<String, Object?>.from(m)),
+        _ => null,
+      },
     );
     return run.state == RunState.running ? run.interrupted() : run;
   }
@@ -127,6 +133,11 @@ class ToolRun {
   /// so; empty for a settled call.
   final List<Choice> choices;
 
+  /// What the chat model asked for that this call carries out; null for a
+  /// call it wrote itself (Aithra 0.9 and before). Calls next to each other
+  /// with the same one answer the same request.
+  final Handoff? handoff;
+
   Map<String, Object?> toJson() => {
     'name': name,
     'arguments': arguments,
@@ -140,6 +151,7 @@ class ToolRun {
     'outcome': ?outcome?.toJson(),
     'failure': ?failure?.toJson(),
     if (choices.isNotEmpty) 'choices': [for (final c in choices) c.toJson()],
+    'handoff': ?handoff?.toJson(),
   };
 
   ToolRun _with({
@@ -164,6 +176,7 @@ class ToolRun {
     outcome: outcome,
     failure: failure,
     status: status,
+    handoff: handoff,
   );
 
   ToolRun withState(RunState state) => _with(state: state);
@@ -203,10 +216,14 @@ class ToolRun {
   /// What the model reads as this call's result.
   String get modelResult => switch (state) {
     // The user sees no card for a call that was not understood, so the
-    // model corrects it rather than tells them about it.
+    // model tells them.
     RunState.rejected when failure == null =>
-      'Not run: $result Call it again with that corrected. The user does '
-          'not see this message.',
+      '$result Nothing was done. Tell the user, or ask them for what is '
+          'missing.',
+    // Without this, a model asked to delete something takes having read it
+    // for having deleted it.
+    RunState.done when risk == ToolRisk.readOnly =>
+      'Looked up; nothing was changed.\n$result',
     RunState.done || RunState.failed || RunState.rejected => result!,
     RunState.undone => '$result The user then undid it.',
     RunState.declined => 'The user declined this action.',
@@ -234,46 +251,32 @@ class ToolRunner {
     String name,
     Object? arguments, {
     String? error,
+    Handoff? handoff,
   }) async {
-    if (error != null) return _rejected(name, arguments, error);
+    if (error != null) return _rejected(name, arguments, error, handoff);
     switch (registry.check(name, arguments)) {
       case ToolOff(:final provider):
-        return ToolRun(
-          name: name,
-          arguments: arguments,
-          app: provider.id,
-          title: provider.title,
-          verb: provider.title,
-          summary: '',
-          risk: ToolRisk.confirm,
-          state: RunState.rejected,
-          result:
-              'The user switched off ${provider.title} in Linked apps, so '
-              'this cannot run. Tell them they can turn it on there.',
-          failure: Failure(
-            '${provider.title} is off',
-            fix: TurnOnFix('Turn on', provider.id),
-          ),
-        );
+        return _off(name, arguments, provider, handoff);
       case ToolInvalid(:final error):
-        return _rejected(name, arguments, error);
+        return _rejected(name, arguments, error, handoff);
       case ToolValid(:final tool, :final args):
         final Map<String, Object?> settled;
         switch (await tool.resolve(env, args)) {
           case Unresolved(:final error):
-            return _rejected(name, arguments, error);
-          case Ambiguous(:final choices, :final modelText):
+            return _rejected(name, arguments, error, handoff);
+          case Ambiguous(:final named, :final choices, :final modelText):
             return ToolRun(
               name: name,
               arguments: args,
               app: registry.providerOf(name)!.id,
               title: tool.title,
               verb: tool.verb(args),
-              summary: tool.summary(args),
+              summary: named,
               risk: tool.risk,
               state: RunState.pending,
               result: modelText,
               choices: choices,
+              handoff: handoff,
             );
           case Resolved(:final args):
             settled = args;
@@ -287,17 +290,73 @@ class ToolRunner {
           summary: tool.summary(settled),
           risk: tool.risk,
           state: RunState.pending,
+          handoff: handoff,
         );
     }
   }
 
   /// Whether a proposal runs without waiting for the user.
-  bool runsOnItsOwn(ToolRun run) =>
+  ///
+  /// [already] is what earlier replies to the same message did. A tool among
+  /// it waits for a tap this time, so what one message sets off without the
+  /// user is at most one reply's calls per tool, whatever the model goes on
+  /// to ask for.
+  bool runsOnItsOwn(ToolRun run, Iterable<ToolRun> already) =>
       run.state == RunState.pending &&
       run.choices.isEmpty &&
-      registry.modeOf(run.name) == ActionMode.auto;
+      registry.modeOf(run.name) == ActionMode.auto &&
+      !already.any((a) => a.name == run.name);
 
-  ToolRun _rejected(String name, Object? arguments, String error) => ToolRun(
+  /// Whether the model is asked again, with the outcome of [runs], without
+  /// the user having tapped. Only a reply that brought in something new
+  /// earns that: there are finitely many tools, so every chain ends.
+  static bool goesOn(List<ToolRun> runs, Iterable<ToolRun> already) =>
+      runs.every((r) => r.resolved) &&
+      runs.any((r) => !already.any((a) => a.name == r.name));
+
+  /// What came of [handoff] when no call was made for it: [why], for the
+  /// chat model.
+  ToolRun refused(Handoff handoff, String why) =>
+      _rejected(phoneToolName, handoff.toJson(), why, handoff);
+
+  /// What came of [handoff] when the user switched off every tool of [area].
+  ToolRun off(Handoff handoff, PhoneArea area) => _off(
+    phoneToolName,
+    handoff.toJson(),
+    registry.provider(area.providers.first)!,
+    handoff,
+  );
+
+  ToolRun _off(
+    String name,
+    Object? arguments,
+    ToolProvider provider,
+    Handoff? handoff,
+  ) => ToolRun(
+    name: name,
+    arguments: arguments,
+    app: provider.id,
+    title: provider.title,
+    verb: provider.title,
+    summary: '',
+    risk: ToolRisk.confirm,
+    state: RunState.rejected,
+    result:
+        'The user switched off ${provider.title} in Linked apps, so '
+        'this cannot run. Tell them they can turn it on there.',
+    failure: Failure(
+      '${provider.title} is off',
+      fix: TurnOnFix('Turn on', provider.id),
+    ),
+    handoff: handoff,
+  );
+
+  ToolRun _rejected(
+    String name,
+    Object? arguments,
+    String error,
+    Handoff? handoff,
+  ) => ToolRun(
     name: name,
     arguments: arguments,
     app: registry.providerOf(name)?.id,
@@ -307,6 +366,7 @@ class ToolRunner {
     risk: ToolRisk.readOnly,
     state: RunState.rejected,
     result: error,
+    handoff: handoff,
   );
 
   /// Runs proposal [run]: on its own, or on the user's tap ([tapped]).

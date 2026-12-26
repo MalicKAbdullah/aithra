@@ -62,6 +62,15 @@ class LiteRtEngine(
     private var opening: Opening? = null
 
     private class Opening(val system: ChatTurn, val openedWith: Any, val conversation: Conversation)
+
+    /**
+     * The processed opening of the last [GenerateRequest.holdOpening]
+     * request. Each such request runs on a clone, which shares the
+     * processed state until it writes, so the opening itself never changes
+     * and serves the next one. Its sampler is copied with it, which only a
+     * greedy request can accept.
+     */
+    private var held: Opening? = null
     private val random = java.security.SecureRandom()
 
     override val contextSize: Int
@@ -102,10 +111,11 @@ class LiteRtEngine(
         val openedWith = request.sampling to request.tools
         val reused = if (keep) kept.take(prefix, openedWith) ?: takeOpening(prefix, openedWith) else null
         if (keep && reused == null) kept.lastMiss?.let { android.util.Log.i("aithra.reuse", "not reused: $it") }
-        val conversation = reused ?: engine.createConversation(
+        val branch = if (request.holdOpening) branchOf(prefix, request) else null
+        val conversation = reused ?: branch ?: engine.createConversation(
             conversationConfig(prefix, request.tools, request.sampling, request.thinking, prefillOnInit = false),
         )
-        val reusedTokens = reused?.getTokenCount() ?: 0
+        val reusedTokens = (reused ?: branch)?.getTokenCount() ?: 0
         active = conversation
         // A cancel that arrived before [active] was set only raised the flag.
         if (cancelled.get()) {
@@ -202,7 +212,15 @@ class LiteRtEngine(
                 // One processed state at a time (see [opening]).
                 opening?.conversation?.close()
                 opening = null
-                kept.keep(conversation, request.turns + ChatTurn("model", reply.toString(), emptyList(), toolCalls = calls), openedWith)
+                // After an action the model may have nothing to add. The chat
+                // stores no message for that, so the state is that of the
+                // turns before it.
+                val written = if (reply.isBlank() && calls.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(ChatTurn("model", reply.toString(), emptyList(), toolCalls = calls))
+                }
+                kept.keep(conversation, request.turns + written, openedWith)
             } else {
                 conversation.close()
             }
@@ -228,6 +246,27 @@ class LiteRtEngine(
             "aithra.reuse",
             "opening prepared: ${conversation.getTokenCount()} tokens in ${(System.nanoTime() - start) / 1_000_000} ms",
         )
+    }
+
+    /** A copy of the held opening that [prefix] starts with, holding it first if another is held. */
+    private fun branchOf(prefix: List<ChatTurn>, request: GenerateRequest): Conversation? {
+        require(request.sampling.greedy) { "A held opening is copied with its sampler, so its requests are greedy" }
+        // A corrected call repeats the turns before it, which a clone cannot take.
+        if (prefix.size != 1) return null
+        val openedWith = request.sampling to request.tools
+        val current = held?.takeIf { ConversationCache.sameTurn(it.system, prefix[0]) && it.openedWith == openedWith }
+            ?: run {
+                held?.conversation?.close()
+                held = null
+                Opening(
+                    prefix[0],
+                    openedWith,
+                    engine.createConversation(
+                        conversationConfig(prefix, request.tools, request.sampling, thinking = false, prefillOnInit = true),
+                    ),
+                ).also { held = it }
+            }
+        return current.conversation.clone()
     }
 
     /** The prepared opening when [prefix] is exactly it: a new chat's first reply. */
@@ -287,6 +326,8 @@ class LiteRtEngine(
         kept.clear()
         opening?.conversation?.close()
         opening = null
+        held?.conversation?.close()
+        held = null
         engine.close()
     }
 

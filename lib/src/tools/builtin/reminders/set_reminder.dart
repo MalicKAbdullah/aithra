@@ -20,24 +20,17 @@ class SetReminder extends Tool {
   String? get permission => postNotifications;
   @override
   Map<String, Object?> get inputSchema => objectSchema(
-    {
-      'text': stringProp('What to remind of.'),
-      'at': dateTimeProp('When.'),
-      'in': durationProp('Or: how long from now.'),
-    },
+    {'text': stringProp('What to remind of.'), ...reminderTimeProps},
     required: ['text'],
   );
 
   @override
-  String summary(Map<String, Object?> a) => [
-    '${a['text']}',
-    if (a['at'] case final String at) cardDayTime(localTime(at)),
-    if (a['in'] case final String after) 'in $after',
-  ].join(' · ');
+  String summary(Map<String, Object?> a) =>
+      ['${a['text']}', ?reminderTimeText(a)].join(' · ');
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async =>
-      checkReminderTime(args, env.now(), needed: true);
+      settleReminderTime(args, env.now());
 
   @override
   Future<ToolResult> run(
@@ -53,7 +46,7 @@ class SetReminder extends Tool {
     if (!r.ok) return reminderBlocked(r);
     final id = r.data['id']! as String;
     return ToolResult.ok(
-      'Reminder "${a['text']}" set for ${cardDayTime(when)} (id $id).',
+      'Reminder "${a['text']}" set for ${cardDayTime(when)}.',
       Outcome(
         OutcomeKind.completed,
         'Reminder set',

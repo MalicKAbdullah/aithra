@@ -9,6 +9,7 @@ import '../../services.dart';
 import '../aithra_type.dart';
 import '../widgets/chat_drawer.dart';
 import '../widgets/direct_intro.dart';
+import '../widgets/home_star_card.dart';
 import '../widgets/quick_action_handler.dart';
 import '../widgets/update_card.dart';
 import 'chat_view.dart';
@@ -75,6 +76,12 @@ class HomeScreen extends StatelessWidget {
               children: [
                 const _StatusBanner(),
                 UpdateCard(updates: s.updates),
+                HomeStarCard(
+                  prompt: s.star,
+                  session: session,
+                  assistant: s.assistant,
+                  updates: s.updates,
+                ),
                 Expanded(
                   child: AnimatedSwitcher(
                     duration: AppMotion.fast,
@@ -174,6 +181,10 @@ class _ChatMenu extends StatelessWidget {
                 if (session.direct || await confirmDirectMode(context)) {
                   await session.setDirect(!session.direct);
                 }
+              case 'act':
+                s.settings.update((x) => x.actionsEnabled = !x.actionsEnabled);
+                // An empty chat's prompt opens differently now.
+                await session.prepareOpening();
               case 'find':
                 session.finding.value = true;
               case 'markdown' || 'pdf':
@@ -207,6 +218,11 @@ class _ChatMenu extends StatelessWidget {
               value: 'private',
               checked: session.private,
               child: const Text('Private chat'),
+            ),
+            CheckedPopupMenuItem(
+              value: 'act',
+              checked: s.settings.actionsEnabled,
+              child: const Text('Act on your phone'),
             ),
             if (conv != null) ...const [
               PopupMenuItem(value: 'find', child: Text('Find in chat')),

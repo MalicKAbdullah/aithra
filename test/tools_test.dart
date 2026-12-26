@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:aithra/src/data/settings_store.dart' show readModes;
+import 'package:aithra/src/tools/action_writer.dart';
 import 'package:aithra/src/tools/builtin/apps/open_app.dart';
 import 'package:aithra/src/tools/builtin/calendar/add_event.dart';
 import 'package:aithra/src/tools/builtin/calendar/calendar.dart';
@@ -12,6 +13,7 @@ import 'package:aithra/src/tools/builtin/device/flashlight.dart';
 import 'package:aithra/src/tools/builtin/info/calculate.dart';
 import 'package:aithra/src/tools/external_provider.dart';
 import 'package:aithra/src/tools/modes.dart';
+import 'package:aithra/src/tools/phone_areas.dart';
 import 'package:aithra/src/tools/plan.dart';
 import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool.dart';
@@ -19,7 +21,6 @@ import 'package:aithra/src/tools/tool_history.dart';
 import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:aithra/src/tools/tool_run.dart';
-import 'package:aithra/src/tools/tool_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'tool_fakes.dart';
@@ -36,15 +37,14 @@ void main() {
 
   group('registry', () {
     test('declares every tool with a JSON Schema', () {
-      final decl = registry().declarations();
-      final alarm = decl.firstWhere((d) => d['name'] == 'set_alarm');
+      final alarm = registry().byName('set_alarm')!.declaration();
       final params = alarm['parameters']! as Map;
-      expect(params['required'], ['time']);
+      expect(params['required'], isEmpty);
       expect(
         (params['properties']! as Map)['time'],
         containsPair('format', 'local-time'),
       );
-      expect(jsonDecode(registry().declarationsJson()), isA<List>());
+      expect(jsonDecode(declarationsJson(registry().tools)), isA<List>());
     });
 
     test('off tools are not offered, and calls to them say so', () {
@@ -57,22 +57,12 @@ void main() {
     });
 
     test('signatures list arguments, object arrays included', () {
-      final r = registry();
+      String of(Tool t) => signature(t.name, t.inputSchema);
       expect(
-        ToolRegistry.signature(r.byName('set_timer')!),
-        'set_timer(duration: ISO 8601 duration, label?: string)',
+        of(registry().byName('set_timer')!),
+        'set_timer(duration?: ISO 8601 duration, label?: string)',
       );
-      expect(
-        ToolRegistry.signature(r.byName(PlanTool.toolName)!),
-        contains('steps'),
-      );
-    });
-
-    test('a tool not declared this turn is told its signature', () {
-      final r = registry().withOffered(const []);
-      final error = (r.check('set_timer', {}) as ToolInvalid).error;
-      expect(error, contains('It takes set_timer(duration:'));
-      expect(r.check('set_timer', {'duration': 'PT1M'}), isA<ToolValid>());
+      expect(of(const PlanTool()), contains('steps'));
     });
   });
 
@@ -121,8 +111,8 @@ void main() {
         contains('one of wifi'),
       );
       expect(
-        error('set_reminder', {'text': 'x', 'at': 'tomorrow'}),
-        contains('local date and time'),
+        error('set_reminder', {'text': 'x', 'day': 'someday'}),
+        contains('tomorrow'),
       );
       expect(error('set_alarm', 'seven'), contains('JSON object'));
     });
@@ -193,19 +183,14 @@ void main() {
       expect(checkArguments('a', none, null, {}), isNull);
     });
 
-    test('instructions list offered tools and name the rest', () {
-      final r = registry();
-      final text = toolInstructions(
-        [r.byName('set_timer')!],
-        ['set_alarm', 'flashlight'],
-      );
+    test('instructions list the declared tools by signature', () {
+      final text = toolInstructions([
+        registry().byName('set_timer')!.declaration(),
+      ]);
       expect(
         text,
-        contains('set_timer(duration: ISO 8601 duration, label?: string)'),
+        contains('set_timer(duration?: ISO 8601 duration, label?: string)'),
       );
-      expect(text, contains('call by name'));
-      expect(text, contains('set_alarm, flashlight.'));
-      expect(text, isNot(contains('set_alarm(')));
     });
   });
 
@@ -216,7 +201,7 @@ void main() {
       final run = await runner.propose('set_timer', {'duration': 'PT1M30S'});
       expect(run.state, RunState.pending);
       expect(run.verb, 'Start timer');
-      expect(runner.runsOnItsOwn(run), isFalse);
+      expect(runner.runsOnItsOwn(run, const []), isFalse);
       expect(env.intents, isEmpty);
       final seen = <RunState>[];
       final done = await runner.execute(
@@ -235,7 +220,48 @@ void main() {
         FakeEnv(),
       );
       final run = await runner.propose('set_timer', {'duration': 'PT1M30S'});
-      expect(runner.runsOnItsOwn(run), isTrue);
+      expect(runner.runsOnItsOwn(run, const []), isTrue);
+    });
+
+    test('one message sets off a tool once, however long the model goes on '
+        'asking for it', () async {
+      final env = FakeEnv();
+      final runner = ToolRunner(registry(mode: (_, _) => ActionMode.auto), env);
+      final chain = <ToolRun>[];
+      for (var i = 1; ; i++) {
+        // A new length every time, so no call repeats another.
+        final run = await runner.propose('set_timer', {'duration': 'PT${i}M'});
+        final its = [
+          runner.runsOnItsOwn(run, chain)
+              ? await runner.execute(run, tapped: false, update: (_) {})
+              : run,
+        ];
+        final goesOn = ToolRunner.goesOn(its, chain);
+        chain.addAll(its);
+        if (!goesOn) break;
+      }
+      expect(env.intents, hasLength(1));
+      expect(chain.last.state, RunState.pending);
+    });
+
+    test('hand-overs refused again and again end the chain', () {
+      final runner = ToolRunner(registry(), FakeEnv());
+      final first = [
+        runner.refused(const Handoff('moon', 'a'), 'No such part.'),
+      ];
+      final second = [
+        runner.refused(const Handoff('moon', 'b'), 'No such part.'),
+      ];
+      expect(ToolRunner.goesOn(first, const []), isTrue);
+      expect(ToolRunner.goesOn(second, first), isFalse);
+    });
+
+    test('a call written twice in one reply is made once', () async {
+      final runner = ToolRunner(registry(), FakeEnv());
+      final run = await runner.propose('set_timer', {'duration': 'PT5M'});
+      final other = await runner.propose('set_timer', {'duration': 'PT6M'});
+      expect(newRuns([run, run, other], const []), [run, other]);
+      expect(newRuns([run, other], [run]), [other]);
     });
 
     test('an invalid call is rejected with the error for the model', () async {
@@ -263,7 +289,7 @@ void main() {
     test('a denied permission fails with the fix to allow it', () async {
       final env = FakeEnv()..grant = false;
       final runner = ToolRunner(registry(), env);
-      final run = await runIt(runner, 'find_events', {'from': '2026-03-14'});
+      final run = await runIt(runner, 'find_events', {'day': 'today'});
       expect(run.state, RunState.failed);
       expect(run.failure!.fix, isA<PermissionFix>());
       expect(run.failure!.retry, isTrue);
@@ -342,16 +368,34 @@ void main() {
       expect(failed.failure!.headline, 'Calendar access was denied.');
     });
 
-    test('history turns per mode', () async {
+    test('the chat model reads back what it handed over, by mode', () async {
       final runner = ToolRunner(registry(), FakeEnv());
-      final run = await runIt(runner, 'set_timer', {'duration': 'PT1M'});
+      const handoff = Handoff('clock', 'start a one minute timer');
+      final proposed = await runner.propose('set_timer', {
+        'duration': 'PT1M',
+      }, handoff: handoff);
+      final run = await runner.execute(proposed, tapped: true, update: (_) {});
+      final native = expandRuns('On it.', [run], ToolMode.native);
+      expect(native.map((t) => t.role), ['model', 'tool']);
+      expect(native[0].calls.single.name, phoneToolName);
+      expect(native[0].calls.single.arguments, handoff.toJson());
+      expect(native[1].results.single.text, run.modelResult);
       final text = expandRuns('On it.', [run], ToolMode.text);
       expect(text.map((t) => t.role), ['model', 'user']);
       expect(text[1].text, contains('tool_result'));
-      final native = expandRuns('On it.', [run], ToolMode.native);
-      expect(native.map((t) => t.role), ['model', 'tool']);
       final off = expandRuns('On it.', [run], ToolMode.off);
       expect(off.single.text, contains('Start a timer'));
+      expect(off.single.calls, isEmpty);
+    });
+
+    test('calls stored by Aithra 0.9, made without a hand-off, are told as '
+        'words', () async {
+      final run = await runIt(ToolRunner(registry(), FakeEnv()), 'set_timer', {
+        'duration': 'PT1M',
+      });
+      final turns = expandRuns('On it.', [run], ToolMode.native);
+      expect(turns.single.calls, isEmpty);
+      expect(turns.single.text, contains('Start a timer'));
     });
   });
 
@@ -398,7 +442,8 @@ void main() {
           };
         final r = await const AddEvent().run(env, {
           'title': 'Lunch',
-          'start': '2026-03-14T12:00',
+          'date': '2026-03-14',
+          'start': '12:00',
         }, context());
         final (op, args) = env.devices.single;
         expect(op, 'calendar.insert');
@@ -426,7 +471,8 @@ void main() {
           ..launch = const Launched(calendarApp);
         final r = await const AddEvent().run(env, {
           'title': 'Call mum',
-          'start': '2026-03-14T18:00',
+          'date': '2026-03-14',
+          'start': '18:00',
         }, context());
         expect(r.outcome!.kind, OutcomeKind.awaitingUser);
         expect(r.outcome!.headline, 'Opened in Calendar');
@@ -557,121 +603,6 @@ void main() {
       });
       expect(apps2, {'clock': ActionMode.off});
       expect(tools2, {'set_alarm': ActionMode.ask});
-    });
-  });
-
-  group('selection', () {
-    final all = registry().tools;
-    // A cost model: the frame, each declaration, each name, in tokens.
-    Future<int> measure(List<Tool> offered, List<String> named) async =>
-        100 + 40 * offered.length + 3 * named.length;
-    Future<List<int>> unit(List<Tool> tools) async => [
-      for (final _ in tools) 40,
-    ];
-
-    test('everything is offered when it fits', () async {
-      final s = (await selectTools(
-        canonical: all,
-        ranked: all,
-        budget: 10000,
-        measure: measure,
-        unit: unit,
-      ))!;
-      expect(s.everything, isTrue);
-      expect(s.offered, all);
-    });
-
-    test('the most related fill the budget; the rest are named', () async {
-      final ranked = rankTools(
-        all,
-        {'set_timer': 0.9, 'set_alarm': 0.8},
-        pinned: {PlanTool.toolName},
-      );
-      expect(ranked.take(3).map((t) => t.name), [
-        PlanTool.toolName,
-        'set_timer',
-        'set_alarm',
-      ]);
-      final budget = 100 + 3 * all.length + 40 * 3;
-      final s = (await selectTools(
-        canonical: all,
-        ranked: ranked,
-        budget: budget,
-        measure: measure,
-        unit: unit,
-      ))!;
-      // Declared in the registry's order, never by rank.
-      expect(s.offered.map((t) => t.name), [
-        PlanTool.toolName,
-        'set_alarm',
-        'set_timer',
-      ]);
-      expect(s.named, hasLength(all.length - 3));
-      expect(s.tokens, lessThanOrEqualTo(budget));
-    });
-
-    test('the declared set stays as it was while it holds the most '
-        'related tool', () async {
-      final budget = 100 + 3 * all.length + 40 * 3;
-      Future<ToolSelection> turn(
-        Map<String, double> scores,
-        Set<String> keep,
-      ) async => (await selectTools(
-        canonical: all,
-        ranked: rankTools(all, scores, pinned: {PlanTool.toolName}),
-        budget: budget,
-        measure: measure,
-        unit: unit,
-        keep: keep,
-        pinned: {PlanTool.toolName},
-      ))!;
-      final first = await turn({'set_timer': 0.9, 'set_alarm': 0.8}, {});
-      final kept = {for (final t in first.offered) t.name};
-      // A different request whose best tool was declared already.
-      final second = await turn({'set_alarm': 0.9, 'flashlight': 0.8}, kept);
-      expect(second.offered, first.offered);
-      expect(second.named, first.named);
-      // A request for a tool not declared: it joins, and of last turn's
-      // only the least related gives way.
-      final third = await turn({
-        'flashlight': 0.9,
-        'set_alarm': 0.5,
-        'set_timer': 0.4,
-      }, kept);
-      expect(third.offered.map((t) => t.name), [
-        PlanTool.toolName,
-        'set_alarm',
-        'flashlight',
-      ]);
-    });
-
-    test('names give way when even they do not all fit', () async {
-      final s = (await selectTools(
-        canonical: all,
-        ranked: all,
-        budget: 110,
-        measure: measure,
-        unit: unit,
-      ))!;
-      expect(s.offered, isEmpty);
-      expect(s.named, hasLength(3));
-      expect(
-        await selectTools(
-          canonical: all,
-          ranked: all,
-          budget: 50,
-          measure: measure,
-          unit: unit,
-        ),
-        isNull,
-      );
-    });
-
-    test('a named-only tool called with good arguments runs', () async {
-      final r = registry().withOffered(const []);
-      final runner = ToolRunner(r, FakeEnv());
-      final run = await runner.propose('set_timer', {'duration': 'PT1M'});
-      expect(run.state, RunState.pending);
     });
   });
 

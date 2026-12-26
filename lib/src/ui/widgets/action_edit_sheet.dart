@@ -211,7 +211,7 @@ class _EditSheetState extends State<_EditSheet> {
         },
       );
     }
-    if (p['format'] == 'local-date') {
+    if (p['format'] == 'date') {
       final at = switch (_values[key]) {
         final String v => localDate(v),
         _ => null,
@@ -225,45 +225,8 @@ class _EditSheetState extends State<_EditSheet> {
           lastDate: DateTime(start.year + 10),
         );
         if (day == null) return;
-        setState(
-          () => _values[key] = '${day.year}-${two(day.month)}-${two(day.day)}',
-        );
+        setState(() => _values[key] = isoDay(day));
       });
-    }
-    if (p['format'] == 'local-datetime') {
-      final at = _values[key] == null
-          ? null
-          : DateTime.parse(_values[key]! as String);
-      return InkWell(
-        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-        onTap: () async {
-          final start = at ?? DateTime.now();
-          final day = await showDatePicker(
-            context: context,
-            initialDate: start,
-            firstDate: DateTime(start.year - 1),
-            lastDate: DateTime(start.year + 10),
-          );
-          if (day == null || !mounted) return;
-          final time = await showTimePicker(
-            context: context,
-            initialTime: TimeOfDay.fromDateTime(start),
-          );
-          if (time == null) return;
-          setState(
-            () => _values[key] =
-                '${day.year}-${two(day.month)}-${two(day.day)}'
-                'T${two(time.hour)}:${two(time.minute)}',
-          );
-        },
-        child: InputDecorator(
-          decoration: InputDecoration(labelText: label),
-          child: Text(
-            at == null ? '' : cardDayTime(at),
-            style: AithraType.body.copyWith(color: c.textPrimary),
-          ),
-        ),
-      );
     }
     final numeric = p['type'] == 'integer' || p['type'] == 'number';
     return TextField(
@@ -312,10 +275,14 @@ class _EditSheetState extends State<_EditSheet> {
               style: AithraType.h2.copyWith(color: c.textPrimary),
             ),
             const SizedBox(height: AppSpacing.md),
-            for (final MapEntry(:key, :value) in _props.entries) ...[
-              _field(key, value),
-              const SizedBox(height: AppSpacing.smd),
-            ],
+            for (final MapEntry(:key, :value) in askedProperties(
+              widget.schema,
+            ).entries)
+              // A settled day is in its date field.
+              if (value['format'] != 'day') ...[
+                _field(key, value),
+                const SizedBox(height: AppSpacing.smd),
+              ],
             if (_error case final error?) ...[
               Text(
                 error,

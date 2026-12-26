@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import '../model_output.dart';
-import '../tools/tool_run.dart';
+import '../prompt_dates.dart';
+import '../tools/tool_history.dart';
 import 'prompts.dart';
 
 /// What one tap can do about a failed reply.
@@ -29,6 +30,7 @@ class PromptMessage {
     this.imageCount = 0,
     this.calls = const [],
     this.results = const [],
+    this.ofReply = false,
   });
 
   final int seq;
@@ -38,17 +40,24 @@ class PromptMessage {
   final bool isUser;
 
   /// Tool calls a model turn made, for a runtime with native tool calling.
-  final List<ToolRun> calls;
+  final List<SentCall> calls;
 
   /// Results a `tool` turn carries (native tool calling); [text] is their
   /// text form, for counting.
-  final List<ToolRun> results;
+  final List<SentResult> results;
+
+  /// Made from a reply: its text, its calls or what came of them.
+  final bool ofReply;
   final String text;
   final int imageCount;
 
   /// Tokens this message adds to a prompt: exact under the loaded model's
   /// tokenizer, or [estimateTokens] when the runtime has none.
   final int tokens;
+
+  /// Whether the user wrote it: what came of a reply's actions also stands
+  /// on the user's side of the prompt.
+  bool get asks => isUser && !ofReply;
 
   PromptMessage withText(String text, int tokens) => PromptMessage(
     seq: seq,
@@ -58,6 +67,7 @@ class PromptMessage {
     imageCount: imageCount,
     calls: calls,
     results: results,
+    ofReply: ofReply,
   );
 }
 
@@ -96,21 +106,15 @@ class SystemContext {
     this.spoken = false,
     this.tier = PromptTier.full,
     this.direct = false,
-    this.tools = '',
-    this.canAct = false,
+    this.phone = '',
   });
 
   final DateTime now;
 
-  /// What the system message says about tools (see ToolOffer.instructions):
-  /// the text protocol's instructions, or beside native declarations the
-  /// line naming tools not declared this turn; empty otherwise.
-  final String tools;
-
-  /// Tools are offered this turn (natively or as [tools]): the model may act
-  /// on the phone. Without them it is told it cannot, so it never claims an
-  /// action it did not take.
-  final bool canAct;
+  /// What the system message says about acting on the phone
+  /// (PhoneOffer.note); empty when Aithra may not act, and the message then
+  /// says nothing about it.
+  final String phone;
 
   /// The reply is spoken (voice mode), not read.
   final bool spoken;
@@ -159,23 +163,20 @@ class SystemContext {
     spoken: spoken,
     tier: tier,
     direct: direct,
-    tools: tools,
-    canAct: canAct,
+    phone: phone,
   );
 
-  SystemContext withTools(String tools, {required bool canAct}) =>
-      SystemContext(
-        now: now,
-        aboutUser: aboutUser,
-        replyStyle: replyStyle,
-        memories: memories,
-        summary: summary,
-        spoken: spoken,
-        tier: tier,
-        direct: direct,
-        tools: tools,
-        canAct: canAct,
-      );
+  SystemContext withPhone(String phone) => SystemContext(
+    now: now,
+    aboutUser: aboutUser,
+    replyStyle: replyStyle,
+    memories: memories,
+    summary: summary,
+    spoken: spoken,
+    tier: tier,
+    direct: direct,
+    phone: phone,
+  );
 
   SystemContext _copy({
     String? aboutUser,
@@ -190,8 +191,7 @@ class SystemContext {
     spoken: spoken,
     tier: tier,
     direct: direct,
-    tools: tools,
-    canAct: canAct,
+    phone: phone,
   );
 }
 
@@ -207,22 +207,6 @@ int taskHeadroom(int contextTokens) => contextTokens ~/ 8;
 /// The share of the context the system message may take, so memories and
 /// instructions never crowd out the conversation itself.
 int systemBudget(int contextTokens) => (contextTokens * 0.3).floor();
-
-/// The tokens tools may take in a turn. They take from the conversation's
-/// room, not the instructions' share: what the instructions at their full
-/// share, the template [overhead], the reply's headroom and the user's
-/// newest [message] leave. Older turns give way to them as to any part of
-/// the prompt.
-int toolBudget(
-  int contextTokens, {
-  required int overhead,
-  required int message,
-}) =>
-    contextTokens -
-    replyHeadroom(contextTokens) -
-    systemBudget(contextTokens) -
-    overhead -
-    message;
 
 /// The bare system messages (without the optional parts) [chooseTier]
 /// measures, richest first; the smallest tier needs no measuring.
@@ -289,16 +273,14 @@ String buildSystemPrompt(SystemContext context) {
     :spoken,
     :tier,
     :direct,
-    :tools,
-    :canAct,
+    :phone,
   ) = context;
   final b = StringBuffer()
     ..writeln(
       spoken ? spokenPrompt(direct: direct) : basePrompt(tier, direct: direct),
     )
-    ..writeln(dateLine(now));
-  b.writeln(canAct ? canActNote : cannotActNote);
-  if (tools.isNotEmpty) b.writeln('\n$tools');
+    ..writeln(todayLine(now));
+  if (phone.isNotEmpty) b.writeln('\n$phone');
   if (aboutUser.trim().isNotEmpty || replyStyle.trim().isNotEmpty) {
     b.writeln('\n$customInstructionsIntro');
     if (aboutUser.trim().isNotEmpty) {
@@ -325,42 +307,6 @@ String buildSystemPrompt(SystemContext context) {
   }
   return b.toString().trimRight();
 }
-
-String _two(int v) => v.toString().padLeft(2, '0');
-
-const _weekdays = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
-
-String _isoDay(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
-
-/// Today with its weekday and the date of each of the next seven days, so
-/// the model reads "Friday" or "next Monday" off a list instead of counting
-/// days from a bare date, which small models get wrong. It changes once a
-/// day, so the system message stays the same from turn to turn.
-String dateLine(DateTime now) {
-  final today = DateTime(now.year, now.month, now.day);
-  final ahead = [
-    for (var i = 1; i <= 7; i++)
-      DateTime(today.year, today.month, today.day + i),
-  ];
-  return 'Today is ${_weekdays[today.weekday - 1]} ${_isoDay(today)}. '
-      'The next days: '
-      '${ahead.map((d) => '${_weekdays[d.weekday - 1]} ${_isoDay(d)}').join(', ')}.';
-}
-
-/// The time of day for the newest message, which goes with that turn (see
-/// EngineTurn.context) rather than in the system message, so the system
-/// message stays the same while the clock moves.
-String nowNote(DateTime now) =>
-    '(Now: ${_weekdays[now.weekday - 1]} ${_isoDay(now)} '
-    '${_two(now.hour)}:${_two(now.minute)}.)';
 
 /// Material for the newest user turn only: the profile lines picked for
 /// this message ([related]) and messages [recalled] from other chats.
@@ -555,10 +501,13 @@ Future<List<PromptMessage>> fitContinuation(
   return [...messages.take(n - 2), fitted, cont];
 }
 
-/// Keeps the newest messages that fit in [contextTokens] minus room for the
+/// Keeps the newest exchanges that fit in [contextTokens] minus room for the
 /// reply: [systemTokens] for the system turn, [overheadTokens] for the rest
-/// of the prompt and each message's [PromptMessage.tokens]. The newest
-/// message is always kept; [fitMessage] makes sure it fits on its own.
+/// of the prompt and each message's [PromptMessage.tokens]. An exchange, a
+/// message of the user with everything that answers it, stays or goes as one:
+/// given the result of an action without the request behind it, the model
+/// makes up a request. The newest exchange is always kept; [fitMessage]
+/// makes sure its message fits on its own.
 PromptPlan planPrompt({
   required String system,
   required List<PromptMessage> history,
@@ -569,32 +518,52 @@ PromptPlan planPrompt({
 }) {
   final budget = contextTokens - headroomTokens;
   var used = systemTokens + overheadTokens;
-  final kept = <PromptMessage>[];
-  for (final m in history.reversed) {
-    final cost = m.tokens;
-    if (kept.isNotEmpty && used + cost > budget) break;
-    kept.add(m);
-    used += cost;
+  var from = history.length;
+  var exchange = 0;
+  for (var i = history.length - 1; i >= 0; i--) {
+    final m = history[i];
+    exchange += m.tokens;
+    if (i > 0 && !m.asks) continue;
+    if (from < history.length && used + exchange > budget) break;
+    from = i;
+    used += exchange;
+    exchange = 0;
   }
-  return PromptPlan(system, kept.reversed.toList(), used);
+  return PromptPlan(system, history.sublist(from), used);
 }
 
-/// Whether the chat should fold its older turns into the summary now, from
-/// [usedTokens], the context the engine reported for the last turn: the
-/// next turn needs that much again plus a new message and the reply headroom,
-/// so summarizing starts once that would pass [threshold] of the context.
-bool shouldSummarize({
-  required int usedTokens,
-  required int contextTokens,
-  double threshold = 0.8,
-}) => usedTokens + replyHeadroom(contextTokens) > contextTokens * threshold;
+/// The tokens the messages of a chat may take before its older ones are
+/// folded into the summary: a tenth of the context stays free for the next
+/// message, beside the reply's headroom and what is not messages ([fixed]:
+/// the opening and the template). A longer message still fits, as
+/// [planPrompt] then leaves out the oldest exchange. Negative when the rest
+/// fills the context.
+int historyRoom({required int fixed, required int contextTokens}) =>
+    (contextTokens * 0.9).floor() - replyHeadroom(contextTokens) - fixed;
 
-/// Which messages to fold into the summary: everything but the last
-/// [keepRecent], starting after what is already summarized.
-List<T> messagesToSummarize<T>(List<T> history, {int keepRecent = 6}) =>
-    history.length <= keepRecent
-    ? const []
-    : history.sublist(0, history.length - keepRecent);
+/// How many of the oldest messages to fold into the summary, given each
+/// one's [tokens] and the [room] they have; 0 while they fit.
+///
+/// Folding changes the opening, so the engine processes the whole prompt
+/// again. Half the room is therefore freed at once, and the chat goes on for
+/// as long again before the next fold. What stays begins with a message of
+/// the user ([fromUser]) and holds at least the last exchange.
+int messagesToFold({
+  required List<int> tokens,
+  required List<bool> fromUser,
+  required int room,
+}) {
+  if (tokens.fold(0, (a, b) => a + b) <= room) return 0;
+  var kept = 0;
+  var from = fromUser.lastIndexOf(true);
+  if (from <= 0) return 0;
+  for (var i = tokens.length - 1; i >= 0; i--) {
+    kept += tokens[i];
+    if (kept > room ~/ 2) break;
+    if (fromUser[i] && i < from) from = i;
+  }
+  return from;
+}
 
 /// The hidden user turn that asks for the rest of a reply that filled the
 /// context. What it writes is appended to the stored reply as is, so the
@@ -605,24 +574,32 @@ const continuePrompt =
     'space only if one belongs there), do not repeat anything, and add no '
     'preamble.';
 
-String summarizePrompt(
-  String? previous,
-  List<({bool isUser, String text})> messages,
-) {
-  final b = StringBuffer()
-    ..writeln(
-      'Summarize this conversation between a user and an assistant in '
-      'at most 120 words. Keep facts about the user, decisions, names, '
-      'numbers and open questions. Write plain sentences, no preamble.',
-    );
-  if (previous != null && previous.isNotEmpty) {
-    b
-      ..writeln('\nEarlier summary:')
-      ..writeln(previous);
-  }
-  b.writeln('\nConversation:');
+/// Asks for the notes that replace [messages] in the prompt. They are added
+/// to the notes of earlier ones, never merged with them by the model: asked
+/// to rewrite both, Gemma 4 keeps the newest topic and loses the facts
+/// before it.
+String summarizePrompt(List<({bool isUser, String text})> messages) {
+  final b = StringBuffer(
+    'Below is part of a conversation between a user and an assistant. Write '
+    'notes that let the assistant carry it on without reading it.\n'
+    '- First everything the user said about themselves, their things and '
+    'their plans, with every name, number, date and code exactly as '
+    'written.\n'
+    '- Then what was decided and what is still open.\n'
+    '- Last, in a few words, the topics that were explained.\n'
+    'Write at most 120 words in plain sentences, no preamble.\n\n'
+    'Conversation:\n',
+  );
   for (final m in messages) {
     b.writeln('${m.isUser ? 'User' : 'Assistant'}: ${m.text}');
   }
   return b.toString();
 }
+
+/// Asks for [notes] at half their length, once they have grown past what one
+/// background answer holds.
+String condensePrompt(String notes) =>
+    'Shorten these notes of a conversation to half their length. Keep every '
+    'name, number, date and code exactly as written, everything the user '
+    'said about themselves, and what was decided. Drop explanations of '
+    'general topics first. No preamble.\n\n$notes';

@@ -1,6 +1,5 @@
 import '../../tool.dart';
 import 'calculate.dart';
-import 'get_datetime.dart';
 
 class InfoProvider extends ToolProvider {
   const InfoProvider();
@@ -8,11 +7,11 @@ class InfoProvider extends ToolProvider {
   @override
   String get id => 'info';
   @override
-  String get title => 'Math and time';
+  String get title => 'Calculator';
   @override
-  String get description => 'Exact sums, the date and time';
+  String get description => 'Exact sums';
   @override
   bool get builtIn => true;
   @override
-  List<Tool> get tools => const [Calculate(), GetDateTime()];
+  List<Tool> get tools => const [Calculate()];
 }

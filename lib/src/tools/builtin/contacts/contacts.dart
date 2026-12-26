@@ -124,6 +124,7 @@ Future<Resolution> resolvePhone(
   }
   final names = {for (final o in options) o.contact.name};
   return Ambiguous(
+    to,
     [
       for (final o in options)
         Choice(

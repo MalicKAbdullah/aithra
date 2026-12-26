@@ -1,3 +1,4 @@
+import '../../schema.dart';
 import '../../tool.dart';
 import 'calendar.dart';
 
@@ -7,8 +8,7 @@ class UpdateEvent extends Tool {
   @override
   String get name => 'update_event';
   @override
-  String get description =>
-      'Change a calendar event by its id: time, title, place or details.';
+  String get description => 'Move or change a calendar event.';
   @override
   String get title => 'Change an event';
   @override
@@ -22,30 +22,36 @@ class UpdateEvent extends Tool {
   @override
   Map<String, Object?> get inputSchema => objectSchema(
     {
-      'id': intProp('Event id, from find_events or add_event.'),
-      'title': stringProp('New title.'),
-      'start': dateTimeProp('New start; the length stays unless end is given.'),
-      'end': dateTimeProp('New end.'),
-      'location': stringProp('New place.'),
-      'notes': stringProp('New details.'),
+      ...whichEvent,
+      'new_title': stringProp('New title, only to rename it.'),
+      ...dayProps('New day; the time stays unless new_start is given.', 'new_'),
+      'new_start': timeProp(
+        'New start; the length stays unless new_end is given.',
+      ),
+      'new_end': timeProp('New end.'),
+      'new_location': stringProp('New place.'),
+      'new_notes': stringProp('New details.'),
     },
-    required: ['id'],
+    required: ['which'],
   );
 
   @override
   String summary(Map<String, Object?> a) => [
-    if (a['title'] case final String t) t,
-    if (a['start'] case final String s) cardDayTime(localTime(s)),
-    if (a['location'] case final String w) w,
+    '${a['which']}',
+    if (a['new_title'] case final String t) '→ $t',
+    if (a['new_date'] case final String d) cardDay(localDate(d)!),
+    if (a['new_start'] case final String s) s,
+    if (a['new_end'] case final String e) 'until $e',
+    if (a['new_location'] case final String w) w,
   ].join(' · ');
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async =>
-      args.length == 1
-      ? const Unresolved(
-          'Say what to change: title, start, end, location or notes.',
-        )
-      : Resolved(args);
+      args.keys.any((k) => k.startsWith('new_'))
+      ? settleEvent(env, withDay(args, dayIn(args, env.now(), 'new_'), 'new_'))
+      : const Unresolved(
+          'Say what to change: the title, day, start, end, place or notes.',
+        );
 
   @override
   Future<ToolResult> run(
@@ -57,18 +63,20 @@ class UpdateEvent extends Tool {
     final got = await env.device('calendar.get', {'eventId': id});
     if (!got.ok) {
       return ToolResult.failed(
-        'No event has id $id. Find it with find_events first.',
+        'The event "${a['which']}" is no longer in the calendar.',
         const Failure('That event isn’t in your calendar'),
       );
     }
     final old = Map<String, Object?>.from(got.data['event']! as Map);
     final oldBegin = old['begin']! as int, oldEnd = old['end']! as int;
-    final begin = a['start'] == null
+    final was = DateTime.fromMillisecondsSinceEpoch(oldBegin);
+    final day = a['new_date'] ?? isoDay(was);
+    final begin = a['new_date'] == null && a['new_start'] == null
         ? null
-        : localTime(a['start']).millisecondsSinceEpoch;
+        : momentOf(day, a['new_start'] ?? clock(was)).millisecondsSinceEpoch;
     // Moving the start keeps the event's length unless a new end is given.
-    final end = a['end'] != null
-        ? localTime(a['end']).millisecondsSinceEpoch
+    final end = a['new_end'] != null
+        ? momentOf(day, a['new_end']).millisecondsSinceEpoch
         : begin == null
         ? null
         : begin + (oldEnd - oldBegin);
@@ -80,11 +88,11 @@ class UpdateEvent extends Tool {
     }
     final change = {
       'eventId': id,
-      'title': ?a['title'],
+      'title': ?a['new_title'],
       'begin': ?begin,
       'end': ?end,
-      'location': ?a['location'],
-      'notes': ?a['notes'],
+      'location': ?a['new_location'],
+      'notes': ?a['new_notes'],
     };
     final r = await env.device('calendar.update', change);
     if (!r.ok) {
