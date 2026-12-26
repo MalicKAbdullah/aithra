@@ -212,12 +212,6 @@ class ModelSpec {
   /// context to cost (ContextCost).
   final int? contextLimit;
 
-  /// Whether it may load with more context than [contextTokens].
-  bool get sizable => switch (contextLimit) {
-    final limit? => !fixedContext && limit > contextTokens,
-    null => false,
-  };
-
   /// This model loaded with [tokens] of context.
   ModelSpec withContext(int tokens) => ModelSpec(
     id: id,

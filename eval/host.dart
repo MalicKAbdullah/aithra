@@ -231,7 +231,7 @@ class HostNative {
         'availRamMb': 3500,
         'runtimeVersions': {'litertlm': 'host', 'llamacpp': 'host'},
       },
-      'memory.lastLowMemoryKill' || 'memory.lastDeath' => null,
+      'memory.lastLowMemoryKill' => null,
       'storage.info' => {'freeBytes': 1 << 34},
       'file.list' => _files(),
       'embed.texts' => _embed(a),

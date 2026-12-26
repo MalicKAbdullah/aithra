@@ -39,25 +39,6 @@ double passageTokensPerByte(RunMetrics speed) =>
 double replyMs(RunMetrics run) =>
     run.prefillMs! + run.decodeMs! / run.decodeTokens! * speedDecodeTokens;
 
-/// A speed run at the context the model really loads with on a backend. A
-/// larger context slows each backend down by its own share.
-class SizedRun {
-  const SizedRun({required this.contextTokens, required this.speed});
-
-  factory SizedRun.fromJson(Map<String, Object?> j) => SizedRun(
-    contextTokens: j['contextTokens']! as int,
-    speed: RunMetrics.fromMap(Map<String, Object?>.from(j['speed']! as Map)),
-  );
-
-  final int contextTokens;
-  final RunMetrics speed;
-
-  Map<String, Object?> toJson() => {
-    'contextTokens': contextTokens,
-    'speed': speed.toJson(),
-  };
-}
-
 /// What a backend is asked at the length chats send, by its precision.
 class LengthCheck {
   const LengthCheck._(this.prompt, this.maxTokens, this.passes);
@@ -82,7 +63,6 @@ class BackendResult {
     this.answers = const [],
     this.lengthAnswer,
     this.copied,
-    this.sized,
     this.error,
   });
 
@@ -96,10 +76,6 @@ class BackendResult {
     answers: [for (final a in j['answers']! as List) a as String],
     lengthAnswer: j['lengthAnswer'] as String?,
     copied: j['copied'] as String?,
-    sized: switch (j['sized']) {
-      final Map<Object?, Object?> run => SizedRun.fromJson(Map.from(run)),
-      _ => null,
-    },
     error: j['error'] as String?,
   );
 
@@ -123,9 +99,6 @@ class BackendResult {
 
   final String? error;
 
-  /// Its speed at the context it loads with; null until that was measured.
-  final SizedRun? sized;
-
   BackendOption get _backend => BackendOption.byId(backendId);
 
   /// Its reply to its [LengthCheck], or null when it made none.
@@ -133,13 +106,6 @@ class BackendResult {
 
   /// Questions a backend is asked: [probes] and the one at length.
   static int get checks => probes.length + 1;
-
-  /// Tokens per byte of the text the check at length repeats; null when the
-  /// backend did not get through its speed run.
-  double? get checkTokensPerByte => switch (speed) {
-    final speed? => passageTokensPerByte(speed),
-    null => null,
-  };
 
   /// Checks passed, of [checks].
   int get correct {
@@ -160,33 +126,6 @@ class BackendResult {
         : Exactness.wrong;
   }
 
-  /// This result with [answer] as its reply to the check at length, and
-  /// [sized] as its speed, both at the size the model really loads with.
-  BackendResult measured(String answer, SizedRun sized) => BackendResult(
-    backendId: backendId,
-    loadMs: loadMs,
-    loadPeakRssMb: loadPeakRssMb,
-    speed: speed,
-    answers: answers,
-    lengthAnswer: _backend.fullPrecision ? answer : null,
-    copied: _backend.fullPrecision ? null : answer,
-    sized: sized,
-    error: error,
-  );
-
-  /// This result as a backend that no longer loads, for [reason].
-  BackendResult withError(String reason) => BackendResult(
-    backendId: backendId,
-    loadMs: loadMs,
-    loadPeakRssMb: loadPeakRssMb,
-    speed: speed,
-    answers: answers,
-    lengthAnswer: lengthAnswer,
-    copied: copied,
-    sized: sized,
-    error: reason,
-  );
-
   double? get peakRssMb {
     final values = [loadPeakRssMb, speed?.peakRssMb].whereType<double>();
     return values.isEmpty ? null : values.reduce((a, b) => a > b ? a : b);
@@ -200,7 +139,6 @@ class BackendResult {
     'answers': answers,
     'lengthAnswer': lengthAnswer,
     'copied': copied,
-    'sized': sized?.toJson(),
     'error': error,
   };
 }
@@ -245,45 +183,6 @@ class Calibration {
   final String? chosenBackend;
   final DateTime finishedAt;
 
-  /// The backends that may answer, the one that finished a reply soonest in
-  /// tuning first.
-  List<BackendResult> get contenders =>
-      results.where((r) => r.exactness != Exactness.wrong).toList()
-        ..sort((a, b) => replyMs(a.speed!).compareTo(replyMs(b.speed!)));
-
-  /// This calibration with [backendId] marked as failing for [reason].
-  Calibration withError(String backendId, String reason) =>
-      _with(backendId, (r) => r.withError(reason));
-
-  /// This calibration once [backendId] gave [answer] to the check at length
-  /// and ran at the speed of [sized], both at the size it loads with.
-  Calibration measured(String backendId, String answer, SizedRun sized) =>
-      _with(backendId, (r) => r.measured(answer, sized));
-
-  Calibration _with(
-    String backendId,
-    BackendResult Function(BackendResult) change,
-  ) {
-    final next = _having([
-      for (final r in results) r.backendId == backendId ? change(r) : r,
-    ], chosenBackend);
-    // Speeds at different sizes do not compare, so an exact backend in use
-    // stays until every one that may answer ran at its own.
-    final settled =
-        next.chosenExactness != Exactness.exact ||
-        next.contenders.every((r) => r.sized != null);
-    return settled ? _having(next.results, pickBackend(next.results)) : next;
-  }
-
-  Calibration _having(List<BackendResult> results, String? chosenBackend) =>
-      Calibration(
-        modelId: modelId,
-        fileSize: fileSize,
-        results: results,
-        chosenBackend: chosenBackend,
-        finishedAt: finishedAt,
-      );
-
   /// How far the backend in use can be trusted; null when none loaded.
   Exactness? get chosenExactness =>
       results.where((r) => r.backendId == chosenBackend).firstOrNull?.exactness;
@@ -297,22 +196,21 @@ class Calibration {
   };
 }
 
-/// The backend that finishes a whole reply soonest ([replyMs]) among those
-/// whose output is exact, at the size each loads with once all of them ran
-/// there. When none is exact, an unproven one, and then the one with the most
-/// correct answers, so the app still works and Settings → Performance shows
-/// the warning. Null when nothing loaded.
+/// The backend that finished a whole reply soonest ([replyMs]) among those
+/// whose output is exact. When none is, an unproven one, and then the one
+/// with the most correct answers, so the app still works and Settings →
+/// Performance shows the warning. Null when nothing loaded.
 String? pickBackend(List<BackendResult> results) {
   final loaded = results.where((r) => r.error == null).toList();
   if (loaded.isEmpty) return null;
-  int standing(BackendResult r) =>
-      r.exactness.index * (BackendResult.checks + 1) + r.correct;
-  final best = loaded.map(standing).reduce((a, b) => a > b ? a : b);
-  final equals = loaded.where((r) => standing(r) == best).toList();
-  final sized = equals.every((r) => r.sized != null);
-  double wait(BackendResult r) => replyMs(sized ? r.sized!.speed : r.speed!);
-  equals.sort((a, b) => wait(a).compareTo(wait(b)));
-  return equals.first.backendId;
+  loaded.sort((a, b) {
+    final byExactness = b.exactness.index.compareTo(a.exactness.index);
+    if (byExactness != 0) return byExactness;
+    final byCorrect = b.correct.compareTo(a.correct);
+    if (byCorrect != 0) return byCorrect;
+    return replyMs(a.speed!).compareTo(replyMs(b.speed!));
+  });
+  return loaded.first.backendId;
 }
 
 /// Progress callback: (backends finished, backends total, current label).
@@ -455,10 +353,6 @@ class CalibrationRunner {
         answers: answers,
         lengthAnswer: backend.fullPrecision ? answer : null,
         copied: backend.fullPrecision ? null : answer,
-        // Without a choice of size, the one just run is the one it loads with.
-        sized: spec.sizable
-            ? null
-            : SizedRun(contextTokens: spec.contextTokens, speed: speed),
       );
     } on _Interrupted {
       rethrow;

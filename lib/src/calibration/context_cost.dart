@@ -22,28 +22,6 @@ class ContextCost {
     required this.checkedLimit,
   });
 
-  /// The cost of a backend that holds no more than [tokens] here: loading it
-  /// with more failed, or ended the app.
-  factory ContextCost.held({
-    required String modelId,
-    required int fileSize,
-    required String backendId,
-    required String runtimeVersion,
-    required int tokens,
-  }) => ContextCost(
-    modelId: modelId,
-    fileSize: fileSize,
-    backendId: backendId,
-    runtimeVersion: runtimeVersion,
-    measuredAt: DateTime.now(),
-    lowTokens: tokens,
-    lowPeakBytes: 0,
-    highTokens: tokens,
-    highPeakBytes: 0,
-    budgetBytes: 0,
-    checkedLimit: tokens,
-  );
-
   factory ContextCost.fromJson(Map<String, Object?> j) => ContextCost(
     modelId: j['modelId']! as String,
     fileSize: j['fileSize']! as int,
@@ -79,9 +57,8 @@ class ContextCost {
   /// ProcessMemory.budget).
   final int budgetBytes;
 
-  /// The file's context limit when it was measured: the model's output was
-  /// checked at the context chosen under it, and a larger limit would
-  /// choose a size whose output nobody checked.
+  /// The file's context limit when it was measured, which no load with this
+  /// cost goes past.
   final int checkedLimit;
 
   /// What one more token of context costs; null when only one size could be

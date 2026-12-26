@@ -64,25 +64,10 @@ object ProcessMemory {
      * null when it never was.
      */
     fun lastLowMemoryKill(context: Context): Long? =
-        lastExitInUse(context, ApplicationExitInfo.REASON_LOW_MEMORY)
-
-    /**
-     * The same for a kill for low memory or a crash, native ones included:
-     * the app ended by itself, not by the user, an update or a permission
-     * change.
-     */
-    fun lastDeath(context: Context): Long? = lastExitInUse(
-        context,
-        ApplicationExitInfo.REASON_LOW_MEMORY,
-        ApplicationExitInfo.REASON_CRASH,
-        ApplicationExitInfo.REASON_CRASH_NATIVE,
-    )
-
-    private fun lastExitInUse(context: Context, vararg reasons: Int): Long? =
         context.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessExitReasons(context.packageName, 0, 0)
             .filter {
-                it.reason in reasons &&
+                it.reason == ApplicationExitInfo.REASON_LOW_MEMORY &&
                     it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
             }
             .maxOfOrNull { it.timestamp }

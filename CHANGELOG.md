@@ -2,9 +2,10 @@
 
 ## 0.10.1
 
-- On some phones the GPU's fast mode can mix up digits in long chats, photos and files, and Aithra's check could miss it. That mode must now copy five long numbers exactly before it is used.
-- If your phone was using that mode, Aithra switches to an exact one straight away. Answers may come more slowly until the fast mode has passed the new check, and they stay that way if it fails.
-- Aithra now picks the mode that finishes a whole answer soonest, reading and writing together, at the chat length your phone really uses. It measures this once for each model while the app is open and idle, and not while the phone is warm or in Battery Saver. You can chat meanwhile.
+- On some phones the GPU's half-precision mode can mix up digits in long chats, photos and files, and Aithra's check could miss it. That mode must now copy five long numbers exactly before it is used, and it keeps the chat length it passed at.
+- If your phone was using that mode, Aithra switches to an exact one. Answers may come more slowly. To give the mode another chance, choose "Re-run speed test" under Settings, Performance.
+- A message sent while Aithra measures your phone's memory no longer waits for the measurement to finish, and closing the app stops it.
+- When a model is tested on your phone, the mode that finishes a whole answer soonest is picked, reading and writing together. Before, only writing counted.
 - The speed page counts all four checks, so it no longer says "4/3 correct".
 
 ## 0.10.0

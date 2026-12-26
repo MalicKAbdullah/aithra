@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
@@ -331,6 +330,7 @@ class NativeChannels(
                     keepContext = call.argument<Boolean>("keepContext")!!,
                     holdOpening = call.argument<Boolean>("holdOpening") == true,
                     tools = call.argument<String>("tools"),
+                    pieces = call.argument<List<String>>("pieces").orEmpty(),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {
@@ -700,11 +700,6 @@ class NativeChannels(
             "device.runsLlama" -> result.success(CpuFeatures.runsLlama)
             "memory.budget" -> onIo(result) { ProcessMemory.budget(activity) }
             "memory.lastLowMemoryKill" -> onIo(result) { ProcessMemory.lastLowMemoryKill(activity) }
-            "memory.lastDeath" -> onIo(result) { ProcessMemory.lastDeath(activity) }
-            "device.unthrottled" -> {
-                val power = activity.getSystemService(PowerManager::class.java)
-                result.success(!power.isPowerSaveMode && power.currentThermalStatus == PowerManager.THERMAL_STATUS_NONE)
-            }
 
             "crash.read" -> result.success(CrashLog.read(activity))
             "crash.record" -> onIo(result) {

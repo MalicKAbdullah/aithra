@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../chat/context_builder.dart';
 import '../engine/engine_service.dart';
@@ -9,9 +10,8 @@ import 'calibration.dart';
 import 'context_cost.dart';
 import 'correctness.dart';
 
-/// Measures one backend at the size it can load with on this phone. Every
-/// load is cold. It runs while the app is idle and gives way to a reply at
-/// once ([cancel]).
+/// Measures what context costs a model on one backend. Every load is cold.
+/// It runs while the app is idle and gives way to a reply ([cancel]).
 class ContextMeter {
   ContextMeter(this._engine);
 
@@ -43,7 +43,7 @@ class ContextMeter {
     required int limit,
   }) async {
     final low = spec.contextTokens;
-    final prompt = _filling(low, backend, tokensPerByte);
+    final prompt = _filling(low, tokensPerByte);
     await _engine.release();
     final baseline = await _owned();
     final lowPeak = await _peak(spec, path, backend, prompt);
@@ -84,100 +84,60 @@ class ContextMeter {
     return cost;
   }
 
-  /// How fast [spec] replies at its context, and its answer to the
-  /// [LengthCheck] with the prompt filling that context, since chats send
-  /// prompts that long. Null when [cancel] stopped it.
-  Future<({SizedRun run, String answer})?> atSize(
-    ModelSpec spec,
-    String path,
-    BackendOption backend, {
-    required double tokensPerByte,
-  }) async {
-    final load = await _load(spec, path, backend);
-    if (load == null) return null;
-    // Before the long read, which heats the phone.
-    final timed = await _ask(
-      speedPrompt,
-      maxTokens: speedDecodeTokens,
-      ignoreEos: true,
+  /// The longest prompt the app sends with [tokens] of context, in the pieces
+  /// it is read in. The engine finishes a piece before it lets a reply in, so
+  /// they are short, but all except the last are over 1,024 tokens: LiteRT-LM
+  /// reads that many at once in a chat, and only then takes the memory a chat
+  /// takes. Half precision answers nothing after a prompt read this way, so
+  /// the answer is no verdict on the backend.
+  static List<String> _filling(int tokens, double tokensPerByte) {
+    final prompt = probePrompt(
+      speedPassage,
+      tokens: tokens - replyHeadroom(tokens),
+      tokensPerByte: tokensPerByte,
     );
-    if (timed == null) return null;
-    final tokens = spec.contextTokens;
-    final checked = await _ask(
-      _filling(tokens, backend, tokensPerByte),
-      maxTokens: LengthCheck.of(backend).maxTokens,
-    );
-    if (checked == null) return null;
-    final (_, speed) = timed;
-    final (answer, long) = checked;
-    final peak = _highest([load, speed.peakOwnedMb!, long.peakOwnedMb!]);
-    logStage(
-      'aithra.context',
-      'at size ${spec.id}/${backend.id}: $tokens tokens, reads '
-          '${speed.prefillTps?.toStringAsFixed(0)} tok/s, writes '
-          '${speed.decodeTps?.toStringAsFixed(1)} tok/s, reply '
-          '${(replyMs(speed) / 1000).toStringAsFixed(1)} s, peak '
-          '${peak.round()} MB, check of ${long.promptTokens} tokens '
-          '${LengthCheck.of(backend).passes(answer) ? 'passed' : 'failed'}: '
-          '"${answer.trim().replaceAll('\n', ' ')}"',
-    );
-    return (run: SizedRun(contextTokens: tokens, speed: speed), answer: answer);
+    final pieces = <String>[];
+    var piece = '';
+    for (final line in prompt.split(_lineEnd)) {
+      piece += line;
+      if (utf8.encode(piece).length * tokensPerByte > _readAtOnce) {
+        pieces.add(piece);
+        piece = '';
+      }
+    }
+    return [...pieces, if (piece.isNotEmpty) piece];
   }
 
-  static String _filling(int tokens, BackendOption backend, double ratio) =>
-      LengthCheck.of(
-        backend,
-      ).prompt(tokens: tokens - replyHeadroom(tokens), tokensPerByte: ratio);
+  static final RegExp _lineEnd = RegExp(r'(?<=\n)');
+  static const int _readAtOnce = 1024;
 
   Future<int> _owned() async =>
       (await _native.memoryBudget())['ownedBytes']! as int;
 
-  /// Peak owned bytes over loading [spec] fresh and answering [prompt]; null
+  /// Peak owned bytes over loading [spec] fresh and reading [prompt]; null
   /// when cancelled.
   Future<int?> _peak(
     ModelSpec spec,
     String path,
     BackendOption backend,
-    String prompt,
-  ) async {
-    final load = await _load(spec, path, backend);
-    if (load == null) return null;
-    final ran = await _ask(prompt, maxTokens: probeMaxTokens);
-    if (ran == null) return null;
-    return (_highest([load, ran.$2.peakOwnedMb!]) * 1024 * 1024).round();
-  }
-
-  /// Loads [spec] fresh; its peak in MB, or null when cancelled.
-  Future<double?> _load(
-    ModelSpec spec,
-    String path,
-    BackendOption backend,
+    List<String> prompt,
   ) async {
     if (_cancelled) return null;
     await _engine.release();
     if (_cancelled) return null;
     final load = (await _engine.ensureLoaded(spec, path, backend))!;
-    return _cancelled ? null : load.peakOwnedMb!;
-  }
-
-  Future<(String, RunMetrics)?> _ask(
-    String prompt, {
-    required int maxTokens,
-    bool ignoreEos = false,
-  }) async {
-    final g = _running = _engine.generate(
-      [EngineTurn('user', prompt)],
-      maxTokens: maxTokens,
-      temperature: 0,
-      ignoreEos: ignoreEos,
-    );
-    final answer = await g.text.join();
+    if (_cancelled) return null;
+    final g = _running = _engine.measure(prompt, maxTokens: probeMaxTokens);
+    await g.text.drain<void>();
     final run = await g.done;
     _running = null;
-    return _cancelled || g.cancelled ? null : (answer, run);
+    if (_cancelled || g.cancelled) return null;
+    final peakMb = [
+      load.peakOwnedMb!,
+      run.peakOwnedMb!,
+    ].reduce((a, b) => a > b ? a : b);
+    return (peakMb * 1024 * 1024).round();
   }
-
-  static double _highest(List<double> mb) => mb.reduce((a, b) => a > b ? a : b);
 
   static String _mb(int bytes) => (bytes / (1024 * 1024)).round().toString();
 }

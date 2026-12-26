@@ -81,21 +81,6 @@ String calibrationReport({
       );
     }
   }
-  final sized = [
-    for (final c in calibrations)
-      for (final r in c.results)
-        if (r.sized case SizedRun(:final contextTokens, :final speed))
-          '- ${modelName(c.modelId)} / ${BackendOption.byId(r.backendId).label}: '
-              '$contextTokens tokens, reads ${fmt(speed.prefillTps)} tok/s, '
-              'writes ${fmt(speed.decodeTps)} tok/s, '
-              'reply in ${_seconds(replyMs(speed))} s',
-  ];
-  if (sized.isNotEmpty) {
-    b
-      ..writeln()
-      ..writeln('### At the context each backend loads with')
-      ..writeln(sized.join('\n'));
-  }
   final errors = [
     for (final c in calibrations)
       for (final r in c.results)

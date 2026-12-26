@@ -47,8 +47,7 @@ class EngineHost(private val context: Context) {
         if (isBackground) {
             background += requestId
         } else {
-            for (id in background) cancelled += id
-            if (running in background) engine?.cancel()
+            cancelBackground()
         }
     }
 
@@ -178,11 +177,21 @@ class EngineHost(private val context: Context) {
     }
 
     /**
-     * Frees the model once the work already queued has run. For when the
-     * app's UI is gone for good (swiped from recents): nothing will use the
-     * model again in this process, and a reopened app loads it afresh.
+     * Frees the model once the replies already queued have run; housekeeping
+     * stops now. For when the app's UI is gone for good (swiped from
+     * recents): nothing will use the model again in this process, and a
+     * reopened app loads it afresh.
      */
-    fun releaseWhenIdle() = submit({ unload() }) {}
+    fun releaseWhenIdle() {
+        synchronized(lock) { cancelBackground() }
+        submit({ unload() }) {}
+    }
+
+    /** Call with [lock] held. */
+    private fun cancelBackground() {
+        cancelled += background
+        if (running in background) engine?.cancel()
+    }
 }
 
 /**

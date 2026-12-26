@@ -282,26 +282,6 @@ void main() {
       );
     });
 
-    test('a wrong answer at a larger size picks the backend again', () {
-      final c = Calibration(
-        modelId: 'gemma4-e2b',
-        fileSize: 10,
-        results: [
-          result('gpu', right, decodeTps: 14, copied: copyCodes.join('\n')),
-          result('cpu', right, decodeTps: 6),
-        ],
-        chosenBackend: 'gpu',
-        finishedAt: DateTime(2026, 12, 9),
-      );
-      final again = c.measured(
-        'gpu',
-        'You reveling 2-19-09',
-        SizedRun(contextTokens: 15104, speed: c.results.first.speed!),
-      );
-      expect(again.chosenBackend, 'cpu');
-      expect(again.results.first.exactness, Exactness.wrong);
-    });
-
     test('failed loads are never chosen', () {
       expect(
         pickBackend([
@@ -331,7 +311,6 @@ void main() {
       );
       expect(c.chosenBackend, 'gpu_fp32');
       expect(c.chosenExactness, Exactness.exact);
-      expect(c.contenders.first.backendId, 'gpu');
     });
 
     test('leaves full precision as it is', () {

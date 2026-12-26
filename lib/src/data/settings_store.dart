@@ -97,15 +97,7 @@ class SettingsStore extends ChangeNotifier {
   final Map<String, Calibration> calibrations = {};
 
   /// What context costs each model (by id) on this phone, measured.
-  final Map<(String, String), ContextCost> contextCosts = {};
-
-  /// The idle measurement under way, by model and backend. One found at
-  /// start ended together with the app.
-  ({String modelId, String backendId, DateTime startedAt})? measuring;
-
-  /// When a measurement last ended the app: that says nothing about what the
-  /// other backends hold.
-  DateTime? measuringDeath;
+  final Map<String, ContextCost> contextCosts = {};
 
   /// Highest prompt tokens per UTF-8 byte each model (by id) has shown in a
   /// chat, for runtimes without a tokenizer. Stored under
@@ -163,17 +155,7 @@ class SettingsStore extends ChangeNotifier {
       // Nor can one whose sizes were never checked for correct output.
       if (!stored.containsKey('checkedLimit')) continue;
       final cost = ContextCost.fromJson(stored);
-      contextCosts[(cost.modelId, cost.backendId)] = cost;
-    }
-    if (j['measuring'] case final Map<Object?, Object?> m) {
-      measuring = (
-        modelId: m['model']! as String,
-        backendId: m['backend']! as String,
-        startedAt: DateTime.fromMillisecondsSinceEpoch(m['startedAt']! as int),
-      );
-    }
-    if (j['measuringDeath'] case final int at) {
-      measuringDeath = DateTime.fromMillisecondsSinceEpoch(at);
+      contextCosts[cost.modelId] = cost;
     }
     for (final e in (j[_tokensPerByteKey] as Map? ?? const {}).entries) {
       tokensPerByte[e.key as String] = (e.value as num).toDouble();
@@ -207,13 +189,6 @@ class SettingsStore extends ChangeNotifier {
       'promptShortcuts': [for (final p in promptShortcuts) p.toJson()],
       'calibrations': [for (final c in calibrations.values) c.toJson()],
       'contextCosts': [for (final c in contextCosts.values) c.toJson()],
-      if (measuring case final m?)
-        'measuring': {
-          'model': m.modelId,
-          'backend': m.backendId,
-          'startedAt': m.startedAt.millisecondsSinceEpoch,
-        },
-      'measuringDeath': ?measuringDeath?.millisecondsSinceEpoch,
       _tokensPerByteKey: tokensPerByte,
     });
   }
@@ -229,12 +204,12 @@ class SettingsStore extends ChangeNotifier {
   }
 
   Future<void> putContextCost(ContextCost c) {
-    contextCosts[(c.modelId, c.backendId)] = c;
+    contextCosts[c.modelId] = c;
     return _save();
   }
 
-  Future<void> dropContextCost(String modelId, String backendId) {
-    contextCosts.remove((modelId, backendId));
+  Future<void> dropContextCost(String modelId) {
+    contextCosts.remove(modelId);
     return _save();
   }
 
