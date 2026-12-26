@@ -30,7 +30,8 @@ import java.util.concurrent.CountDownLatch
 /**
  * LiteRT-LM for `.litertlm` bundles (Gemma 4 and the Tensor NPU builds).
  *
- * [backend] is one of `cpu`, `gpu`, `gpu_fp32` (GPU with float32 activations,
+ * [backend] is one of `cpu`, `cpu_gpu_photos` (text on the CPU, photos read
+ * by the GPU), `gpu`, `gpu_fp32` (GPU with float32 activations,
  * which some Mali drivers need for correct output), `npu` (LiteRT dispatch
  * library bundled from litert-npu-runtime-google-tensor) or `tensor`
  * (LiteRT-LM's Google Tensor backend).
@@ -85,13 +86,13 @@ class LiteRtEngine(
         // engine is created.
         ExperimentalFlags.enableBenchmark = true
         val main = when (backend) {
-            "cpu" -> Backend.CPU()
+            "cpu", "cpu_gpu_photos" -> Backend.CPU()
             "gpu", "gpu_fp32" -> Backend.GPU()
             "npu" -> Backend.NPU(nativeLibraryDir)
             "tensor" -> Backend.GOOGLE_TENSOR()
             else -> throw IllegalArgumentException("Unknown LiteRT-LM backend $backend")
         }
-        val visionBackend = if (!vision) null else if (main is Backend.CPU) Backend.CPU() else Backend.GPU()
+        val visionBackend = if (!vision) null else if (backend == "cpu") Backend.CPU() else Backend.GPU()
         val config = EngineConfig(
             modelPath = path,
             backend = main,

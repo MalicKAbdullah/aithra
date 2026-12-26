@@ -93,6 +93,11 @@ String copyPrompt({required int tokens, required double tokensPerByte}) {
   return b.toString();
 }
 
+/// Asked about `assets/locker_codes.jpg`, which shows [copyCodes].
+const String copyPicturePrompt =
+    'Copy the locker codes in this picture, one per line. Reply with only the '
+    'codes.';
+
 /// Whether [answer] holds every one of [copyCodes], digit for digit.
 bool copiedExactly(String answer) {
   final numbers = {

@@ -7,6 +7,7 @@ import 'calibration/calibration.dart';
 import 'calibration/context_cost.dart';
 import 'calibration/context_meter.dart';
 import 'calibration/correctness.dart';
+import 'calibration/photo_check.dart';
 import 'chat/context_builder.dart';
 import 'data/settings_store.dart';
 import 'engine/engine_service.dart';
@@ -182,16 +183,79 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// allows no other).
   String contextSizing = 'engine';
 
-  Map<String, String>? _runtimes;
+  Map<String, Object?>? _device;
   DateTime? _lastKill;
   bool _killRead = false;
 
+  Future<Map<String, Object?>> _deviceInfo() async =>
+      _device ??= await engine.native.deviceInfo();
+
   /// The version of the engine runtime that loads [spec].
-  Future<String> _runtimeVersion(ModelSpec spec) async {
-    final runtimes = _runtimes ??= Map<String, String>.from(
-      (await engine.native.deviceInfo())['runtimeVersions']! as Map,
+  Future<String> _runtimeVersion(ModelSpec spec) async =>
+      ((await _deviceInfo())['runtimeVersions']! as Map)[spec.runtime.name]!
+          as String;
+
+  /// Whether the GPU may read [spec]'s photos while it writes on [backend]:
+  /// only where a GPU ran the whole model when it was tuned, as each such
+  /// load sets up the part that reads them too.
+  bool _photosMayMove(ModelSpec spec, BackendOption backend) =>
+      backend == BackendOption.cpu &&
+      spec.vision &&
+      calibrationFor(spec)!.results.any(
+        (r) =>
+            r.error == null &&
+            (r.backendId == BackendOption.gpu.id ||
+                r.backendId == BackendOption.gpuFp32.id),
+      );
+
+  /// What [PhotoCheck] found for [spec] while it still holds.
+  Future<PhotoVerdict?> _photoVerdict(ModelSpec spec) async {
+    final verdict = settings.photoVerdicts[spec.id];
+    if (verdict == null) return null;
+    final holds = verdict.holds(
+      fileSize: models.sizeOf(spec),
+      runtimeVersion: await _runtimeVersion(spec),
+      systemBuild: (await _deviceInfo())['systemBuild']! as String,
     );
-    return runtimes[spec.runtime.name]!;
+    return holds ? verdict : null;
+  }
+
+  /// How [spec], tuned to run on [backend], is loaded: with its photos read
+  /// by the GPU where that proved exact and sooner.
+  Future<BackendOption> _loadedAs(
+    ModelSpec spec,
+    BackendOption backend,
+  ) async =>
+      _photosMayMove(spec, backend) &&
+          (await _photoVerdict(spec))?.onGpu == true
+      ? BackendOption.cpuGpuPhotos
+      : backend;
+
+  /// The photo check in progress, which a reply cancels.
+  PhotoCheck? _photos;
+
+  /// Finds out who reads [spec]'s photos and keeps it, unless a reply
+  /// stopped it or Android took the model back meanwhile.
+  Future<void> _checkPhotos(ModelSpec spec, String path) async {
+    calibrating = CalibrationStatus(spec, 0, 1, 'photos', givesWay: true);
+    notifyListeners();
+    final releases = engine.releases;
+    final check = _photos = PhotoCheck(engine);
+    try {
+      final onGpu = await check.gpuReadsBetter(spec, path);
+      if (onGpu == null || engine.releases != releases) return;
+      await settings.putPhotoVerdict(
+        PhotoVerdict(
+          modelId: spec.id,
+          fileSize: models.sizeOf(spec),
+          runtimeVersion: await _runtimeVersion(spec),
+          systemBuild: (await _deviceInfo())['systemBuild']! as String,
+          onGpu: onGpu,
+        ),
+      );
+    } finally {
+      _photos = null;
+    }
   }
 
   Future<DateTime?> _lowMemoryKill() async {
@@ -261,7 +325,8 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
       engine.lastLoad != null &&
       !engine.replying &&
       _calibration == null &&
-      _meter == null;
+      _meter == null &&
+      _photos == null;
 
   /// Measures what context costs [spec] on [backend] (ContextMeter) and
   /// keeps it, unless a reply stopped it or Android took the model back
@@ -277,7 +342,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     final meter = _meter = ContextMeter(engine);
     final tuned = calibrationFor(
       spec,
-    )!.results.firstWhere((r) => r.backendId == backend.id);
+    )!.results.firstWhere((r) => r.backendId == backendFor(spec)!.id);
     try {
       final cost = await meter.cost(
         spec,
@@ -295,14 +360,13 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Measures [spec]'s context cost on [backend] in the tuning slot.
-  Future<void> _measureInSlot(ModelSpec spec, BackendOption backend) {
+  /// Runs [work] in the tuning slot, which a reply waits for or stops.
+  Future<void> _inSlot(Future<void> Function() work) {
     final existing = _calibration;
     if (existing != null) return existing;
-    final path = models.pathOf(spec)!;
     final run = () async {
       try {
-        await _measureContext(spec, path, backend);
+        await work();
       } finally {
         calibrating = null;
         _calibration = null;
@@ -329,6 +393,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// one exists and as the engine picks it otherwise.
   Future<(ModelSpec, BackendOption)?> prepare() async {
     _meter?.cancel();
+    _photos?.cancel();
     if (_calibration != null) await _calibration;
     final spec = activeModel;
     if (spec == null) return null;
@@ -339,13 +404,14 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
         'Tuning ${spec.name} for this phone was interrupted. Try again.',
       );
     }
-    final backend = backendFor(spec);
-    if (backend == null) {
+    final tuned = backendFor(spec);
+    if (tuned == null) {
       throw StateError(
         '${spec.name} cannot run on this phone: ${loadFailure(spec)}. '
         'You can tune it again in Models.',
       );
     }
+    final backend = await _loadedAs(spec, tuned);
     final sized = await _sized(spec, backend);
     if (engine.isLoaded(spec, backend) &&
         engine.lastLoad?.spec.contextTokens != sized.contextTokens) {
@@ -364,7 +430,8 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Loads the model ahead of the first message, ignoring failures (they
-  /// surface when the user sends). First measures the context the phone
+  /// surface when the user sends). First finds out whether the GPU should
+  /// read photos ([PhotoCheck]) and measures the context the phone
   /// can hold when no measurement holds for this model file, backend and
   /// runtime (none yet, or a low-memory kill since); a reply that arrives
   /// meanwhile cancels it (see [prepare]) and the next warm-up runs it
@@ -375,11 +442,18 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     if (backendFor(spec) == null) return;
     unawaited(
       () async {
-        final backend = backendFor(spec)!;
-        if (await _mustMeasure(spec, backend) &&
-            _calibration == null &&
-            !engine.replying) {
-          await _measureInSlot(spec, backend);
+        final path = models.pathOf(spec)!;
+        final tuned = backendFor(spec)!;
+        bool free() => _calibration == null && !engine.replying;
+        if (tunes &&
+            _photosMayMove(spec, tuned) &&
+            await _photoVerdict(spec) == null &&
+            free()) {
+          await _inSlot(() => _checkPhotos(spec, path));
+        }
+        final backend = await _loadedAs(spec, tuned);
+        if (await _mustMeasure(spec, backend) && free()) {
+          await _inSlot(() => _measureContext(spec, path, backend));
         }
         // Loads at the size just measured, or as the engine picks it.
         if (!engine.replying) {
@@ -425,6 +499,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _meter?.cancel();
+      _photos?.cancel();
       _releaseTimer?.cancel();
       _releaseTimer = Timer(releaseAfter, () {
         if (_calibration == null) unawaited(engine.release());

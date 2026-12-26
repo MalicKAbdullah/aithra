@@ -84,6 +84,13 @@ real chat, which depends on the precision (`LengthCheck`):
   the codes, because a small model may be unable to copy them, which says
   nothing about the backend.
 
+A model that writes on the CPU may still have its photos read by the GPU
+(`PhotoCheck`). Where a GPU ran the whole model in tuning, warm-up has the CPU
+and then the GPU read one picture of the codes. The GPU gets the job when it
+copies every digit twice and its first word comes sooner. The verdict holds for
+one model file, engine runtime and Android build, as a system update can
+replace the GPU driver. A reply stops the check.
+
 A backend of reduced precision that was never asked for the codes counts as
 unproven and gives way to any exact one until the model is tuned again.
 

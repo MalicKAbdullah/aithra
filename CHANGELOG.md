@@ -2,6 +2,7 @@
 
 ## 0.10.1
 
+- Photos are read sooner on phones where Aithra writes on the CPU: the GPU looks at the picture when it copies a picture of long numbers exactly and starts to answer sooner. Aithra checks this once, in the background, after the update.
 - An alarm for tomorrow, tonight or a named day rings once, on that day. Before, Aithra often set it to repeat every week, and it could first ring a week late.
 - If your clock app can't set a one-time alarm for the day you asked for, Aithra says so and sets nothing.
 - Alarm cards start with the day the alarm rings, or the days it repeats on.
