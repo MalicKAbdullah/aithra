@@ -14,7 +14,12 @@ enum Runtime {
 
 /// One way of running a model: a runtime backend plus its settings.
 class BackendOption {
-  const BackendOption(this.id, this.label, {this.threads});
+  const BackendOption(
+    this.id,
+    this.label, {
+    this.threads,
+    this.fullPrecision = true,
+  });
 
   /// Sent to native code: `cpu`, `gpu`, `gpu_fp32`, `npu`, `tensor`,
   /// or `cpu4`/`cpu6` for llama.cpp.
@@ -24,14 +29,22 @@ class BackendOption {
   /// llama.cpp thread count; null for LiteRT-LM.
   final int? threads;
 
+  /// Whether it computes in 32-bit floats. One that does not may lose digits
+  /// once a prompt is long, on some chips (LiteRT-LM issue 4001).
+  final bool fullPrecision;
+
   /// The id native code understands (llama.cpp's backends are all `cpu`).
   String get nativeId => threads == null ? id : 'cpu';
 
   static const cpu = BackendOption('cpu', 'CPU');
-  static const gpu = BackendOption('gpu', 'GPU');
+  static const gpu = BackendOption('gpu', 'GPU', fullPrecision: false);
   static const gpuFp32 = BackendOption('gpu_fp32', 'GPU (FP32)');
-  static const npu = BackendOption('npu', 'NPU');
-  static const tensor = BackendOption('tensor', 'Tensor NPU');
+  static const npu = BackendOption('npu', 'NPU', fullPrecision: false);
+  static const tensor = BackendOption(
+    'tensor',
+    'Tensor NPU',
+    fullPrecision: false,
+  );
   static const cpu4 = BackendOption('cpu4', 'CPU · 4 threads', threads: 4);
   static const cpu6 = BackendOption('cpu6', 'CPU · 6 threads', threads: 6);
 
@@ -198,6 +211,12 @@ class ModelSpec {
   /// size between the two is chosen from what this phone measured a
   /// context to cost (ContextCost).
   final int? contextLimit;
+
+  /// Whether it may load with more context than [contextTokens].
+  bool get sizable => switch (contextLimit) {
+    final limit? => !fixedContext && limit > contextTokens,
+    null => false,
+  };
 
   /// This model loaded with [tokens] of context.
   ModelSpec withContext(int tokens) => ModelSpec(

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- On some phones the GPU's fast mode can mix up digits in long chats, photos and files, and Aithra's check could miss it. That mode must now copy five long numbers exactly before it is used.
+- If your phone was using that mode, Aithra switches to an exact one straight away. Answers may come more slowly until the fast mode has passed the new check, and they stay that way if it fails.
+- Aithra now picks the mode that finishes a whole answer soonest, reading and writing together, at the chat length your phone really uses. It measures this once for each model while the app is open and idle, and not while the phone is warm or in Battery Saver. You can chat meanwhile.
+- The speed page counts all four checks, so it no longer says "4/3 correct".
+
 ## 0.10.0
 
 - One switch, **Act on your phone**, turns every phone action off. It is in Settings and in the chat's menu. With it off, Aithra is only a chat: nothing about actions is sent to the model.

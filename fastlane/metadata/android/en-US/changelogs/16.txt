@@ -1,0 +1,3 @@
+On some phones the fast GPU mode could mix up digits in long chats, photos and files. It must now copy long numbers exactly before Aithra uses it.
+If your phone was using that mode, Aithra switches to an exact one straight away. Answers may come more slowly.
+Aithra also picks the mode that finishes a whole answer soonest, measured once while the app is open and idle.

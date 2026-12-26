@@ -22,6 +22,28 @@ class ContextCost {
     required this.checkedLimit,
   });
 
+  /// The cost of a backend that holds no more than [tokens] here: loading it
+  /// with more failed, or ended the app.
+  factory ContextCost.held({
+    required String modelId,
+    required int fileSize,
+    required String backendId,
+    required String runtimeVersion,
+    required int tokens,
+  }) => ContextCost(
+    modelId: modelId,
+    fileSize: fileSize,
+    backendId: backendId,
+    runtimeVersion: runtimeVersion,
+    measuredAt: DateTime.now(),
+    lowTokens: tokens,
+    lowPeakBytes: 0,
+    highTokens: tokens,
+    highPeakBytes: 0,
+    budgetBytes: 0,
+    checkedLimit: tokens,
+  );
+
   factory ContextCost.fromJson(Map<String, Object?> j) => ContextCost(
     modelId: j['modelId']! as String,
     fileSize: j['fileSize']! as int,
@@ -158,8 +180,13 @@ String probePrompt(
   String passage, {
   required int tokens,
   required double tokensPerByte,
-}) {
-  final line = '$passage\n';
-  final repeats = (tokens / tokensPerByte) ~/ utf8.encode(line).length;
-  return line * repeats;
-}
+}) =>
+    '$passage\n' *
+    probePassages(passage, tokens: tokens, tokensPerByte: tokensPerByte);
+
+/// How many lines of [passage] make about [tokens] tokens.
+int probePassages(
+  String passage, {
+  required int tokens,
+  required double tokensPerByte,
+}) => (tokens / tokensPerByte) ~/ utf8.encode('$passage\n').length;

@@ -62,9 +62,39 @@ tools; the "acting off" tests in `test/chat_sessions_test.dart` hold it to that.
 
 ## Which engine
 
-`Assistant` runs the backend that measured fastest among those that answered
-every check correctly on this phone, including a question behind a prompt as
-long as a real chat, because reduced precision can fail only there.
+`Assistant` runs the backend that finishes a whole reply soonest among those
+whose output is exact on this phone.
+
+**Soonest** is the time to read the 500 tokens or so of the speed run's prompt
+and write 128 (`replyMs`). Those amounts are fixed, not taken from the user's
+chats: the more a chat reads per word written, the better a GPU does than they
+say. More context slows each backend by its own share, so each is timed at the
+context it really loads with. Until all of them were, the times come from
+tuning, where all ran at one size.
+
+**Exact** is decided by three short questions and one check at the length of a
+real chat, which depends on the precision (`LengthCheck`):
+
+- A backend of reduced precision (the default GPU mode, the NPUs) copies five
+  codes of eight digits, each standing once, spread from the start of a prompt
+  that fills its context to its end. One wrong digit rules it out.
+- One of full precision answers a question about the text. It is not asked for
+  the codes, because a small model may be unable to copy them, which says
+  nothing about the backend.
+
+A backend of reduced precision that was never asked for the codes counts as
+unproven and gives way to any exact one.
+
+`Assistant.warmUp` measures each backend once for a model file, while the app
+is open and idle: the context it holds (`ContextMeter.cost`), then the timed
+reply and the check at that size (`atSize`). It does not start while Battery
+Saver is on or Android reports heat, and a reply stops it at once. The backend
+in use changes only when all were measured, or when it proves wrong.
+
+A backend that fails to load, or ends the app by a crash or for low memory,
+while it is measured is held to the size it was tuned with; when it fails there
+too it is not used. Android's exit reasons tell this apart from the user or an
+update closing the app, which counts against nothing.
 
 ## Measuring
 

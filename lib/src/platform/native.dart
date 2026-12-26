@@ -819,6 +819,18 @@ class NativeBridge {
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
+  /// When the app last ended by itself while in use, by a crash or for low
+  /// memory; null when it never did. The user closing it, an update and
+  /// Android's own housekeeping do not count.
+  Future<DateTime?> lastDeath() async {
+    final ms = await _call<int?>('memory.lastDeath');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  /// Whether a speed measured now would be the phone's own: Battery Saver is
+  /// off and Android reports no thermal throttling.
+  Future<bool> unthrottled() => _call('device.unthrottled');
+
   /// Models folder and free space on shared storage.
   Future<Map<String, Object?>> storageInfo() => _map('storage.info');
 

@@ -72,10 +72,29 @@ String calibrationReport({
         '| ${fmt(s?.prefillTps)} (${s?.promptTokens ?? '—'}) '
         '| ${fmt(s?.decodeTps)} (${s?.decodeTokens ?? '—'}) '
         '| ${fmt(r.peakRssMb, digits: 0)} '
-        '| ${r.allCorrect ? '✓' : '✗'} ${r.correct}/${probes.length + 1} '
+        '| ${switch (r.exactness) {
+          Exactness.exact => '✓',
+          Exactness.unproven => 'not proven',
+          Exactness.wrong => '✗',
+        }} ${r.correct}/${BackendResult.checks} '
         '| ${c.chosenBackend == r.backendId ? '★' : ''} |',
       );
     }
+  }
+  final sized = [
+    for (final c in calibrations)
+      for (final r in c.results)
+        if (r.sized case SizedRun(:final contextTokens, :final speed))
+          '- ${modelName(c.modelId)} / ${BackendOption.byId(r.backendId).label}: '
+              '$contextTokens tokens, reads ${fmt(speed.prefillTps)} tok/s, '
+              'writes ${fmt(speed.decodeTps)} tok/s, '
+              'reply in ${_seconds(replyMs(speed))} s',
+  ];
+  if (sized.isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln('### At the context each backend loads with')
+      ..writeln(sized.join('\n'));
   }
   final errors = [
     for (final c in calibrations)
@@ -99,6 +118,8 @@ String calibrationReport({
           '${probes[i].expected} → "${_oneLine(r.answers[i])}"',
         if (r.lengthAnswer case final a?)
           'at length ${lengthProbe.expected} → "${_oneLine(a)}"',
+        if (r.copied case final a?)
+          'codes at length ${copyCodes.join(' ')} → "${_oneLine(a)}"',
       ].join('; ');
       b.writeln(
         '- ${modelName(c.modelId)} / ${BackendOption.byId(r.backendId).label}: $answers',

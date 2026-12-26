@@ -278,7 +278,9 @@ class _StatusBanner extends StatelessWidget {
         if (tuning != null) {
           return banner(
             'Tuning for your phone',
-            'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes.',
+            tuning.givesWay
+                ? 'Testing ${tuning.label}. You can chat meanwhile.'
+                : 'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes.',
           );
         }
         if (s.assistant.activeModel != null) return const SizedBox.shrink();
