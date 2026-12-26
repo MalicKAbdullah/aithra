@@ -15,7 +15,8 @@ class PhotoVerdict {
     required this.fileSize,
     required this.runtimeVersion,
     required this.systemBuild,
-    required this.onGpu,
+    required this.begunAt,
+    this.onGpu,
   });
 
   factory PhotoVerdict.fromJson(Map<String, Object?> j) => PhotoVerdict(
@@ -23,7 +24,8 @@ class PhotoVerdict {
     fileSize: j['fileSize']! as int,
     runtimeVersion: j['runtime']! as String,
     systemBuild: j['system']! as String,
-    onGpu: j['onGpu']! as bool,
+    begunAt: DateTime.fromMillisecondsSinceEpoch(j['begunAt']! as int),
+    onGpu: j['onGpu'] as bool?,
   );
 
   final String modelId;
@@ -34,7 +36,22 @@ class PhotoVerdict {
   final String runtimeVersion;
   final String systemBuild;
 
-  final bool onGpu;
+  /// When the check began.
+  final DateTime begunAt;
+
+  /// Null while the check runs. It is stored so before the first picture is
+  /// read, because a graphics driver can take the whole app down with it: a
+  /// start that finds it still null knows the check never came to an end.
+  final bool? onGpu;
+
+  PhotoVerdict ended({required bool onGpu}) => PhotoVerdict(
+    modelId: modelId,
+    fileSize: fileSize,
+    runtimeVersion: runtimeVersion,
+    systemBuild: systemBuild,
+    begunAt: begunAt,
+    onGpu: onGpu,
+  );
 
   bool holds({
     required int fileSize,
@@ -50,6 +67,7 @@ class PhotoVerdict {
     'fileSize': fileSize,
     'runtime': runtimeVersion,
     'system': systemBuild,
+    'begunAt': begunAt.millisecondsSinceEpoch,
     'onGpu': onGpu,
   };
 }
@@ -71,7 +89,8 @@ class PhotoCheck {
 
   /// Whether the GPU copied every digit of [copyCodes], both times it was
   /// asked, and began to answer sooner than the CPU. Null when [cancel]
-  /// stopped it.
+  /// stopped it. Throws a [PlatformException] when not even the CPU could
+  /// read the picture.
   Future<bool?> gpuReadsBetter(ModelSpec spec, String path) async {
     final picture = (await rootBundle.load(
       'assets/locker_codes.jpg',

@@ -222,6 +222,11 @@ class SettingsStore extends ChangeNotifier {
     return _save();
   }
 
+  Future<void> dropPhotoVerdict(String modelId) {
+    photoVerdicts.remove(modelId);
+    return _save();
+  }
+
   Future<void> dropContextCost(String modelId) {
     contextCosts.remove(modelId);
     return _save();

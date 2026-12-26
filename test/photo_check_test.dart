@@ -5,6 +5,7 @@ import 'package:aithra/src/assistant.dart';
 import 'package:aithra/src/calibration/calibration.dart';
 import 'package:aithra/src/calibration/context_cost.dart';
 import 'package:aithra/src/calibration/correctness.dart';
+import 'package:aithra/src/calibration/photo_check.dart';
 import 'package:aithra/src/data/settings_store.dart';
 import 'package:aithra/src/data/vault.dart';
 import 'package:aithra/src/engine/engine_service.dart';
@@ -42,7 +43,10 @@ class _Engine extends NativeBridge with FakeReplies {
   final List<int> cancelled = [];
   String system = 'build 1';
 
-  (String, Duration) onCpu = (copyCodes.join('\n'), _slow);
+  (String, Duration)? onCpu = (copyCodes.join('\n'), _slow);
+
+  /// Whether the model loads with the GPU reading photos.
+  bool gpuLoads = true;
 
   /// Null when the GPU cannot run the part that reads photos.
   (String, Duration)? onGpu = (copyCodes.join('\n'), Duration.zero);
@@ -61,6 +65,12 @@ class _Engine extends NativeBridge with FakeReplies {
 
   @override
   Future<DateTime?> lastLowMemoryKill() async => null;
+
+  /// How the run of the app before this one came to its end.
+  bool closed = true;
+
+  @override
+  Future<bool> closedCleanly(DateTime since) async => closed;
 
   @override
   Future<List<Map<String, Object?>>> listModelFiles() async => [
@@ -96,6 +106,9 @@ class _Engine extends NativeBridge with FakeReplies {
     required int contextSize,
   }) async {
     loads.add(backend);
+    if (backend == 'cpu_gpu_photos' && !gpuLoads) {
+      throw PlatformException(code: 'engine');
+    }
     return {
       'contextSize': contextSize,
       'loadMs': 1.0,
@@ -126,7 +139,7 @@ class _Engine extends NativeBridge with FakeReplies {
     expect(turns.single.images, hasLength(1));
     if (held case final h?) await h.future;
     final (answer, wait) = switch (loads.last) {
-      'cpu' => onCpu,
+      'cpu' => onCpu ?? (throw PlatformException(code: 'engine')),
       _ => onGpu ?? (throw PlatformException(code: 'engine')),
     };
     await Future<void>.delayed(wait);
@@ -255,6 +268,73 @@ void main() {
     native.onGpu = null;
     expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
     expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
+  });
+
+  test('a GPU that fails to load leaves a working model on the CPU', () async {
+    final (assistant, native, settings) = await _start();
+    native.gpuLoads = false;
+    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
+    expect((await assistant.prepare())!.$2, BackendOption.cpu);
+    expect(assistant.engine.status, EngineStatus.ready);
+  });
+
+  test('a picture the CPU cannot read leaves a working model and no '
+      'verdict', () async {
+    final (assistant, native, settings) = await _start();
+    native.onCpu = null;
+    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(settings.photoVerdicts, isEmpty);
+    expect(native.loads, everyElement('cpu'));
+    expect((await assistant.prepare())!.$2, BackendOption.cpu);
+    expect(assistant.engine.status, EngineStatus.ready);
+  });
+
+  group('a check that never ended', () {
+    Future<(Assistant, _Engine, SettingsStore)> restarted({
+      required bool closed,
+    }) async {
+      final (assistant, native, settings) = await _start();
+      native.closed = closed;
+      settings.photoVerdicts[_e2b.id] = PhotoVerdict(
+        modelId: _e2b.id,
+        fileSize: _e2b.sizeBytes,
+        runtimeVersion: '0.20.1',
+        systemBuild: 'build 1',
+        begunAt: DateTime(2026, 12, 27),
+      );
+      return (assistant, native, settings);
+    }
+
+    test('is on record before the first picture is read', () async {
+      final (assistant, native, settings) = await _start();
+      native.held = Completer();
+      assistant.warmUp();
+      await pumpEventQueue();
+      expect(settings.photoVerdicts[_e2b.id]!.onGpu, isNull);
+      native.held!.complete();
+    });
+
+    test('and took the app down is not run again', () async {
+      final (assistant, native, settings) = await restarted(closed: false);
+      expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+      expect(native.loads, ['cpu']);
+      expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
+    });
+
+    test('is not run by a reply that comes first either', () async {
+      final (assistant, native, _) = await restarted(closed: false);
+      expect((await assistant.prepare())!.$2, BackendOption.cpu);
+      expect(native.loads, ['cpu']);
+    });
+
+    test('because the app was closed runs again', () async {
+      final (assistant, native, settings) = await restarted(closed: true);
+      expect(
+        await _checked(assistant, native, settings, 'cpu_gpu_photos'),
+        'cpu_gpu_photos',
+      );
+    });
   });
 
   test('a phone whose GPU never ran the model is not asked', () async {

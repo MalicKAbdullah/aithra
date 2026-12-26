@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'calibration/calibration.dart';
@@ -208,7 +209,10 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
                 r.backendId == BackendOption.gpuFp32.id),
       );
 
-  /// What [PhotoCheck] found for [spec] while it still holds.
+  /// What [PhotoCheck] found for [spec] while it still holds. A check that
+  /// an earlier run of the app began and never ended is settled here: unless
+  /// that run was closed in an ordinary way, the check took it down, and the
+  /// GPU does not get another go.
   Future<PhotoVerdict?> _photoVerdict(ModelSpec spec) async {
     final verdict = settings.photoVerdicts[spec.id];
     if (verdict == null) return null;
@@ -217,7 +221,14 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
       runtimeVersion: await _runtimeVersion(spec),
       systemBuild: (await _deviceInfo())['systemBuild']! as String,
     );
-    return holds ? verdict : null;
+    if (!holds || _photos != null) return null;
+    if (verdict.onGpu != null) return verdict;
+    // The Ask sheet lives beside the app, whose check may be running now.
+    if (!tunes) return null;
+    if (await engine.native.closedCleanly(verdict.begunAt)) return null;
+    final settled = verdict.ended(onGpu: false);
+    await settings.putPhotoVerdict(settled);
+    return settled;
   }
 
   /// How [spec], tuned to run on [backend], is loaded: with its photos read
@@ -241,18 +252,25 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     final releases = engine.releases;
     final check = _photos = PhotoCheck(engine);
+    final begun = PhotoVerdict(
+      modelId: spec.id,
+      fileSize: models.sizeOf(spec),
+      runtimeVersion: await _runtimeVersion(spec),
+      systemBuild: (await _deviceInfo())['systemBuild']! as String,
+      begunAt: DateTime.now(),
+    );
     try {
+      await settings.putPhotoVerdict(begun);
       final onGpu = await check.gpuReadsBetter(spec, path);
-      if (onGpu == null || engine.releases != releases) return;
-      await settings.putPhotoVerdict(
-        PhotoVerdict(
-          modelId: spec.id,
-          fileSize: models.sizeOf(spec),
-          runtimeVersion: await _runtimeVersion(spec),
-          systemBuild: (await _deviceInfo())['systemBuild']! as String,
-          onGpu: onGpu,
-        ),
-      );
+      if (onGpu == null || engine.releases != releases) {
+        await settings.dropPhotoVerdict(spec.id);
+      } else {
+        await settings.putPhotoVerdict(begun.ended(onGpu: onGpu));
+      }
+    } on PlatformException {
+      // Not even the CPU read the picture, which says nothing about the GPU.
+      // The model loads as it was tuned, and a later start asks again.
+      await settings.dropPhotoVerdict(spec.id);
     } finally {
       _photos = null;
     }

@@ -89,7 +89,9 @@ A model that writes on the CPU may still have its photos read by the GPU
 and then the GPU read one picture of the codes. The GPU gets the job when it
 copies every digit twice and its first word comes sooner. The verdict holds for
 one model file, engine runtime and Android build, as a system update can
-replace the GPU driver. A reply stops the check.
+replace the GPU driver. A reply stops the check. That it began is stored before
+the first picture: when the app then goes down without an ordinary end
+(`closedCleanly`), the next start leaves photos on the CPU.
 
 A backend of reduced precision that was never asked for the codes counts as
 unproven and gives way to any exact one until the model is tuned again.

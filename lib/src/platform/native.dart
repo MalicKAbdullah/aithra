@@ -844,6 +844,14 @@ class NativeBridge {
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
+  /// Whether the run of the app that was at work at [since] was closed in an
+  /// ordinary way, not by a crash, a low-memory kill in use, or an end
+  /// Android has no record of.
+  Future<bool> closedCleanly(DateTime since) => _call<bool>(
+    'process.closedCleanly',
+    {'since': since.millisecondsSinceEpoch},
+  );
+
   /// Models folder and free space on shared storage.
   Future<Map<String, Object?>> storageInfo() => _map('storage.info');
 

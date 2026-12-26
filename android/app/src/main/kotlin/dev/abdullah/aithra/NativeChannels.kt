@@ -700,6 +700,7 @@ class NativeChannels(
             "device.runsLlama" -> result.success(CpuFeatures.runsLlama)
             "memory.budget" -> onIo(result) { ProcessMemory.budget(activity) }
             "memory.lastLowMemoryKill" -> onIo(result) { ProcessMemory.lastLowMemoryKill(activity) }
+            "process.closedCleanly" -> onIo(result) { ProcessMemory.closedCleanly(activity, call.argument<Number>("since")!!.toLong()) }
 
             "crash.read" -> result.success(CrashLog.read(activity))
             "crash.record" -> onIo(result) {
