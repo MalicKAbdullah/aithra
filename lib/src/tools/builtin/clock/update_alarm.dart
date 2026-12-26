@@ -25,20 +25,29 @@ class UpdateAlarm extends Tool {
       'which': stringProp('The alarm now: its HH:MM time or its name.'),
       'time': timeProp('The new time.'),
       'label': stringProp('A new name.'),
-      'days': stringListProp(
-        'Weekdays it repeats on; leave out to keep them.',
-        options: weekdays,
-      ),
+      ...alarmDays,
     },
     required: ['which', 'time'],
   );
 
   @override
-  String summary(Map<String, Object?> a) => '${a['which']} → ${a['time']}';
+  String summary(Map<String, Object?> a) => '${a['which']} → ${alarmText(a)}';
 
   @override
-  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) =>
-      settleAlarm(env, args);
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
+    final settled = await settleAlarm(env, args);
+    if (settled is! Resolved) return settled;
+    final a = settled.args;
+    if (a['days'] == null && a['day'] == null && a['date'] == null) {
+      // The days it repeats on carry over unless changed.
+      if (await ledgerAlarms(env, a['which']! as String) case [
+        {'days': final List days},
+      ]) {
+        return Resolved({...a, 'days': days});
+      }
+    }
+    return settleRing(a, env.now());
+  }
 
   @override
   Future<ToolResult> run(
@@ -46,14 +55,16 @@ class UpdateAlarm extends Tool {
     Map<String, Object?> a,
     RunContext context,
   ) async {
+    if (ringPassed(a, env.now()) case final passed?) return passed;
     final which = a['which']! as String;
-    // What Aithra knows of the old alarm carries over unless changed.
+    // The old alarm's name carries over unless changed.
     final known = await ledgerAlarms(env, which);
     final old = known.length == 1 ? known.single : null;
     final next = {
       'time': a['time'],
       'label': a['label'] ?? old?['label'],
-      'days': a['days'] ?? old?['days'],
+      'days': a['days'],
+      'rings': a['rings'],
     };
     final dismissed = await env.startIntent(dismissAlarmIntent(which));
     if (launchFailed(dismissed) case final failed?) return failed;

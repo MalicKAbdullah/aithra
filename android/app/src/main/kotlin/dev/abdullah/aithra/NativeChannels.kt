@@ -330,6 +330,7 @@ class NativeChannels(
                     keepContext = call.argument<Boolean>("keepContext")!!,
                     holdOpening = call.argument<Boolean>("holdOpening") == true,
                     tools = call.argument<String>("tools"),
+                    pieces = call.argument<List<String>>("pieces").orEmpty(),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {
@@ -699,6 +700,7 @@ class NativeChannels(
             "device.runsLlama" -> result.success(CpuFeatures.runsLlama)
             "memory.budget" -> onIo(result) { ProcessMemory.budget(activity) }
             "memory.lastLowMemoryKill" -> onIo(result) { ProcessMemory.lastLowMemoryKill(activity) }
+            "process.closedCleanly" -> onIo(result) { ProcessMemory.closedCleanly(activity, call.argument<Number>("since")!!.toLong()) }
 
             "crash.read" -> result.success(CrashLog.read(activity))
             "crash.record" -> onIo(result) {

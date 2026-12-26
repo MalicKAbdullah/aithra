@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../calibration/calibration.dart';
 import '../calibration/context_cost.dart';
+import '../calibration/photo_check.dart';
 import '../tools/modes.dart';
 import 'prompt_shortcut.dart';
 import 'vault.dart';
@@ -99,6 +100,9 @@ class SettingsStore extends ChangeNotifier {
   /// What context costs each model (by id) on this phone, measured.
   final Map<String, ContextCost> contextCosts = {};
 
+  /// Whether the GPU reads photos for each model (by id) on this phone.
+  final Map<String, PhotoVerdict> photoVerdicts = {};
+
   /// Highest prompt tokens per UTF-8 byte each model (by id) has shown in a
   /// chat, for runtimes without a tokenizer. Stored under
   /// [_tokensPerByteKey]: only ratios measured on prompts made entirely of
@@ -157,6 +161,10 @@ class SettingsStore extends ChangeNotifier {
       final cost = ContextCost.fromJson(stored);
       contextCosts[cost.modelId] = cost;
     }
+    for (final v in (j['photoVerdicts'] as List? ?? const [])) {
+      final verdict = PhotoVerdict.fromJson(Map.from(v as Map));
+      photoVerdicts[verdict.modelId] = verdict;
+    }
     for (final e in (j[_tokensPerByteKey] as Map? ?? const {}).entries) {
       tokensPerByte[e.key as String] = (e.value as num).toDouble();
     }
@@ -189,6 +197,7 @@ class SettingsStore extends ChangeNotifier {
       'promptShortcuts': [for (final p in promptShortcuts) p.toJson()],
       'calibrations': [for (final c in calibrations.values) c.toJson()],
       'contextCosts': [for (final c in contextCosts.values) c.toJson()],
+      'photoVerdicts': [for (final v in photoVerdicts.values) v.toJson()],
       _tokensPerByteKey: tokensPerByte,
     });
   }
@@ -205,6 +214,16 @@ class SettingsStore extends ChangeNotifier {
 
   Future<void> putContextCost(ContextCost c) {
     contextCosts[c.modelId] = c;
+    return _save();
+  }
+
+  Future<void> putPhotoVerdict(PhotoVerdict v) {
+    photoVerdicts[v.modelId] = v;
+    return _save();
+  }
+
+  Future<void> dropPhotoVerdict(String modelId) {
+    photoVerdicts.remove(modelId);
     return _save();
   }
 

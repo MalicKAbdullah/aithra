@@ -1,5 +1,6 @@
 // Each built-in tool against a fake phone: what its schema takes, what it
 // asks of Android, and the card it ends with.
+import 'package:aithra/src/tools/builtin/clock/set_alarm.dart';
 import 'package:aithra/src/tools/modes.dart';
 import 'package:aithra/src/tools/tool.dart';
 import 'package:aithra/src/tools/schema.dart';
@@ -92,6 +93,140 @@ void main() {
       expect(run.outcome!.headline, 'Alarm moved in Clock');
     });
 
+    // The fake phone's clock: Saturday 14 March 2026, 09:30.
+    test('an alarm for tomorrow rings once, and its card names the '
+        'day', () async {
+      final env = FakeEnv();
+      final run = await act(env, 'set_alarm', {
+        'day': 'tomorrow',
+        'time': '06:45',
+        'label': 'swim',
+      });
+      expect(extras(env), isNot(contains('${_x}DAYS')));
+      expect(run.outcome!.detail, 'Sun 15 Mar, 06:45, swim');
+    });
+
+    test('a refused day is named on the card', () async {
+      final run = await ToolRunner(
+        r,
+        FakeEnv(),
+      ).propose('set_alarm', {'day': 'wed', 'time': '07:00'});
+      expect(
+        run.failure!.headline,
+        'Your clock app can’t set a one-time alarm for Wed 18 Mar',
+      );
+    });
+
+    test('tonight runs past midnight', () async {
+      for (final (time, rings) in [
+        ('23:00', 'Sat 14 Mar, 23:00'),
+        ('11:00', 'Sat 14 Mar, 23:00'),
+        ('12:00', 'Sun 15 Mar, 00:00'),
+        ('01:00', 'Sun 15 Mar, 01:00'),
+      ]) {
+        final run = await act(FakeEnv(), 'set_alarm', {
+          'day': 'tonight',
+          'time': time,
+        });
+        expect(run.outcome!.detail, rings);
+      }
+    });
+
+    test('an alarm without a day says which day it rings', () async {
+      final run = await act(FakeEnv(), 'set_alarm', {'time': '18:30'});
+      expect(run.outcome!.detail, 'Sat 14 Mar, 18:30');
+    });
+
+    test('an alarm that repeats says so first', () async {
+      final env = FakeEnv();
+      final run = await act(env, 'set_alarm', {
+        'time': '09:00',
+        'days': ['sat'],
+      });
+      expect(extras(env)['${_x}DAYS'], [7]);
+      expect(run.outcome!.detail, 'Every Sat, 09:00');
+    });
+
+    test('a day the clock app cannot set once is refused, never moved or '
+        'repeated', () async {
+      for (final args in [
+        // Friday's next 07:00 is not the next 07:00.
+        {'day': 'fri', 'time': '07:00'},
+        // Tomorrow's 18:30 comes after today's.
+        {'day': 'tomorrow', 'time': '18:30'},
+        // Passed.
+        {'day': 'today', 'time': '06:00'},
+        {'date': '04-02', 'time': '06:00'},
+        {'day': 'tonight', 'time': '15:00'},
+      ]) {
+        final env = FakeEnv();
+        final run = await ToolRunner(r, env).propose('set_alarm', args);
+        // The card says so, and the model is not asked to: it may claim the
+        // alarm is set.
+        expect(run.state, RunState.rejected, reason: '$args');
+        expect(run.failure, isNotNull, reason: '$args');
+        expect(ToolRunner.goesOn([run], const []), isFalse);
+        expect(env.intents, isEmpty, reason: '$args');
+        expect(run.result, contains('No alarm was set'), reason: '$args');
+      }
+    });
+
+    test('a time changed on the card finds its own day', () async {
+      final runner = ToolRunner(r, FakeEnv());
+      final run = await runner.propose('set_alarm', {'time': '06:45'});
+      expect(run.summary, 'Sun 15 Mar, 06:45');
+      final edited = await runner.edit(run, {
+        ...run.arguments! as Map<String, Object?>,
+        'time': '18:30',
+      });
+      expect(edited.run!.summary, 'Sat 14 Mar, 18:30');
+    });
+
+    test('one day and repeat days together are asked about', () async {
+      final env = FakeEnv();
+      final run = await ToolRunner(r, env).propose('set_alarm', {
+        'day': 'tomorrow',
+        'time': '06:45',
+        'days': ['sat'],
+      });
+      expect(run.state, isNot(RunState.pending));
+      expect(env.intents, isEmpty);
+    });
+
+    test('an alarm whose card waited past its time is not set for the next '
+        'day', () async {
+      final env = FakeEnv();
+      final settled = await const SetAlarm().resolve(env, {'time': '09:31'});
+      env.time = env.time.add(const Duration(hours: 1));
+      final result = await const SetAlarm().run(
+        env,
+        (settled as Resolved).args,
+        context(),
+      );
+      expect(result.failure!.headline, 'That time has passed');
+      expect(env.intents, isEmpty);
+    });
+
+    test('moving a repeating alarm to one day sets it once', () async {
+      final env = FakeEnv()
+        ..replies = {
+          'ledger.list': _items([
+            {
+              'id': 'a1',
+              'time': '07:00',
+              'label': 'gym',
+              'days': ['mon'],
+            },
+          ]),
+        };
+      await act(env, 'update_alarm', {
+        'which': 'gym',
+        'time': '08:00',
+        'day': 'tomorrow',
+      });
+      expect(extras(env, 1), isNot(contains('${_x}DAYS')));
+    });
+
     test('cancel_alarm by name searches labels; a repeating one is only '
         'skipped once', () async {
       final env = FakeEnv()
@@ -120,7 +255,7 @@ void main() {
         };
       final run = await act(env, 'list_alarms', {});
       expect(run.outcome!.kind, OutcomeKind.read);
-      expect(run.result, contains('07:00 · gym'));
+      expect(run.result, contains('07:00, gym'));
       expect(run.result, contains('not visible'));
     });
 

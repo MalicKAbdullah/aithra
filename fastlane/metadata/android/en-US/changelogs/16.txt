@@ -1,0 +1,4 @@
+Photos may be read sooner: the GPU looks at them on phones where it proves exact and faster.
+Alarms for tomorrow, tonight or a named day ring once, on that day. Before, they were often set to repeat every week.
+On some phones the GPU's half-precision mode could mix up digits. It must now copy long numbers exactly. If your phone was using it, answers may come more slowly.
+A message sent while Aithra measures memory no longer waits for it to finish.

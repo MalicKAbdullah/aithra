@@ -3,9 +3,12 @@
 // It imports nothing from the app, so the same phone serves every version.
 import 'dart:convert';
 
-/// Requests are dated against this moment (Tuesday 8 December 2026,
-/// 09:00), so their dates can be checked.
-final DateTime evalNow = DateTime(2026, 12, 8, 9);
+/// The usual moment of a request, Tuesday 8 December 2026, 09:00: with a fixed
+/// one its dates can be checked.
+final DateTime evalMorning = DateTime(2026, 12, 8, 9);
+
+/// The moment of the request being asked now.
+DateTime evalNow = evalMorning;
 
 /// Milliseconds of a local time on the eval's calendar.
 int at(int month, int day, int hour, [int minute = 0]) =>

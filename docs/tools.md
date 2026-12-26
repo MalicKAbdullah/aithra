@@ -165,6 +165,10 @@ with several matches, wait on the user's choice.
   an encrypted ledger of those it set itself (`ActionLedger.kt`, its own
   Keystore key) and says its lists cover only those; `list_alarms` also
   reads the next alarm on the phone (`AlarmManager.getNextAlarmClock`).
+- `SET_ALARM` takes no date: a one-time alarm rings the next time its hour
+  comes round. The model names the day (`today`, `tonight`, `tomorrow`, a
+  weekday or a date), `settleRing` works out when the alarm would ring, and
+  refuses a day that is not that one. The card shows the day it rings.
 - No intent edits an alarm: `update_alarm` turns the old one off
   (`DISMISS_ALARM`, by time or label) and sets the new one, on one card. On
   a repeating alarm `DISMISS_ALARM` skips only the next ring.

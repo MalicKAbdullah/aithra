@@ -78,31 +78,135 @@ String lengthText(int s) => [
   if (s % 60 > 0) '${s % 60} s',
 ].join(' ');
 
-/// "Mon–Fri", "every Sat, Sun".
+/// "Mon–Fri", "Every Sat, Sun".
 String daysText(List<Object?> days) {
   final set = days.toSet();
-  if (set.length == 7) return 'every day';
+  if (set.length == 7) return 'Every day';
   if (set.length == 5 && !set.contains('sat') && !set.contains('sun')) {
     return 'Mon–Fri';
   }
-  return 'every ${[for (final d in weekdays)
+  return 'Every ${[for (final d in weekdays)
     if (set.contains(d)) '${d[0].toUpperCase()}${d.substring(1)}'].join(', ')}';
 }
 
-/// An alarm as cards and the model read it: "07:00 · gym · Mon–Fri".
+/// An alarm as cards and the model read it: "Sun 27 Dec, 07:00, gym",
+/// "Mon–Fri, 07:00, gym". The day comes first, as the part most easily
+/// wrong.
 String alarmText(Map<String, Object?> a) => [
+  if (a['days'] case final List days) daysText(days),
+  if (a['rings'] case final String day) cardDay(localDate(day)!),
   '${a['time']}',
   if (a['label'] case final String label) label,
-  if (a['days'] case final List days) daysText(days),
-].join(' · ');
+].join(', ');
+
+/// The days an alarm can be given: those it repeats on, or the one it rings
+/// on. Without the second, the model puts "tomorrow" in the first; without
+/// "tonight", it passes on eleven tonight as eleven today, in the morning.
+final Map<String, Map<String, Object?>> alarmDays = {
+  'days': stringListProp(
+    'If it repeats, like every Saturday or on weekdays: its weekdays.',
+    options: weekdays,
+  ),
+  for (final MapEntry(:key, :value) in dayProps(
+    'If it rings once: the day.',
+  ).entries)
+    key: key == 'day' ? {...value, 'enum': _alarmDayWords} : value,
+  'rings': {'type': 'string', 'format': 'date', settledKey: true},
+};
+
+const _tonight = 'tonight';
+
+/// The words of an alarm's `day`. Weekdays are spelled as in `days`: with two
+/// spellings the model mixes them, and the call is refused.
+const _alarmDayWords = ['today', _tonight, 'tomorrow', ...weekdays];
+
+/// The one of [dayWords] that [word], of [_alarmDayWords], means.
+String _dayWord(String word) => dayWords.firstWhere((d) => d.startsWith(word));
+
+/// [time], said of tonight, on the 24-hour clock: tonight is from five in the
+/// evening to six in the morning, so eleven is 23:00 and twelve is 00:00.
+/// Null when no reading of it is at night.
+String? _tonightTime(String time) {
+  final (h, m) = timeOfDay(time)!;
+  final hour = switch (h) {
+    < 6 || >= 17 => h,
+    <= 12 => (h + 12) % 24,
+    _ => null,
+  };
+  return hour == null ? null : '${two(hour)}:${two(m)}';
+}
+
+/// Settles `rings`, the day the alarm in [args] rings unless it repeats. Kept
+/// apart from the day the user named, so that a time changed on the card finds
+/// its own day. SET_ALARM takes no date: an alarm that does not repeat rings
+/// the next time its hour comes round, so any other day cannot be set.
+Resolution settleRing(Map<String, Object?> args, DateTime now) {
+  final word = args['date'] == null ? args['day'] as String? : null;
+  final tonight = word == _tonight;
+  final named = tonight
+      ? null
+      : dayIn({
+          'date': ?args['date'],
+          if (word != null) 'day': _dayWord(word),
+        }, now);
+  if (args['days'] != null) {
+    return named == null && !tonight
+        ? Resolved({...args}..remove('rings'))
+        : const Unresolved(
+            'Give the day it rings or the weekdays it repeats on, not both.',
+          );
+  }
+  final said = args['time']! as String;
+  final time = tonight ? _tonightTime(said) : said;
+  final next = time == null ? null : nextRing(now, timeOfDay(time)!);
+  final morning = DateTime(now.year, now.month, now.day + 1, 6);
+  if (next == null || (tonight && !next.isBefore(morning))) {
+    return Unresolved(
+      'No alarm was set: $said is not tonight.',
+      failure: const Failure('That time isn’t tonight'),
+    );
+  }
+  if (named != null && isoDay(named) != isoDay(next)) {
+    return Unresolved(
+      'No alarm was set. A one-time alarm can only be set for the next $time, '
+      'which is ${cardDay(next)}, not ${cardDay(named)}.',
+      failure: Failure(
+        momentOf(isoDay(named), time).isBefore(now)
+            ? 'That time has passed'
+            : 'Your clock app can’t set a one-time alarm for '
+                  '${cardDay(named)}',
+      ),
+    );
+  }
+  return Resolved({
+    ...withDay(args, tonight ? next : named),
+    'time': time,
+    'rings': isoDay(next),
+  });
+}
+
+/// Why the alarm in [a] can no longer be set: its time passed while its card
+/// waited, so it would ring a day later than the card says.
+ToolResult? ringPassed(Map<String, Object?> a, DateTime now) {
+  if (a['rings'] == null) return null;
+  final next = nextRing(now, timeOfDay(a['time']! as String)!);
+  if (isoDay(next) == a['rings']) return null;
+  return ToolResult.failed(
+    'No alarm was set: ${alarmText(a)} has passed.',
+    const Failure('That time has passed'),
+  );
+}
 
 /// The next moment a one-time alarm at [time] rings after [now].
 DateTime nextRing(DateTime now, (int, int) time) {
   final today = DateTime(now.year, now.month, now.day, time.$1, time.$2);
-  return today.isAfter(now) ? today : today.add(const Duration(days: 1));
+  return today.isAfter(now)
+      ? today
+      : DateTime(now.year, now.month, now.day + 1, time.$1, time.$2);
 }
 
-/// The SET_ALARM intent for [a] (time, label, days).
+/// The SET_ALARM intent for [a] (time, label, days). It carries no date: see
+/// [settleRing].
 Map<String, Object?> setAlarmIntent(Map<String, Object?> a) {
   final (h, m) = timeOfDay(a['time']! as String)!;
   return {
@@ -125,6 +229,7 @@ Map<String, Object?> alarmEntry(Map<String, Object?> a, DateTime now) => {
   'time': a['time'],
   'label': ?a['label'],
   'days': ?a['days'],
+  'rings': ?a['rings'],
   if (a['days'] == null)
     'expires': nextRing(
       now,

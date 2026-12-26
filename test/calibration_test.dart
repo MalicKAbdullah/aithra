@@ -2,6 +2,7 @@ import 'package:aithra/src/calibration/calibration.dart';
 import 'package:aithra/src/calibration/correctness.dart';
 import 'package:aithra/src/calibration/report.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:aithra/src/engine/engine_service.dart';
 import 'package:aithra/src/engine/run_metrics.dart';
@@ -18,12 +19,14 @@ BackendResult result(
   double? decodeTps,
   String? error,
   String? lengthAnswer = '1874',
+  String? copied,
 }) => BackendResult(
   backendId: id,
   loadMs: 3200,
   loadPeakRssMb: 1900,
   answers: answers,
   lengthAnswer: error == null ? lengthAnswer : null,
+  copied: copied,
   error: error,
   speed: decodeTps == null
       ? null
@@ -84,6 +87,9 @@ class CancellingEngine extends NativeBridge with FakeReplies {
     'cancelled': cancelled,
     'stopped': false,
     'promptTokens': 10,
+    'prefillMs': 1.0,
+    'decodeTokens': 1,
+    'decodeMs': 1.0,
   };
 
   @override
@@ -149,6 +155,9 @@ class LeavingEngine extends NativeBridge with FakeReplies {
       'unreadableCalls': const <Object?>[],
       'cancelled': false,
       'promptTokens': 10,
+      'prefillMs': 1.0,
+      'decodeTokens': 1,
+      'decodeMs': 1.0,
     };
   }
 
@@ -187,6 +196,31 @@ void main() {
       expect(lengthProbe.passes('18744'), isFalse);
     });
 
+    test('the codes stand once each, from the start of the prompt to its '
+        'end', () {
+      final prompt = copyPrompt(tokens: 6000, tokensPerByte: 0.22);
+      final at = [for (final c in copyCodes) prompt.indexOf(c)];
+      for (final (i, code) in copyCodes.indexed) {
+        expect(code.allMatches(prompt), hasLength(1));
+        if (i > 0) expect(at[i], greaterThan(at[i - 1]));
+      }
+      final longest = speedPassage.length + 60;
+      expect(at.first, lessThan(longest));
+      expect(prompt.length - at.last, lessThan(longest * 2));
+      expect(utf8.encode(prompt).length * 0.22, closeTo(6000, 500));
+    });
+
+    test('codes are copied only when every digit of each is right', () {
+      expect(copiedExactly(copyCodes.join('\n')), isTrue);
+      expect(copiedExactly('1: ${copyCodes.join(', ')}.'), isTrue);
+      expect(copiedExactly(copyCodes.skip(1).join('\n')), isFalse);
+      expect(
+        copiedExactly('28034064\n${copyCodes.skip(1).join('\n')}'),
+        isFalse,
+      );
+      expect(copiedExactly('175175\n6\n9\n2'), isFalse);
+    });
+
     test('reject wrong or garbled answers', () {
       expect(probes[0].passes('142'), isFalse);
       expect(probes[0].passes('4 2'), isFalse);
@@ -196,6 +230,25 @@ void main() {
   });
 
   group('pickBackend', () {
+    test('the whole reply counts, not writing alone', () {
+      BackendResult ran(String id, double prefillMs, double decodeMs) =>
+          BackendResult(
+            backendId: id,
+            answers: right,
+            lengthAnswer: '1874',
+            speed: RunMetrics(
+              promptTokens: 500,
+              prefillMs: prefillMs,
+              decodeTokens: 128,
+              decodeMs: decodeMs,
+            ),
+          );
+      expect(
+        pickBackend([ran('cpu', 5000, 7000), ran('gpu_fp32', 1500, 9000)]),
+        'gpu_fp32',
+      );
+    });
+
     test('fastest correct backend wins', () {
       expect(
         pickBackend([
@@ -221,28 +274,12 @@ void main() {
         'a correct one', () {
       expect(
         pickBackend([
-          result('gpu', right, decodeTps: 14, lengthAnswer: '1310'),
+          result('gpu', right, decodeTps: 14, copied: '28034063\n86397'),
           result('gpu_fp32', right, decodeTps: 9),
           result('cpu', right, decodeTps: 6),
         ]),
         'gpu_fp32',
       );
-    });
-
-    test('a wrong answer at a larger size picks the backend again', () {
-      final c = Calibration(
-        modelId: 'gemma4-e2b',
-        fileSize: 10,
-        results: [
-          result('gpu', right, decodeTps: 14),
-          result('cpu', right, decodeTps: 6),
-        ],
-        chosenBackend: 'gpu',
-        finishedAt: DateTime(2026, 12, 9),
-      );
-      final again = c.withLengthAnswer('gpu', 'You reveling 2-19-09');
-      expect(again.chosenBackend, 'cpu');
-      expect(again.results.first.allCorrect, isFalse);
     });
 
     test('failed loads are never chosen', () {
@@ -256,12 +293,46 @@ void main() {
     });
   });
 
+  group('a calibration from before the codes', () {
+    Map<String, Object?> stored(String chosen, Map<String, double> speeds) => {
+      'modelId': 'gemma4-e2b',
+      'fileSize': 10,
+      'chosen': chosen,
+      'finishedAt': 0,
+      'results': [
+        for (final MapEntry(:key, :value) in speeds.entries)
+          result(key, right, decodeTps: value).toJson()..remove('copied'),
+      ],
+    };
+
+    test('does not keep a chat on reduced precision', () {
+      final c = Calibration.fromJson(
+        stored('gpu', {'gpu': 20, 'gpu_fp32': 13, 'cpu': 9}),
+      );
+      expect(c.chosenBackend, 'gpu_fp32');
+      expect(c.chosenExactness, Exactness.exact);
+    });
+
+    test('leaves full precision as it is', () {
+      final c = Calibration.fromJson(
+        stored('cpu', {'gpu': 15.3, 'gpu_fp32': 13.3, 'cpu': 19}),
+      );
+      expect(c.chosenBackend, 'cpu');
+    });
+
+    test('keeps a model running that has no exact backend', () {
+      final c = Calibration.fromJson(stored('npu', {'npu': 20}));
+      expect(c.chosenBackend, 'npu');
+      expect(c.chosenExactness, Exactness.unproven);
+    });
+  });
+
   test('calibration round-trips through JSON', () {
     final c = Calibration(
       modelId: 'gemma4-e2b',
       fileSize: 10,
       results: [
-        result('gpu', right, decodeTps: 12),
+        result('gpu', right, decodeTps: 12, copied: copyCodes.join('\n')),
         result('cpu', const [], error: 'x'),
       ],
       chosenBackend: 'gpu',
@@ -269,7 +340,7 @@ void main() {
     );
     final back = Calibration.fromJson(c.toJson());
     expect(back.chosenBackend, 'gpu');
-    expect(back.chosenIsCorrect, isTrue);
+    expect(back.chosenExactness, Exactness.exact);
     expect(back.results[0].speed!.decodeTps, closeTo(12, 0.001));
     expect(back.results[1].error, 'x');
   });
@@ -320,7 +391,7 @@ void main() {
     expect(
       report,
       contains(
-        '| Gemma 4 E2B | GPU | 3.20 | 1.10 | 500.0 (500) | 14.0 (128) | 2100 | ✗ 2/4 |  |',
+        '| Gemma 4 E2B | GPU | 3.20 | 1.10 | 500.0 (500) | 14.0 (128) | 2100 | ✗ 1/4 |  |',
       ),
     );
     expect(
@@ -342,7 +413,6 @@ void main() {
         catalog.first,
         '/m',
         1,
-        tokensPerByte: 0.3,
         onProgress: (_, _, _) {},
       );
       expect(result, isNull);
@@ -354,7 +424,7 @@ void main() {
       final spec = catalog.first;
       final run = CalibrationRunner(
         EngineService(engine),
-      ).run(spec, '/m', 1, tokensPerByte: 0.3, onProgress: (_, _, _) {});
+      ).run(spec, '/m', 1, onProgress: (_, _, _) {});
       await pumpEventQueue();
       expect(engine.loads, [spec.backends.first.nativeId]);
       engine.setVisible(true);
@@ -371,7 +441,7 @@ void main() {
       final spec = catalog.first;
       final result = await CalibrationRunner(
         EngineService(engine),
-      ).run(spec, '/m', 1, tokensPerByte: 0.3, onProgress: (_, _, _) {});
+      ).run(spec, '/m', 1, onProgress: (_, _, _) {});
       expect(result!.results, hasLength(spec.backends.length));
     });
   });

@@ -179,6 +179,7 @@ Job _toolJob(EvalCase c) => Job(
   _category(c),
   '${c.tool} ${c.id}',
   (rig) async {
+    evalNow = c.now ?? evalMorning;
     await rig.start();
     for (final t in c.history) {
       await rig.send(t.user);

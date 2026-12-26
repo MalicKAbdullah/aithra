@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'package:aithra/src/assistant.dart';
 import 'package:aithra/src/calibration/calibration.dart';
 import 'package:aithra/src/calibration/context_cost.dart';
+import 'package:aithra/src/calibration/correctness.dart';
+import 'package:aithra/src/chat/context_builder.dart';
 import 'package:aithra/src/data/settings_store.dart';
 import 'package:aithra/src/data/vault.dart';
 import 'package:aithra/src/engine/engine_service.dart';
+import 'package:aithra/src/engine/run_metrics.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
@@ -29,17 +32,17 @@ class _MemVault extends Vault {
 
 ModelSpec get _e2b => catalog.firstWhere((m) => m.id == 'gemma4-e2b');
 
-/// An engine whose context probes end only when the test says so, with the
-/// answer it gives, and that records every load's context.
+/// An engine whose measurements end only when the test says so, and that
+/// records every load.
 class _Engine extends NativeBridge with FakeReplies {
-  _Engine() : this._(StreamController<Object?>.broadcast(sync: true));
-
-  _Engine._(this._events)
-    : super(channel: const MethodChannel('fake'), events: _events.stream);
-
-  final StreamController<Object?> _events;
+  _Engine()
+    : super(channel: const MethodChannel('fake'), events: const Stream.empty());
 
   final List<int> loads = [];
+  final List<String> backends = [];
+
+  /// The pieces of every measurement asked for.
+  final List<List<String>> asked = [];
   final List<String> embedderHolds = [];
 
   /// Whether the embedding model is on the phone.
@@ -109,6 +112,7 @@ class _Engine extends NativeBridge with FakeReplies {
     required int contextSize,
   }) async {
     loads.add(contextSize);
+    backends.add(backend);
     return {
       'contextSize': contextSize,
       'loadMs': 1.0,
@@ -122,37 +126,26 @@ class _Engine extends NativeBridge with FakeReplies {
   Future<void> unload() async {}
 
   @override
-  Future<Map<String, Object?>> generate({
+  Future<Map<String, Object?>> measure({
     required int requestId,
-    required List<EngineTurn> turns,
-    required int? maxTokens,
-    required double temperature,
-    required int topK,
-    required double topP,
+    required List<String> pieces,
+    required int maxTokens,
     required bool ignoreEos,
-    bool keepContext = false,
-    bool background = false,
-    bool thinking = false,
-    bool holdOpening = false,
-    String? tools,
   }) {
+    asked.add(pieces);
     final done = Completer<Map<String, Object?>>();
     probes.add((requestId, done));
     return done.future;
   }
 
-  /// Ends the oldest running probe with [answer].
-  void finishProbe([String answer = '1874']) {
-    final (id, done) = probes.removeAt(0);
-    _events.add({'type': 'token', 'requestId': id, 'text': answer});
-    done.complete({
-      'toolCalls': const <Object?>[],
-      'unreadableCalls': const <Object?>[],
-      'cancelled': false,
-      'stopped': false,
-      'peakOwnedMb': 1100.0,
-    });
-  }
+  /// Ends the oldest running probe.
+  void finishProbe() => probes.removeAt(0).$2.complete({
+    'toolCalls': const <Object?>[],
+    'unreadableCalls': const <Object?>[],
+    'cancelled': false,
+    'stopped': false,
+    'peakOwnedMb': 1100.0,
+  });
 
   @override
   Future<void> cancel(int requestId) async {
@@ -166,6 +159,24 @@ class _Engine extends NativeBridge with FakeReplies {
     });
   }
 }
+
+/// A backend that passed what 0.10.0 asked, writing 128 tokens in [decodeMs].
+BackendResult _tried(String id, {required double decodeMs, String? copied}) =>
+    BackendResult(
+      backendId: id,
+      answers: const ['42', 'Paris', '72'],
+      lengthAnswer: '1874',
+      copied: copied,
+      speed: RunMetrics(
+        promptTokens: (utf8.encode(speedPrompt).length * _ratio).round(),
+        prefillMs: 2000,
+        decodeTokens: 128,
+        decodeMs: decodeMs,
+      ),
+    );
+
+/// Tokens a byte of the speed run's text.
+const _ratio = 0.2;
 
 Future<void> _settle() async {
   for (var i = 0; i < 20; i++) {
@@ -184,7 +195,7 @@ Future<(Assistant, _Engine, SettingsStore)> _start({
       fileSize: _e2b.sizeBytes,
       chosenBackend: 'cpu',
       finishedAt: DateTime(2026),
-      results: const [],
+      results: [_tried('cpu', decodeMs: 8000)],
     );
   final models = ModelManager(native, runsLlama: true);
   await models.refresh();
@@ -225,13 +236,11 @@ void main() {
     },
   );
 
-  test('warm-up measures, checks the answer at the chosen size and keeps '
-      'it loaded', () async {
+  test('warm-up measures and loads the size it finds', () async {
     final (assistant, native, settings) = await _start();
     assistant.warmUp();
     await _settle();
-    native.finishProbe();
-    await _settle();
+    expect(assistant.calibrating!.givesWay, isTrue);
     native.finishProbe();
     await _settle();
     native.finishProbe();
@@ -239,39 +248,69 @@ void main() {
     final cost = settings.contextCosts[_e2b.id]!;
     expect(cost.runtimeVersion, '0.19.1');
     final chosen = cost.contextTokens(limit: 32768);
-    // The size checked stays loaded for the first reply.
-    expect(native.loads.last, chosen);
+    expect(native.loads, [4096, cost.highTokens, chosen]);
+    expect(chosen, greaterThan(4096));
     expect(native.probes, isEmpty);
   });
 
-  test('a backend that answers wrongly at the chosen size is not used: '
-      'another is picked and measured', () async {
+  test('a measurement reads a full prompt in pieces a reply can wait for, '
+      'however dense the chats before it were', () async {
     final (assistant, native, settings) = await _start();
-    BackendResult tried(String id) => BackendResult(
-      backendId: id,
-      answers: const ['42', 'Paris', '72'],
-      lengthAnswer: '1874',
-    );
-    settings.calibrations[_e2b.id] = Calibration(
-      modelId: _e2b.id,
-      fileSize: _e2b.sizeBytes,
-      chosenBackend: 'gpu',
-      finishedAt: DateTime(2026),
-      results: [tried('gpu'), tried('cpu')],
-    );
+    await settings.putTokensPerByte(_e2b.id, 0.8);
     assistant.warmUp();
     await _settle();
-    native.finishProbe();
-    await _settle();
-    native.finishProbe();
-    await _settle();
-    native.finishProbe('You reveling 2-19-09');
-    await _settle();
-    expect(settings.contextCosts, isEmpty);
-    final calibration = settings.calibrations[_e2b.id]!;
-    expect(calibration.chosenBackend, 'cpu');
-    expect(assistant.backendFor(_e2b)!.id, calibration.chosenBackend);
-    expect(native.probes, hasLength(1));
+    final pieces = [
+      for (final piece in native.asked.single)
+        utf8.encode(piece).length * _ratio,
+    ];
+    expect(
+      pieces.reduce((a, b) => a + b),
+      closeTo(4096 - replyHeadroom(4096), 500),
+    );
+    expect(pieces, everyElement(lessThan(1024 + 500)));
+    expect(pieces.take(pieces.length - 1), everyElement(greaterThan(1024)));
+  });
+
+  group('a phone whose half-precision GPU replies soonest', () {
+    Future<(Assistant, _Engine)> started({String? copied}) async {
+      final (assistant, native, settings) = await _start();
+      settings.calibrations[_e2b.id] = Calibration.fromJson({
+        'modelId': _e2b.id,
+        'fileSize': _e2b.sizeBytes,
+        'chosen': 'gpu',
+        'finishedAt': 0,
+        'results': [
+          _tried('gpu', decodeMs: 6000, copied: copied).toJson(),
+          _tried('gpu_fp32', decodeMs: 10000).toJson(),
+          _tried('cpu', decodeMs: 8000).toJson(),
+        ],
+      });
+      settings.contextCosts[_e2b.id] = ContextCost.fromJson({
+        ..._cost(runtime: '0.19.1').toJson(),
+        'backend': 'gpu',
+      });
+      return (assistant, native);
+    }
+
+    test('replies on an exact backend while the GPU never copied the '
+        'codes', () async {
+      final (assistant, native) = await started();
+      expect((await assistant.prepare())!.$2.id, 'cpu');
+      assistant.warmUp();
+      await _settle();
+      expect(native.backends.toSet(), {'cpu'});
+    });
+
+    test('loads the GPU only with the context it copied them at', () async {
+      final (assistant, native) = await started(copied: copyCodes.join('\n'));
+      final (spec, backend) = (await assistant.prepare())!;
+      expect(backend.id, 'gpu');
+      expect(spec.contextTokens, 4096);
+      assistant.warmUp();
+      await _settle();
+      expect(native.asked, isEmpty);
+      expect(native.loads, [4096]);
+    });
   });
 
   test('a reply cancels a measurement in progress and keeps nothing', () async {

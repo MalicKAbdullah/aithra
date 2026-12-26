@@ -40,7 +40,7 @@ class SnoozeAlarm extends Tool {
     outcome: (app) => Outcome(
       OutcomeKind.handedOff,
       'Snooze sent${inApp(app)}',
-      detail: '${summary(a)} · Applies if an alarm is ringing',
+      detail: '${summary(a)}. Applies if an alarm is ringing',
       handler: app,
     ),
     model: (app) =>

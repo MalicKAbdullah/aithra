@@ -14,6 +14,45 @@ import 'correctness.dart';
 const int speedDecodeTokens = 128;
 const int probeMaxTokens = 24;
 
+/// Whether a backend's output can be trusted at the length chats send, best
+/// last.
+enum Exactness {
+  /// It answered a check wrongly.
+  wrong,
+
+  /// It computes with reduced precision and has not been asked to copy
+  /// [copyCodes].
+  unproven,
+
+  exact,
+}
+
+/// Tokens per byte of [speedPassage], from a finished run on [speedPrompt];
+/// both engines count the prompt of every run they finish. The check at length
+/// is sized with this and not with the highest ratio chats have shown, which
+/// would make it shorter than a chat and let a backend pass that fails there.
+double passageTokensPerByte(RunMetrics speed) =>
+    speed.promptTokens! / utf8.encode(speedPrompt).length;
+
+/// How long a whole reply takes: reading [speedPrompt], about 500 tokens, and
+/// writing [speedDecodeTokens], at the speeds of [run].
+double replyMs(RunMetrics run) =>
+    run.prefillMs! + run.decodeMs! / run.decodeTokens! * speedDecodeTokens;
+
+/// What a backend is asked at the length chats send, by its precision.
+class LengthCheck {
+  const LengthCheck._(this.prompt, this.maxTokens, this.passes);
+
+  factory LengthCheck.of(BackendOption backend) => backend.fullPrecision
+      ? LengthCheck._(lengthProbePrompt, probeMaxTokens, lengthProbe.passes)
+      : const LengthCheck._(copyPrompt, copyMaxTokens, copiedExactly);
+
+  final String Function({required int tokens, required double tokensPerByte})
+  prompt;
+  final int maxTokens;
+  final bool Function(String answer) passes;
+}
+
 /// The outcome of trying one backend for one model.
 class BackendResult {
   const BackendResult({
@@ -23,6 +62,7 @@ class BackendResult {
     this.speed,
     this.answers = const [],
     this.lengthAnswer,
+    this.copied,
     this.error,
   });
 
@@ -35,6 +75,7 @@ class BackendResult {
         : RunMetrics.fromMap(Map<String, Object?>.from(j['speed']! as Map)),
     answers: [for (final a in j['answers']! as List) a as String],
     lengthAnswer: j['lengthAnswer'] as String?,
+    copied: j['copied'] as String?,
     error: j['error'] as String?,
   );
 
@@ -47,34 +88,43 @@ class BackendResult {
   final List<String> answers;
 
   /// Raw reply to [lengthProbe], at the length chats send; null when the
-  /// backend did not load.
+  /// backend did not load or was asked for [copied] instead.
   final String? lengthAnswer;
+
+  /// Raw reply of a backend of reduced precision to [copyPrompt], at the
+  /// length chats send; null when it was not asked. Full precision is not
+  /// asked: a small model may be unable to copy the codes, which says
+  /// nothing about the backend.
+  final String? copied;
 
   final String? error;
 
-  /// Probes passed, [lengthProbe] among them.
+  BackendOption get _backend => BackendOption.byId(backendId);
+
+  /// Its reply to its [LengthCheck], or null when it made none.
+  String? get _atLength => _backend.fullPrecision ? lengthAnswer : copied;
+
+  /// Questions a backend is asked: [probes] and the one at length.
+  static int get checks => probes.length + 1;
+
+  /// Checks passed, of [checks].
   int get correct {
     var n = 0;
     for (var i = 0; i < answers.length && i < probes.length; i++) {
       if (probes[i].passes(answers[i])) n++;
     }
-    if (lengthAnswer case final a? when lengthProbe.passes(a)) n++;
+    if (_atLength case final a? when LengthCheck.of(_backend).passes(a)) n++;
     return n;
   }
 
-  bool get allCorrect => error == null && correct == probes.length + 1;
-
-  /// This result with [answer] as its reply to [lengthProbe], as the
-  /// context measurement got it at a size the model really loads with.
-  BackendResult withLengthAnswer(String answer) => BackendResult(
-    backendId: backendId,
-    loadMs: loadMs,
-    loadPeakRssMb: loadPeakRssMb,
-    speed: speed,
-    answers: answers,
-    lengthAnswer: answer,
-    error: error,
-  );
+  Exactness get exactness {
+    if (error != null) return Exactness.wrong;
+    if (correct == checks) return Exactness.exact;
+    final unasked = !_backend.fullPrecision && copied == null;
+    return unasked && correct == probes.length
+        ? Exactness.unproven
+        : Exactness.wrong;
+  }
 
   double? get peakRssMb {
     final values = [loadPeakRssMb, speed?.peakRssMb].whereType<double>();
@@ -88,6 +138,7 @@ class BackendResult {
     'speed': speed?.toJson(),
     'answers': answers,
     'lengthAnswer': lengthAnswer,
+    'copied': copied,
     'error': error,
   };
 }
@@ -102,16 +153,25 @@ class Calibration {
     required this.finishedAt,
   });
 
-  factory Calibration.fromJson(Map<String, Object?> j) => Calibration(
-    modelId: j['modelId']! as String,
-    fileSize: j['fileSize']! as int,
-    results: [
+  factory Calibration.fromJson(Map<String, Object?> j) {
+    final results = [
       for (final r in j['results']! as List)
         BackendResult.fromJson(Map<String, Object?>.from(r as Map)),
-    ],
-    chosenBackend: j['chosen'] as String?,
-    finishedAt: DateTime.fromMillisecondsSinceEpoch(j['finishedAt']! as int),
-  );
+    ];
+    final chosen = j['chosen'] as String?;
+    // A choice made before the backend had to copy codes is no proof that
+    // its output is exact, so it does not stand against one that is.
+    final unproven = results.any(
+      (r) => r.backendId == chosen && r.exactness == Exactness.unproven,
+    );
+    return Calibration(
+      modelId: j['modelId']! as String,
+      fileSize: j['fileSize']! as int,
+      results: results,
+      chosenBackend: unproven ? pickBackend(results) : chosen,
+      finishedAt: DateTime.fromMillisecondsSinceEpoch(j['finishedAt']! as int),
+    );
+  }
 
   final String modelId;
 
@@ -123,29 +183,9 @@ class Calibration {
   final String? chosenBackend;
   final DateTime finishedAt;
 
-  /// This calibration once [backendId] answered [lengthProbe] with
-  /// [answer] at a larger size, with the backend picked again from that.
-  Calibration withLengthAnswer(String backendId, String answer) =>
-      _with(backendId, (r) => r.withLengthAnswer(answer));
-
-  Calibration _with(
-    String backendId,
-    BackendResult Function(BackendResult) change,
-  ) {
-    final updated = [
-      for (final r in results) r.backendId == backendId ? change(r) : r,
-    ];
-    return Calibration(
-      modelId: modelId,
-      fileSize: fileSize,
-      results: updated,
-      chosenBackend: pickBackend(updated),
-      finishedAt: finishedAt,
-    );
-  }
-
-  bool get chosenIsCorrect =>
-      results.any((r) => r.backendId == chosenBackend && r.allCorrect);
+  /// How far the backend in use can be trusted; null when none loaded.
+  Exactness? get chosenExactness =>
+      results.where((r) => r.backendId == chosenBackend).firstOrNull?.exactness;
 
   Map<String, Object?> toJson() => {
     'modelId': modelId,
@@ -156,17 +196,19 @@ class Calibration {
   };
 }
 
-/// The fastest backend that answered every probe correctly, the one at the
-/// length chats send among them. When none did, the one with the most
-/// correct answers (ties: fastest), so the app still works and Settings →
+/// The backend that finished a whole reply soonest ([replyMs]) among those
+/// whose output is exact. When none is, an unproven one, and then the one
+/// with the most correct answers, so the app still works and Settings →
 /// Performance shows the warning. Null when nothing loaded.
 String? pickBackend(List<BackendResult> results) {
   final loaded = results.where((r) => r.error == null).toList();
   if (loaded.isEmpty) return null;
-  double speed(BackendResult r) => r.speed?.decodeTps ?? 0;
   loaded.sort((a, b) {
+    final byExactness = b.exactness.index.compareTo(a.exactness.index);
+    if (byExactness != 0) return byExactness;
     final byCorrect = b.correct.compareTo(a.correct);
-    return byCorrect != 0 ? byCorrect : speed(b).compareTo(speed(a));
+    if (byCorrect != 0) return byCorrect;
+    return replyMs(a.speed!).compareTo(replyMs(b.speed!));
   });
   return loaded.first.backendId;
 }
@@ -198,7 +240,6 @@ class CalibrationRunner {
     ModelSpec spec,
     String path,
     int fileSize, {
-    required double tokensPerByte,
     required CalibrationProgress onProgress,
   }) async {
     final results = <BackendResult>[];
@@ -214,13 +255,7 @@ class CalibrationRunner {
           final pauses = _engine.pauses;
           bool paused() => _engine.pauses != pauses && !_engine.replying;
           try {
-            final result = await _tryBackend(
-              spec,
-              path,
-              backend,
-              paused,
-              tokensPerByte,
-            );
+            final result = await _tryBackend(spec, path, backend, paused);
             if (_engine.releases != releases) return null;
             if (paused()) continue;
             results.add(result);
@@ -248,7 +283,6 @@ class CalibrationRunner {
     String path,
     BackendOption backend,
     bool Function() paused,
-    double tokensPerByte,
   ) async {
     LoadResult? load;
     // A load cannot be stopped; a pause during it is noticed before the
@@ -291,27 +325,24 @@ class CalibrationRunner {
       if (speedRun.cancelled) throw _Interrupted();
       // The longest prompt the app sends at the size the model loads with,
       // sized with the tokens per byte the speed run just measured.
-      final ratio = switch (speed.promptTokens) {
-        final tokens? => tokens / utf8.encode(speedPrompt).length,
-        null => tokensPerByte,
-      };
       final low = spec.contextTokens;
+      final atLength = LengthCheck.of(backend);
       final long = start(
         _engine.generate(
           [
             EngineTurn(
               'user',
-              lengthProbePrompt(
+              atLength.prompt(
                 tokens: low - replyHeadroom(low),
-                tokensPerByte: ratio,
+                tokensPerByte: passageTokensPerByte(speed),
               ),
             ),
           ],
-          maxTokens: probeMaxTokens,
+          maxTokens: atLength.maxTokens,
           temperature: 0,
         ),
       );
-      final lengthAnswer = await long.text.join();
+      final answer = await long.text.join();
       await long.done;
       if (long.cancelled) throw _Interrupted();
       return BackendResult(
@@ -320,7 +351,8 @@ class CalibrationRunner {
         loadPeakRssMb: load?.peakRssMb,
         speed: speed,
         answers: answers,
-        lengthAnswer: lengthAnswer,
+        lengthAnswer: backend.fullPrecision ? answer : null,
+        copied: backend.fullPrecision ? null : answer,
       );
     } on _Interrupted {
       rethrow;

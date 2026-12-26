@@ -89,6 +89,11 @@ data class GenerateRequest(
      * tools. Part of what a kept conversation was opened with.
      */
     val tools: String? = null,
+    /**
+     * The text of the only turn in parts, which the engine reads one after
+     * another and may be cancelled between; empty to read it in one go.
+     */
+    val pieces: List<String> = emptyList(),
 )
 
 /**

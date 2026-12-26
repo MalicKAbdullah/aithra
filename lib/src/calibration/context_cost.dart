@@ -57,9 +57,8 @@ class ContextCost {
   /// ProcessMemory.budget).
   final int budgetBytes;
 
-  /// The file's context limit when it was measured: the model's output was
-  /// checked at the context chosen under it, and a larger limit would
-  /// choose a size whose output nobody checked.
+  /// The file's context limit when it was measured, which no load with this
+  /// cost goes past.
   final int checkedLimit;
 
   /// What one more token of context costs; null when only one size could be
@@ -158,8 +157,13 @@ String probePrompt(
   String passage, {
   required int tokens,
   required double tokensPerByte,
-}) {
-  final line = '$passage\n';
-  final repeats = (tokens / tokensPerByte) ~/ utf8.encode(line).length;
-  return line * repeats;
-}
+}) =>
+    '$passage\n' *
+    probePassages(passage, tokens: tokens, tokensPerByte: tokensPerByte);
+
+/// How many lines of [passage] make about [tokens] tokens.
+int probePassages(
+  String passage, {
+  required int tokens,
+  required double tokensPerByte,
+}) => (tokens / tokensPerByte) ~/ utf8.encode('$passage\n').length;

@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Debug
+import android.os.Process
+import android.os.SystemClock
 import java.io.File
 
 /**
@@ -66,9 +68,45 @@ object ProcessMemory {
     fun lastLowMemoryKill(context: Context): Long? =
         context.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessExitReasons(context.packageName, 0, 0)
-            .filter {
-                it.reason == ApplicationExitInfo.REASON_LOW_MEMORY &&
-                    it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
-            }
+            .filter { it.reason == ApplicationExitInfo.REASON_LOW_MEMORY && inUse(it.importance) }
             .maxOfOrNull { it.timestamp }
+
+    /**
+     * Whether the app's main process, at work at [sinceMs] (epoch), was
+     * closed in an ordinary way: by the user, by an update, or by Android
+     * while it was not in use. False after a crash, a low-memory kill in use,
+     * or an end Android has no record of, such as the phone going down.
+     *
+     * A process that was already up at [sinceMs] is that same process: the
+     * app was swiped away and opened again, and nothing took it down.
+     */
+    fun closedCleanly(context: Context, sinceMs: Long): Boolean {
+        val upMs = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
+        if (wasRunning(sinceMs, System.currentTimeMillis(), upMs)) return true
+        val end = context.getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(context.packageName, 0, 0)
+            .filter { it.processName == context.packageName && it.timestamp >= sinceMs }
+            .minByOrNull { it.timestamp }
+            ?: return false
+        return isCleanEnd(end.reason, end.importance)
+    }
+
+    /** Whether a process up for [upMs] at [nowMs] was already running at [sinceMs]. */
+    internal fun wasRunning(sinceMs: Long, nowMs: Long, upMs: Long) = nowMs - upMs <= sinceMs
+
+    internal fun isCleanEnd(reason: Int, importance: Int): Boolean = when (reason) {
+        ApplicationExitInfo.REASON_LOW_MEMORY -> !inUse(importance)
+        ApplicationExitInfo.REASON_USER_REQUESTED,
+        ApplicationExitInfo.REASON_USER_STOPPED,
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE,
+        ApplicationExitInfo.REASON_FREEZER,
+        ApplicationExitInfo.REASON_EXIT_SELF,
+        -> true
+        else -> false
+    }
+
+    private fun inUse(importance: Int) =
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
 }

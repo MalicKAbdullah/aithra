@@ -40,6 +40,7 @@ object DeviceInfo {
             "device" to Build.DEVICE,
             "androidRelease" to Build.VERSION.RELEASE,
             "sdkInt" to Build.VERSION.SDK_INT,
+            "systemBuild" to Build.FINGERPRINT,
             "socManufacturer" to Build.SOC_MANUFACTURER,
             "socModel" to Build.SOC_MODEL,
             "totalRamMb" to mem.totalMem / (1024 * 1024),

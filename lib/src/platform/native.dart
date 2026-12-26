@@ -129,6 +129,31 @@ class NativeBridge {
     'background': background,
   });
 
+  /// The model's greedy answer to the user turn made of [pieces], for the
+  /// app's own use: any reply cancels it, at the latest when the piece being
+  /// read is done.
+  Future<Map<String, Object?>> measure({
+    required int requestId,
+    required List<String> pieces,
+    required int maxTokens,
+    required bool ignoreEos,
+  }) => _map('engine.generate', {
+    'requestId': requestId,
+    'turns': [EngineTurn('user', pieces.join()).toMap()],
+    // A prompt that is one piece is read like a chat's, with its speeds.
+    'pieces': pieces.length > 1 ? pieces : const <String>[],
+    'maxTokens': maxTokens,
+    'temperature': 0.0,
+    'topK': 1,
+    'topP': 1.0,
+    'thinking': false,
+    'tools': null,
+    'ignoreEos': ignoreEos,
+    'keepContext': false,
+    'holdOpening': false,
+    'background': true,
+  });
+
   /// Exact tokens each turn adds to a prompt and the prompt's remaining
   /// overhead, from the loaded model's tokenizer; both null when its
   /// runtime has none.
@@ -818,6 +843,14 @@ class NativeBridge {
     final ms = await _call<int?>('memory.lastLowMemoryKill');
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
+
+  /// Whether the run of the app that was at work at [since] was closed in an
+  /// ordinary way, not by a crash, a low-memory kill in use, or an end
+  /// Android has no record of.
+  Future<bool> closedCleanly(DateTime since) => _call<bool>(
+    'process.closedCleanly',
+    {'since': since.millisecondsSinceEpoch},
+  );
 
   /// Models folder and free space on shared storage.
   Future<Map<String, Object?>> storageInfo() => _map('storage.info');

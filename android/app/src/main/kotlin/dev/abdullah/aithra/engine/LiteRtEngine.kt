@@ -13,12 +13,16 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.InputData
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.OpenApiTool
-import com.google.ai.edge.litertlm.ToolCall
+import com.google.ai.edge.litertlm.ResponseCallback
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.Session
+import com.google.ai.edge.litertlm.SessionConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.google.ai.edge.litertlm.ToolCall
 import com.google.ai.edge.litertlm.tool
 import org.json.JSONArray
 import java.util.concurrent.CountDownLatch
@@ -26,7 +30,8 @@ import java.util.concurrent.CountDownLatch
 /**
  * LiteRT-LM for `.litertlm` bundles (Gemma 4 and the Tensor NPU builds).
  *
- * [backend] is one of `cpu`, `gpu`, `gpu_fp32` (GPU with float32 activations,
+ * [backend] is one of `cpu`, `cpu_gpu_photos` (text on the CPU, photos read
+ * by the GPU), `gpu`, `gpu_fp32` (GPU with float32 activations,
  * which some Mali drivers need for correct output), `npu` (LiteRT dispatch
  * library bundled from litert-npu-runtime-google-tensor) or `tensor`
  * (LiteRT-LM's Google Tensor backend).
@@ -49,6 +54,7 @@ class LiteRtEngine(
 ) : LlmEngine {
     private val engine: Engine
     @Volatile private var active: Conversation? = null
+    @Volatile private var activeSession: Session? = null
     private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val kept = ConversationCache<Conversation>()
 
@@ -80,13 +86,13 @@ class LiteRtEngine(
         // engine is created.
         ExperimentalFlags.enableBenchmark = true
         val main = when (backend) {
-            "cpu" -> Backend.CPU()
+            "cpu", "cpu_gpu_photos" -> Backend.CPU()
             "gpu", "gpu_fp32" -> Backend.GPU()
             "npu" -> Backend.NPU(nativeLibraryDir)
             "tensor" -> Backend.GOOGLE_TENSOR()
             else -> throw IllegalArgumentException("Unknown LiteRT-LM backend $backend")
         }
-        val visionBackend = if (!vision) null else if (main is Backend.CPU) Backend.CPU() else Backend.GPU()
+        val visionBackend = if (!vision) null else if (backend == "cpu") Backend.CPU() else Backend.GPU()
         val config = EngineConfig(
             modelPath = path,
             backend = main,
@@ -102,6 +108,7 @@ class LiteRtEngine(
     }
 
     override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {
+        if (request.pieces.isNotEmpty()) return generateInPieces(request, onText)
         val prefix = request.turns.dropLast(1)
         val last = toMessage(request.turns.last())
         // Reasoning changes what the conversation has processed, so a
@@ -309,9 +316,53 @@ class LiteRtEngine(
         )
     }
 
+    /**
+     * LiteRT-LM reads what one call hands it to the end, cancelled or not, so
+     * a prompt nobody waits for goes to a session in pieces. Its speeds are
+     * not reported: a session gives none.
+     */
+    private fun generateInPieces(request: GenerateRequest, onText: (String) -> Boolean): GenerateStats {
+        val session = engine.createSession(SessionConfig(sampler(request.sampling)))
+        val done = CountDownLatch(1)
+        var failure: Throwable? = null
+        var written = 0
+        try {
+            for (piece in request.pieces.dropLast(1)) {
+                if (cancelled.get()) return GenerateStats.cancelledBeforeStart
+                session.runPrefill(listOf(InputData.Text(piece)))
+            }
+            activeSession = session
+            if (cancelled.get()) return GenerateStats.cancelledBeforeStart
+            session.generateContentStream(
+                listOf(InputData.Text(request.pieces.last())),
+                object : ResponseCallback {
+                    override fun onNext(response: String) {
+                        written++
+                        val wanted = onText(response)
+                        if (!wanted || written == request.maxTokens) session.cancelProcess()
+                    }
+
+                    override fun onDone() = done.countDown()
+
+                    override fun onError(throwable: Throwable) {
+                        failure = throwable
+                        done.countDown()
+                    }
+                },
+            )
+            done.await()
+            failure?.let { if (it !is java.util.concurrent.CancellationException) throw it }
+            return GenerateStats(null, null, null, null, null, null, null, cancelled.get())
+        } finally {
+            activeSession = null
+            session.close()
+        }
+    }
+
     override fun cancel() {
         cancelled.set(true)
         active?.cancelProcess()
+        activeSession?.cancelProcess()
     }
 
     override fun resetCancel() = cancelled.set(false)

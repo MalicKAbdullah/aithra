@@ -2,7 +2,7 @@ name: aithra
 description: "Aithra — a private AI assistant that runs entirely on your phone."
 publish_to: 'none'
 
-version: 0.10.0+15
+version: 0.10.1+16
 
 environment:
   sdk: ^3.11.1
@@ -64,3 +64,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/

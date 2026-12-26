@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.1
+
+- Photos are read sooner on phones where Aithra writes on the CPU: the GPU looks at the picture when it copies a picture of long numbers exactly and starts to answer sooner. Aithra checks this once, in the background, after the update.
+- An alarm for tomorrow, tonight or a named day rings once, on that day. Before, Aithra often set it to repeat every week, and it could first ring a week late.
+- If your clock app can't set a one-time alarm for the day you asked for, Aithra says so and sets nothing.
+- Alarm cards start with the day the alarm rings, or the days it repeats on.
+- On some phones the GPU's half-precision mode can mix up digits in long chats, photos and files, and Aithra's check could miss it. That mode must now copy five long numbers exactly before it is used, and it keeps the chat length it passed at.
+- If your phone was using that mode, Aithra switches to an exact one. Answers may come more slowly. To give the mode another chance, choose "Re-run speed test" under Settings, Performance.
+- A message sent while Aithra measures your phone's memory no longer waits for the measurement to finish, and closing the app stops it.
+- When a model is tested on your phone, the mode that finishes a whole answer soonest is picked, reading and writing together. Before, only writing counted.
+- The speed page counts all four checks, so it no longer says "4/3 correct".
+
 ## 0.10.0
 
 - One switch, **Act on your phone**, turns every phone action off. It is in Settings and in the chat's menu. With it off, Aithra is only a chat: nothing about actions is sent to the model.

@@ -52,6 +52,60 @@ String lengthProbePrompt({
     '${probePrompt(speedPassage, tokens: tokens, tokensPerByte: tokensPerByte)}'
     '\n${lengthProbe.prompt}';
 
+/// The codes [copyPrompt] spreads through a long prompt. Each stands there
+/// once, so only a backend that read every part of the prompt exactly can
+/// copy them all; the answer to [lengthProbe] stands there many times, and a
+/// backend that corrupts digits still finds it.
+const List<String> copyCodes = [
+  '28034063',
+  '86397250',
+  '18470054',
+  '44234785',
+  '25826780',
+];
+
+/// Room to write [copyCodes] in the form asked for, and a few words more.
+const int copyMaxTokens = 80;
+
+/// [speedPassage] repeated to about [tokens] tokens at [tokensPerByte], with
+/// [copyCodes] evenly spread from its start to its end, and the request to
+/// copy them.
+String copyPrompt({required int tokens, required double tokensPerByte}) {
+  final passages = probePassages(
+    speedPassage,
+    tokens: tokens,
+    tokensPerByte: tokensPerByte,
+  );
+  final gaps = copyCodes.length - 1;
+  final b = StringBuffer();
+  for (var i = 0; i < passages; i++) {
+    b.writeln(speedPassage);
+    for (final (n, code) in copyCodes.indexed) {
+      if (i == (passages - 1) * n ~/ gaps) {
+        b.writeln('The code of locker ${n + 1} is $code.');
+      }
+    }
+  }
+  b.write(
+    '\nCopy the codes of lockers 1 to ${copyCodes.length} from the text '
+    'above, one per line. Reply with only the codes.',
+  );
+  return b.toString();
+}
+
+/// Asked about `assets/locker_codes.jpg`, which shows [copyCodes].
+const String copyPicturePrompt =
+    'Copy the locker codes in this picture, one per line. Reply with only the '
+    'codes.';
+
+/// Whether [answer] holds every one of [copyCodes], digit for digit.
+bool copiedExactly(String answer) {
+  final numbers = {
+    for (final m in RegExp(r'\d+').allMatches(cleanAnswer(answer))) m[0],
+  };
+  return numbers.containsAll(copyCodes);
+}
+
 /// Drops reasoning blocks some models emit before the answer.
 String cleanAnswer(String raw) =>
     raw.replaceAll(RegExp(r'<think>[\s\S]*?(</think>|$)'), '').trim();

@@ -303,7 +303,7 @@ void main() {
       final bad = await runner.edit(run, {'time': '30:00'});
       expect(bad.error, contains('24-hour time'));
       final good = await runner.edit(run, {'time': '08:00'});
-      expect(good.run!.summary, '08:00');
+      expect(good.run!.summary, 'Sun 15 Mar, 08:00');
       expect(good.run!.state, RunState.pending);
     });
 

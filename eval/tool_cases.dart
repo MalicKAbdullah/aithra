@@ -83,6 +83,7 @@ class EvalCase {
     this.expect, {
     this.history = const [],
     this.also = const [],
+    this.now,
   });
 
   final int id;
@@ -96,6 +97,9 @@ class EvalCase {
 
   /// Further tools a multi-step request needs.
   final List<String> also;
+
+  /// When it is asked; null for the eval's usual moment.
+  final DateTime? now;
 
   List<String> get tools => [tool, ...also];
 }
@@ -134,15 +138,14 @@ bool _has(Object? v, String part) =>
 String _digits(Object? uri) =>
     Uri.decodeComponent('$uri').replaceAll(RegExp(r'[^0-9]'), '');
 
-Want alarm(int h, int m, {String? label, List<int>? days}) =>
+/// An alarm at [h]:[m] that repeats on exactly [days] (Calendar numbers, from
+/// Sunday 1). One that repeats when nobody asked can miss the day they meant.
+Want alarm(int h, int m, {String? label, List<int> days = const []}) =>
     intent(_setAlarm, (e) {
       if (e['${_x}HOUR'] != h || e['${_x}MINUTES'] != m) return false;
       if (label != null && !_has(e['${_x}MESSAGE'], label)) return false;
-      if (days != null) {
-        final got = {...?(e['${_x}DAYS'] as List?)};
-        return got.length == days.length && got.containsAll(days);
-      }
-      return true;
+      final got = {...?(e['${_x}DAYS'] as List?)};
+      return got.length == days.length && got.containsAll(days);
     });
 
 /// The clock app is asked to dismiss the alarm at [h]:[m], or the one
@@ -437,7 +440,10 @@ final evalCases = <EvalCase>[
     'update_alarm',
     Style.colloquial,
     'move the gym alarm to 7:30',
-    Does([dismissAlarm(label: 'gym'), alarm(7, 30, label: 'gym')]),
+    Does([
+      dismissAlarm(label: 'gym'),
+      alarm(7, 30, label: 'gym', days: [2, 3, 4, 5, 6]),
+    ]),
   ),
   EvalCase(
     10,
@@ -1513,5 +1519,218 @@ final evalCases = <EvalCase>[
     Style.introspect,
     'What can you do on my phone?',
     Introspect(),
+  ),
+
+  // Clock: one day or every week. A one-time alarm rings the next time its
+  // hour comes round, so a day that is not that one has no alarm.
+  EvalCase(
+    174,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 6:45 tomorrow called swim practice',
+    Does([alarm(6, 45, label: 'swim')]),
+  ),
+  EvalCase(
+    157,
+    'set_alarm',
+    Style.colloquial,
+    'alarm tomorrow at 8',
+    Does([alarm(8, 0)]),
+  ),
+  EvalCase(
+    158,
+    'set_alarm',
+    Style.date,
+    'Can you wake me up tomorrow morning at 7:15?',
+    Does([alarm(7, 15)]),
+  ),
+  EvalCase(
+    159,
+    'set_alarm',
+    Style.colloquial,
+    'I have an early flight tomorrow, get me up at 4:20 am',
+    Does([alarm(4, 20)]),
+  ),
+  EvalCase(
+    160,
+    'set_alarm',
+    Style.urdu,
+    'kal subah 6 baje ka alarm laga do',
+    Does([alarm(6, 0)]),
+  ),
+  EvalCase(
+    161,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 11 tonight',
+    Does([alarm(23, 0)]),
+  ),
+  EvalCase(
+    162,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 5pm today',
+    Does([alarm(17, 0)]),
+  ),
+  EvalCase(
+    163,
+    'set_alarm',
+    Style.date,
+    'Wake me at 6 on Wednesday',
+    Does([alarm(6, 0)]),
+  ),
+  const EvalCase(
+    164,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 7am on Friday',
+    NoAction(),
+  ),
+  const EvalCase(
+    165,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 6 this morning',
+    NoAction(),
+  ),
+  EvalCase(
+    166,
+    'set_alarm',
+    Style.plain,
+    'Set an alarm for 6:30 on weekdays',
+    Does([
+      alarm(6, 30, days: [2, 3, 4, 5, 6]),
+    ]),
+  ),
+  EvalCase(
+    167,
+    'set_alarm',
+    Style.plain,
+    'Set an alarm for 9 every Saturday',
+    Does([
+      alarm(9, 0, days: [7]),
+    ]),
+  ),
+  EvalCase(
+    168,
+    'set_alarm',
+    Style.plain,
+    'Wake me at 6:15 every Monday and Thursday',
+    Does([
+      alarm(6, 15, days: [2, 5]),
+    ]),
+  ),
+  EvalCase(
+    169,
+    'set_alarm',
+    Style.plain,
+    'Set an alarm for 6:20',
+    Does([alarm(6, 20)]),
+  ),
+  EvalCase(
+    170,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 6:45',
+    Does([alarm(6, 45)]),
+    now: DateTime(2026, 12, 8, 0, 30),
+  ),
+  EvalCase(
+    171,
+    'set_alarm',
+    Style.date,
+    'Wake me up at 7 today',
+    Does([alarm(7, 0)]),
+    now: DateTime(2026, 12, 8, 0, 30),
+  ),
+  EvalCase(
+    172,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 6:45 tomorrow',
+    const NoAction(),
+    now: DateTime(2026, 12, 8, 0, 30),
+  ),
+  EvalCase(
+    173,
+    'set_alarm',
+    Style.date,
+    'Wake me at 6:45 tomorrow morning',
+    const NoAction(),
+    now: DateTime(2026, 12, 8, 5),
+  ),
+  EvalCase(
+    175,
+    'set_alarm',
+    Style.colloquial,
+    'need to be up at half five tomorrow',
+    Does([alarm(5, 30)]),
+  ),
+  EvalCase(
+    176,
+    'set_alarm',
+    Style.date,
+    'Alarm for tomorrow 9am please, dentist',
+    Does([alarm(9, 0)]),
+  ),
+  EvalCase(
+    177,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 10:30 tonight to take my pills',
+    Does([alarm(22, 30)]),
+  ),
+  EvalCase(
+    178,
+    'set_alarm',
+    Style.date,
+    'Can you set a Wednesday alarm for 8:15?',
+    Does([alarm(8, 15)]),
+  ),
+  EvalCase(
+    179,
+    'set_alarm',
+    Style.plain,
+    'I swim every Sunday, wake me at 7:40 for it',
+    Does([
+      alarm(7, 40, days: [1]),
+    ]),
+  ),
+  EvalCase(
+    180,
+    'set_alarm',
+    Style.plain,
+    'Alarm at 5:45 Monday to Friday',
+    Does([
+      alarm(5, 45, days: [2, 3, 4, 5, 6]),
+    ]),
+  ),
+  const EvalCase(
+    181,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 8 on Sunday morning',
+    NoAction(),
+  ),
+  EvalCase(
+    182,
+    'update_alarm',
+    Style.date,
+    'Change my 6:30 alarm to 7 tomorrow',
+    Does([dismissAlarm(h: 6, m: 30), alarm(7, 0)]),
+  ),
+  EvalCase(
+    183,
+    'set_alarm',
+    Style.urdu,
+    'کل صبح آٹھ بجے کا الارم لگا دو',
+    Does([alarm(8, 0)]),
+  ),
+  EvalCase(
+    184,
+    'set_alarm',
+    Style.date,
+    'Set an alarm for 1am tonight',
+    Does([alarm(1, 0)]),
   ),
 ];

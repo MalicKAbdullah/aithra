@@ -441,8 +441,13 @@ class Resolved extends Resolution {
 
 /// The call cannot run; [error] tells the model why.
 class Unresolved extends Resolution {
-  const Unresolved(this.error);
+  const Unresolved(this.error, {this.failure});
   final String error;
+
+  /// Set when the phone cannot do what was asked, however the call is
+  /// written. A card then tells the user, and the model neither tries again
+  /// nor adds words: told that an alarm was refused, Gemma 4 says it is set.
+  final Failure? failure;
 }
 
 /// The call names something several things on the phone match (two

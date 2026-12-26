@@ -62,9 +62,46 @@ tools; the "acting off" tests in `test/chat_sessions_test.dart` hold it to that.
 
 ## Which engine
 
-`Assistant` runs the backend that measured fastest among those that answered
-every check correctly on this phone, including a question behind a prompt as
-long as a real chat, because reduced precision can fail only there.
+`Assistant` runs the backend that finished a whole reply soonest in tuning,
+among those whose output is exact on this phone. Tuning loads every backend
+with the same context.
+
+**Soonest** is the time to read the speed run's prompt, about 500 tokens, and
+write 128 (`replyMs`). Those amounts are fixed, not taken from the user's
+chats: the more a chat reads per word written, the better a GPU does than they
+say. The phone is cool in tuning, and more context slows a backend down by its
+own share, so the order can differ in a long chat on a warm phone.
+
+**Exact** is decided by three short questions and one check at the length of a
+real chat, which depends on the precision (`LengthCheck`):
+
+- A backend of reduced precision (the default GPU mode, the NPUs) copies five
+  codes of eight digits, each standing once, spread from the start of a prompt
+  that fills three quarters of its context to its end. One wrong digit rules
+  it out. It loads only with the context it passed at, because the fault grows
+  with length.
+- One of full precision answers a question about the text. It is not asked for
+  the codes, because a small model may be unable to copy them, which says
+  nothing about the backend.
+
+A model that writes on the CPU may still have its photos read by the GPU
+(`PhotoCheck`). Where a GPU ran the whole model in tuning, warm-up has the CPU
+and then the GPU read one picture of the codes. The GPU gets the job when it
+copies every digit twice and its first word comes sooner. The verdict holds for
+one model file, engine runtime and Android build, as a system update can
+replace the GPU driver. A reply stops the check. That it began is stored before
+the first picture: when the app then goes down without an ordinary end
+(`closedCleanly`), the next start leaves photos on the CPU.
+
+A backend of reduced precision that was never asked for the codes counts as
+unproven and gives way to any exact one until the model is tuned again.
+
+One of full precision loads with the context the phone holds. `ContextMeter`
+measures its memory while the app is open and idle, reading a long prompt in
+pieces: LiteRT-LM finishes what one call hands it even when cancelled, so a
+reply that arrives meanwhile waits for one piece at most. The answers are not
+used. In pieces, half precision answers nothing even where it works in a chat,
+so a check made that way would reject it for the wrong reason.
 
 ## Measuring
 

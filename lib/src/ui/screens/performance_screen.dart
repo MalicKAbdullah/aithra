@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../calibration/calibration.dart';
-import '../../calibration/correctness.dart';
 import '../../calibration/report.dart';
 import '../../engine/engine_service.dart';
 import '../../models/catalog.dart';
@@ -150,7 +149,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
               for (final (i, cal)
                   in s.settings.calibrations.values.indexed) ...[
                 SectionLabel(_name(cal.modelId)),
-                if (!cal.chosenIsCorrect)
+                if (cal.chosenExactness == Exactness.wrong)
                   Padding(
                     padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                     child: Text(
@@ -309,7 +308,8 @@ class _BackendRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
     final r = result;
-    final ok = r.allCorrect;
+    final ok = r.exactness == Exactness.exact;
+    final unproven = r.exactness == Exactness.unproven;
     final metrics = <(String, String)>[
       ('Decode', '${fmt(r.speed?.decodeTps)} t/s'),
       ('Prefill', '${fmt(r.speed?.prefillTps, digits: 0)} t/s'),
@@ -363,11 +363,19 @@ class _BackendRow extends StatelessWidget {
                     ? Icons.error_outline_rounded
                     : ok
                     ? Icons.check_circle_rounded
+                    : unproven
+                    ? Icons.help_outline_rounded
                     : Icons.cancel_rounded,
                 label: r.error != null
                     ? 'Failed'
-                    : '${r.correct}/${probes.length} correct',
-                color: ok ? c.positive : c.negative,
+                    : unproven
+                    ? 'Not proven'
+                    : '${r.correct}/${BackendResult.checks} correct',
+                color: ok
+                    ? c.positive
+                    : unproven
+                    ? c.textSecondary
+                    : c.negative,
               ),
             ],
           ),

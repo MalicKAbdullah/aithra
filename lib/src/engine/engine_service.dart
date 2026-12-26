@@ -36,7 +36,8 @@ class Generation {
   /// they are not in the reply's text.
   List<String> unreadableCalls = const [];
 
-  /// Stops this reply whether it is still queued, in prefill or decoding.
+  /// Stops this reply whether it is still queued or decoding. LiteRT-LM
+  /// finishes the prompt it is reading first.
   Future<void> cancel() {
     _cancelRequested = true;
     return _native.cancel(_id);
@@ -312,7 +313,37 @@ class EngineService extends ChangeNotifier {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
-  }) {
+  }) => _run(
+    (id) => _native.generate(
+      requestId: id,
+      turns: turns,
+      maxTokens: maxTokens,
+      temperature: temperature ?? _sampling.temperature,
+      topK: _sampling.topK,
+      topP: _sampling.topP,
+      ignoreEos: ignoreEos,
+      keepContext: keepContext,
+      thinking: thinking,
+      holdOpening: holdOpening,
+      tools: tools,
+    ),
+  );
+
+  /// [NativeBridge.measure] as a generation of this engine.
+  Generation measure(
+    List<String> pieces, {
+    required int maxTokens,
+    bool ignoreEos = false,
+  }) => _run(
+    (id) => _native.measure(
+      requestId: id,
+      pieces: pieces,
+      maxTokens: maxTokens,
+      ignoreEos: ignoreEos,
+    ),
+  );
+
+  Generation _run(Future<Map<String, Object?>> Function(int id) ask) {
     preemptBackground();
     final id = _nextRequest++;
     final controller = StreamController<String>();
@@ -339,19 +370,7 @@ class EngineService extends ChangeNotifier {
           generation.cancelled = true;
           return const RunMetrics();
         }
-        final m = await _native.generate(
-          requestId: id,
-          turns: turns,
-          maxTokens: maxTokens,
-          temperature: temperature ?? _sampling.temperature,
-          topK: _sampling.topK,
-          topP: _sampling.topP,
-          ignoreEos: ignoreEos,
-          keepContext: keepContext,
-          thinking: thinking,
-          holdOpening: holdOpening,
-          tools: tools,
-        );
+        final m = await ask(id);
         generation.cancelled = m['cancelled']! as bool;
         generation.toolCalls = [
           for (final c in m['toolCalls']! as List)

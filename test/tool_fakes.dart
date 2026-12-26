@@ -66,8 +66,10 @@ class FakeEnv implements ToolEnv {
   Future<List<String>> related(String query, List<String> candidates) async =>
       relatedLabels;
 
+  DateTime time = DateTime(2026, 3, 14, 9, 30);
+
   @override
-  DateTime now() => DateTime(2026, 3, 14, 9, 30);
+  DateTime now() => time;
 }
 
 ToolRegistry registry({
