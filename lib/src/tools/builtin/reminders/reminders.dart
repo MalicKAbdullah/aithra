@@ -83,41 +83,133 @@ ToolResult reminderBlocked(DeviceReply r) => switch (r.problem) {
   ),
 };
 
-/// When a reminder rings: [at] (a local date and time) or [after] (an
-/// ISO 8601 length from now), whichever the call gave.
-DateTime? reminderTime(Map<String, Object?> a, DateTime now) =>
-    switch ((a['at'], a['in'])) {
-      (final String at, _) => localTime(at),
-      (null, final String after) => now.add(
-        Duration(seconds: durationSeconds(after)!),
-      ),
-      _ => null,
-    };
+/// When it rings, as set_reminder and update_reminder take it: a day and a
+/// time, or a wait from now.
+final Map<String, Map<String, Object?>> reminderTimeProps = {
+  ...dayProps('The day.'),
+  'time': timeProp('The time of day; leave out if the user gave none.'),
+  'in': durationProp('Or: how long from now.'),
+};
 
-/// The one-of-two check the schema can't state, and a time not passed.
-Resolution checkReminderTime(
+/// When a reminder with settled arguments [a] rings; null when they name no
+/// moment.
+DateTime? reminderTime(Map<String, Object?> a, DateTime now) =>
+    a['time'] == null ? _wait(a, now) : momentOf(a['date'], a['time']);
+
+DateTime? _wait(Map<String, Object?> a, DateTime now) =>
+    a['in'] == null ? null : now.add(lengthOf(a['in']));
+
+/// Settles a reminder's day to a date and checks that it names a moment to
+/// come. A time alone is its next occurrence. [current] is when the reminder
+/// rings now, for a change that names only a day or only a time.
+Resolution settleReminderTime(
   Map<String, Object?> args,
   DateTime now, {
-  required bool needed,
+  DateTime? current,
 }) {
-  if (args['at'] != null && args['in'] != null) {
-    return const Unresolved('Give either "at" or "in", not both.');
+  final named = dayIn(args, now);
+  final wait = _wait(args, now);
+  if (wait != null) {
+    if (args['time'] == null && named == null) return Resolved(args);
+    // "in three days at ten": the day comes from the wait, the hour as said.
+    if (named != null || wait.difference(now).inHours < 24) {
+      return const Unresolved('Give a day and time, or a wait from now.');
+    }
   }
-  final when = reminderTime(args, now);
-  if (when == null) {
-    return needed ? const Unresolved('Give "at" or "in".') : Resolved(args);
+  final time =
+      args['time'] as String? ?? (current == null ? null : clock(current));
+  if (time == null) {
+    return const Unresolved('No time was given. Ask for what time.');
   }
+  final day =
+      named ??
+      wait ??
+      current ??
+      (momentOf(isoDay(now), time).isAfter(now) ? now : dayOf('tomorrow', now));
+  final when = momentOf(isoDay(day), time);
   if (!when.isAfter(now)) {
     return Unresolved('That time has passed; it is now ${cardDayTime(now)}.');
   }
-  return Resolved(args);
+  return Resolved({...withDay(args, day)..remove('in'), 'time': time});
 }
 
-/// "id r3: Tue 8 Dec · 16:00 Call the bank".
+/// "2 d 1 h 30 min".
+String _lengthText(Duration d) => [
+  if (d.inDays > 0) '${d.inDays} d',
+  if (d.inHours % 24 > 0) '${d.inHours % 24} h',
+  if (d.inMinutes % 60 > 0) '${d.inMinutes % 60} min',
+  if (d.inSeconds % 60 > 0) '${d.inSeconds % 60} s',
+].join(' ');
+
+/// The settled time of [a] as a card shows it.
+String? reminderTimeText(Map<String, Object?> a) => a['time'] != null
+    ? cardDayTime(momentOf(a['date'], a['time']))
+    : a['in'] == null
+    ? null
+    : 'in ${_lengthText(lengthOf(a['in']))}';
+
+/// "Tue 8 Dec · 16:00 Call the bank".
 String reminderLine(Map<String, Object?> r) =>
-    'id ${r['id']}: '
     '${cardDayTime(DateTime.fromMillisecondsSinceEpoch(r['at']! as int))} '
     '${r['text']}';
+
+/// Which reminder a call means.
+final Map<String, Map<String, Object?>> whichReminder = {
+  'which': stringProp('The reminder: words of its text, as the user said.'),
+  'id': {'type': 'string', settledKey: true},
+};
+
+/// Settles `which` to one reminder: [found] gives the outcome for it, with
+/// its text and id in the arguments.
+Future<Resolution> settleReminder(
+  ToolEnv env,
+  Map<String, Object?> args,
+  Resolution Function(Map<String, Object?> reminder, Map<String, Object?> args)
+  found,
+) async {
+  final all = await listReminders(env);
+  final which = args['which']! as String;
+  final (items: named, :sure) = namedBy(which, all, (r) => '${r['text']}');
+  // Picked before: the same words can name several.
+  final picked = named.where((r) => r['id'] == args['id']);
+  final matches = picked.isEmpty ? named : picked.toList();
+  Resolution of(Map<String, Object?> r) =>
+      found(r, {...args, 'which': r['text'], 'id': r['id']});
+  switch (matches) {
+    case []:
+      return Unresolved(
+        all.isEmpty
+            ? 'No reminders are set.'
+            : 'No reminder is called "$which". Call again with the one the '
+                  'user means: '
+                  '${all.map((r) => '"${r['text']}"').join(', ')}.',
+      );
+    case [final one] when sure || picked.isNotEmpty:
+      return of(one);
+  }
+  final choices = <Choice>[];
+  for (final r in matches) {
+    switch (of(r)) {
+      case Resolved(:final args):
+        choices.add(
+          Choice(
+            '${r['text']}',
+            args,
+            detail: cardDayTime(
+              DateTime.fromMillisecondsSinceEpoch(r['at']! as int),
+            ),
+          ),
+        );
+      case final other:
+        return other;
+    }
+  }
+  return Ambiguous(
+    which,
+    choices,
+    'The card asks the user which reminder "$which" is.',
+  );
+}
 
 Future<List<Map<String, Object?>>> listReminders(ToolEnv env) async {
   final r = await env.device('reminder.list', {});

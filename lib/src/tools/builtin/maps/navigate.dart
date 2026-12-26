@@ -13,7 +13,8 @@ class Navigate extends Tool {
   @override
   String get name => 'navigate';
   @override
-  String get description => 'Start directions to a place.';
+  String get description =>
+      'Give directions or a route to a place, or to the nearest of a kind.';
   @override
   String get title => 'Directions';
   @override
@@ -26,14 +27,17 @@ class Navigate extends Tool {
   Map<String, Object?> get inputSchema => objectSchema(
     {
       'destination': stringProp('Place name or address.'),
-      'mode': stringProp('How.', options: modes.keys.toList()),
+      'mode': stringProp(
+        'How, if the user said.',
+        options: modes.keys.toList(),
+      ),
     },
-    required: ['destination', 'mode'],
+    required: ['destination'],
   );
 
   @override
   String summary(Map<String, Object?> a) =>
-      '${a['destination']} · ${a['mode']}';
+      [a['destination'], ?a['mode']].join(' · ');
 
   @override
   Future<ToolResult> run(
@@ -46,7 +50,7 @@ class Navigate extends Tool {
       'action': 'android.intent.action.VIEW',
       'uri':
           'google.navigation:q=${Uri.encodeComponent(to)}'
-          '&mode=${modes[a['mode']]}',
+          '${a['mode'] == null ? '' : '&mode=${modes[a['mode']]}'}',
     });
     if (launch is NoHandler) {
       return launchResult(
@@ -71,8 +75,8 @@ class Navigate extends Tool {
         handler: app,
       ),
       model: (app) =>
-          '${app?.label ?? 'The maps app'} is giving ${a['mode']} directions '
-          'to "$to".',
+          '${app?.label ?? 'The maps app'} is giving directions '
+          '(${summary(a)}).',
     );
   }
 }

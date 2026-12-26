@@ -1,0 +1,306 @@
+{
+ "text": "Explain in about 120 words how a refrigerator keeps food cold.",
+ "image": "What is the invoice number in the picture? Only the number.",
+ "imageAnswer": "48291",
+ "writer": {
+  "system": "You carry out one request on the user's phone by calling the tool it needs.\n- Take every value from what the user said. The request says which part of it to do now, and what words like \"it\" mean; where the two differ, what the user said is right.\n- Never fill in a value they did not say, such as a time: leave it out, and they are asked for it.\n- If none of your tools does it, answer in one sentence that it cannot be done here.\n- Write names, titles and messages as the user wrote them.\nToday is Tuesday 2026-12-08.",
+  "tools": [
+   {
+    "name": "add_event",
+    "description": "Add an event to the calendar.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "title": {
+       "type": "string",
+       "description": "Event title."
+      },
+      "day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "The day. If they said today, tomorrow or a weekday."
+      },
+      "date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      },
+      "start": {
+       "type": "string",
+       "format": "local-time",
+       "description": "Start; leave out if the user gave none. 24-hour HH:MM."
+      },
+      "end": {
+       "type": "string",
+       "format": "local-time",
+       "description": "End, if the user gave one. 24-hour HH:MM."
+      },
+      "length": {
+       "type": "string",
+       "format": "duration",
+       "description": "Or: how long it lasts. ISO 8601, like PT10M or PT1H30M."
+      },
+      "last_day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "The day it ends, when it is a later one. If they said today, tomorrow or a weekday."
+      },
+      "last_date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      },
+      "location": {
+       "type": "string",
+       "description": "Where."
+      },
+      "notes": {
+       "type": "string",
+       "description": "Details."
+      },
+      "calendar": {
+       "type": "string",
+       "description": "Calendar name, if the user names one."
+      }
+     },
+     "required": [
+      "title"
+     ]
+    }
+   },
+   {
+    "name": "update_event",
+    "description": "Move or change a calendar event.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "which": {
+       "type": "string",
+       "description": "The event as it is now: words of its title."
+      },
+      "which_day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "The day it is on now. If they said today, tomorrow or a weekday."
+      },
+      "which_date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      },
+      "new_title": {
+       "type": "string",
+       "description": "New title, only to rename it."
+      },
+      "new_day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "New day; the time stays unless new_start is given. If they said today, tomorrow or a weekday."
+      },
+      "new_date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      },
+      "new_start": {
+       "type": "string",
+       "format": "local-time",
+       "description": "New start; the length stays unless new_end is given. 24-hour HH:MM."
+      },
+      "new_end": {
+       "type": "string",
+       "format": "local-time",
+       "description": "New end. 24-hour HH:MM."
+      },
+      "new_location": {
+       "type": "string",
+       "description": "New place."
+      },
+      "new_notes": {
+       "type": "string",
+       "description": "New details."
+      }
+     },
+     "required": [
+      "which"
+     ]
+    }
+   },
+   {
+    "name": "delete_event",
+    "description": "Delete or cancel a calendar event.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "which": {
+       "type": "string",
+       "description": "The event as it is now: words of its title."
+      },
+      "which_day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "The day it is on now. If they said today, tomorrow or a weekday."
+      },
+      "which_date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      }
+     },
+     "required": [
+      "which"
+     ]
+    }
+   },
+   {
+    "name": "find_events",
+    "description": "Find calendar events between two dates, or by words in them.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "The day, or the first of several. If they said today, tomorrow or a weekday."
+      },
+      "date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      },
+      "last_day": {
+       "type": "string",
+       "format": "day",
+       "enum": [
+        "today",
+        "tomorrow",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+       ],
+       "description": "The last day, when they ask about several. If they said today, tomorrow or a weekday."
+      },
+      "last_date": {
+       "type": "string",
+       "format": "date",
+       "description": "Or the date, only if they named one like 5 March: MM-DD, or YYYY-MM-DD if they said the year."
+      },
+      "query": {
+       "type": "string",
+       "description": "Words in the event, like dentist."
+      }
+     },
+     "required": []
+    }
+   }
+  ],
+  "asks": [
+   {
+    "ask": "The user said: Add dentist Friday 3pm at Main St Clinic\nDo this: Add dentist Friday 3pm at Main St Clinic",
+    "tool": "add_event",
+    "arguments": {
+     "day": "friday",
+     "start": "15:00"
+    }
+   },
+   {
+    "ask": "The user said: put team offsite next Monday 9am to 5pm\nDo this: put team offsite next Monday 9am to 5pm",
+    "tool": "add_event",
+    "arguments": {
+     "day": "monday",
+     "start": "09:00",
+     "end": "17:00"
+    }
+   },
+   {
+    "ask": "The user said: Rename lunch with Ana to lunch with Ana and Bilal\nDo this: Rename lunch with Ana to lunch with Ana and Bilal",
+    "tool": "update_event",
+    "arguments": {
+     "new_title": "lunch with Ana and Bilal"
+    }
+   },
+   {
+    "ask": "The user said: What's on my calendar on Friday?\nDo this: What's on my calendar on Friday?",
+    "tool": "find_events",
+    "arguments": {
+     "day": "friday"
+    }
+   },
+   {
+    "ask": "The user said: Delete the dentist appointment on Friday\nDo this: Delete the dentist appointment on Friday",
+    "tool": "delete_event",
+    "arguments": {}
+   }
+  ]
+ }
+}

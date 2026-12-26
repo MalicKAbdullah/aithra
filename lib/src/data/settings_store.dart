@@ -44,8 +44,16 @@ class SettingsStore extends ChangeNotifier {
   /// call besides model downloads.
   bool checkForUpdates = true;
 
-  /// Whether the model is offered tools (Linked apps).
-  bool actionsEnabled = true;
+  /// Whether Aithra acts on the phone: the model is offered tools (Linked
+  /// apps). Off until the user turns it on.
+  bool get actionsEnabled => _actOnPhone == true;
+  set actionsEnabled(bool on) => _actOnPhone = on;
+
+  /// Where the user set the switch; null, and not stored, until they do. The
+  /// key `actionsEnabled` in a settings file is no choice of theirs: it was
+  /// saved with every other setting.
+  bool? _actOnPhone;
+  static const _actOnPhoneKey = 'actOnPhone';
 
   /// Built-in apps' actions run as soon as the model calls them, without a
   /// tap on the card (see ModeChoices). Handing over to another app stays
@@ -113,7 +121,7 @@ class SettingsStore extends ChangeNotifier {
     memoryEnabled = j['memoryEnabled'] as bool? ?? true;
     voiceTranscript = j['voiceTranscript'] as bool? ?? true;
     showSpeed = j['showSpeed'] as bool? ?? true;
-    actionsEnabled = j['actionsEnabled'] as bool? ?? true;
+    _actOnPhone = j[_actOnPhoneKey] as bool?;
     checkForUpdates = j['checkForUpdates'] as bool? ?? true;
     autoRun = j['autoRun'] as bool? ?? true;
     final (apps, tools) = readModes(j);
@@ -170,7 +178,7 @@ class SettingsStore extends ChangeNotifier {
       'memoryEnabled': memoryEnabled,
       'voiceTranscript': voiceTranscript,
       'showSpeed': showSpeed,
-      'actionsEnabled': actionsEnabled,
+      _actOnPhoneKey: ?_actOnPhone,
       'checkForUpdates': checkForUpdates,
       'autoRun': autoRun,
       'appModes': {for (final e in appModes.entries) e.key: e.value.name},

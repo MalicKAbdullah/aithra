@@ -1,9 +1,7 @@
 import 'dart:convert';
 
-import 'tool.dart';
-import 'tool_registry.dart';
-import 'tool_run.dart';
-import 'tool_selector.dart';
+import 'schema.dart';
+import 'tool_history.dart';
 
 /// The text protocol for runtimes without native tool calling (llama.cpp):
 /// a call is a fenced block, one per call, ending the reply:
@@ -16,34 +14,23 @@ import 'tool_selector.dart';
 const String _open = '```tool';
 const String _close = '```';
 
-/// What the system prompt says about tools: how to call one, the [offered]
-/// tools' signatures, and the [named] ones by name only.
-String toolInstructions(List<Tool> offered, List<String> named) {
-  final b = StringBuffer()
-    ..writeln('Tools')
-    ..writeln(
-      "You can act on the user's phone by calling a tool, but only when "
-      'the user asks for what it does. To call one, end your reply with a '
-      'fenced block per call and nothing after it:',
-    )
-    ..writeln(_open)
-    ..writeln('{"name":"set_timer","arguments":{"seconds":600}}')
-    ..writeln(_close)
-    ..writeln(
-      'The app runs the call (some wait for the user to confirm) and '
-      'answers in the next message as a "tool_result" block; then finish '
-      'your answer in plain words. If it reports an error, fix the call '
-      'or tell the user. Tools:',
-    );
-  for (final t in offered) {
-    b.writeln(toolLine(t));
-  }
-  if (named.isNotEmpty) b.writeln(catalogLine(named));
-  return b.toString().trimRight();
-}
+/// How to call a tool in text, and the tools of [declarations] (each
+/// `{name, description, parameters}`).
+String toolInstructions(List<Map<String, Object?>> declarations) => [
+  'To call a tool, end your reply with a fenced block per call and nothing '
+      'after it:',
+  _open,
+  '{"name": …, "arguments": {…}}',
+  _close,
+  'The answer comes in the next message as a "tool_result" block. Tools:',
+  for (final d in declarations)
+    '- ${signature(d['name']! as String, (d['parameters']! as Map).cast())}: '
+        '${d['description']}',
+].join('\n');
 
-/// One tool as the text protocol lists it.
-String toolLine(Tool t) => '- ${ToolRegistry.signature(t)}: ${t.description}';
+/// The call as a one-line expression, for a note of what was done.
+String renderSignatureCall(String name, Object? arguments) =>
+    '$name(${arguments == null ? '' : jsonEncode(arguments)})';
 
 /// A tool call as written in a model reply.
 class RawCall {
@@ -167,8 +154,12 @@ String visibleReplyText(String raw) {
 String renderCall(String name, Object? arguments) =>
     '$_open\n${jsonEncode({'name': name, 'arguments': arguments})}\n$_close';
 
-/// The user turn that carries [runs]' results back to the model.
-String renderResults(List<ToolRun> runs) => [
-  for (final r in runs)
-    '```tool_result\n${jsonEncode({'name': r.name, r.isError ? 'error' : 'result': r.modelResult})}\n```',
+/// The user turn that tells the model its call to [name] could not run.
+String renderError(String name, String error) =>
+    renderResults([SentResult(name, error, isError: true)]);
+
+/// The user turn that carries [results] back to the model.
+String renderResults(List<SentResult> results) => [
+  for (final r in results)
+    '```tool_result\n${jsonEncode({'name': r.name, r.isError ? 'error' : 'result': r.text})}\n```',
 ].join('\n');

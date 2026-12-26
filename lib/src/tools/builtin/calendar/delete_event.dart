@@ -1,3 +1,4 @@
+import '../../schema.dart';
 import '../../tool.dart';
 import 'calendar.dart';
 
@@ -7,7 +8,7 @@ class DeleteEvent extends Tool {
   @override
   String get name => 'delete_event';
   @override
-  String get description => 'Delete a calendar event by its id.';
+  String get description => 'Delete or cancel a calendar event.';
   @override
   String get title => 'Delete an event';
   @override
@@ -19,13 +20,18 @@ class DeleteEvent extends Tool {
   @override
   String? get permission => writeCalendar;
   @override
-  Map<String, Object?> get inputSchema => objectSchema(
-    {'id': intProp('Event id, from find_events or add_event.')},
-    required: ['id'],
-  );
+  Map<String, Object?> get inputSchema =>
+      objectSchema(whichEvent, required: ['which']);
 
   @override
-  String summary(Map<String, Object?> a) => 'Event ${a['id']}';
+  Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) =>
+      settleEvent(env, args);
+
+  @override
+  String summary(Map<String, Object?> a) => [
+    '${a['which']}',
+    if (a['which_date'] case final String d) cardDay(localDate(d)!),
+  ].join(' · ');
 
   @override
   Future<ToolResult> run(
@@ -38,7 +44,7 @@ class DeleteEvent extends Tool {
     if (!r.ok) {
       return r.problem == 'missing'
           ? ToolResult.failed(
-              'No event has id $id. Find it with find_events first.',
+              'The event "${a['which']}" is no longer in the calendar.',
               const Failure('That event isn’t in your calendar'),
             )
           : ToolResult.failed(

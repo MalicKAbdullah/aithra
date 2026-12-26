@@ -1,4 +1,5 @@
 import '../../tool.dart';
+import 'copy_to_clipboard.dart';
 import 'share_text.dart';
 
 class ShareProvider extends ToolProvider {
@@ -9,9 +10,9 @@ class ShareProvider extends ToolProvider {
   @override
   String get title => 'Share';
   @override
-  String get description => 'Send text to another app';
+  String get description => 'Send text to another app or copy it';
   @override
   bool get builtIn => true;
   @override
-  List<Tool> get tools => const [ShareText()];
+  List<Tool> get tools => const [ShareText(), CopyToClipboard()];
 }

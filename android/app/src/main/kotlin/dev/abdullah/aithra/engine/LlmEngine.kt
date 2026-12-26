@@ -77,6 +77,13 @@ data class GenerateRequest(
      */
     val keepContext: Boolean = false,
     /**
+     * The engine keeps the system turn and [tools] processed after this
+     * request, beside a chat's kept state, for the next request that opens
+     * the same: only what follows the system turn is prefilled then. A
+     * runtime that cannot hold one processes the whole prompt.
+     */
+    val holdOpening: Boolean = false,
+    /**
      * Function declarations (a JSON array of `{name, description,
      * parameters}`) for the runtime's native tool calling; null offers no
      * tools. Part of what a kept conversation was opened with.

@@ -7,7 +7,8 @@ class FindPlace extends Tool {
   @override
   String get name => 'find_place';
   @override
-  String get description => 'Show a place, or search for places, on the map.';
+  String get description =>
+      'Show where places are on the map, without directions.';
   @override
   String get title => 'Find a place';
   @override

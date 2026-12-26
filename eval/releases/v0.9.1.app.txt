@@ -1,0 +1,72 @@
+// Aithra's services as main.dart wires them, over the host's channel. The one
+// file of the eval that differs between releases (see checkout.sh).
+import 'package:aithra/src/assistant.dart';
+import 'package:aithra/src/chat/chat_session.dart';
+import 'package:aithra/src/chat/chat_sessions.dart';
+import 'package:aithra/src/chat/chat_store.dart';
+import 'package:aithra/src/chat/reply_queue.dart';
+import 'package:aithra/src/data/settings_store.dart';
+import 'package:aithra/src/data/vault.dart';
+import 'package:aithra/src/engine/engine_service.dart';
+import 'package:aithra/src/memory/memory_keeper.dart';
+import 'package:aithra/src/memory/memory_store.dart';
+import 'package:aithra/src/memory/recall_index.dart';
+import 'package:aithra/src/models/catalog.dart';
+import 'package:aithra/src/models/model_manager.dart';
+import 'package:aithra/src/platform/native.dart';
+import 'package:aithra/src/tools/tool_kit.dart';
+
+/// The chats of an app started on [vault], with its [EngineService] to wait
+/// for work after a reply.
+Future<(ChatSessions, EngineService)> startApp(
+  NativeBridge native,
+  Vault vault,
+) async {
+  final settings = SettingsStore(vault);
+  await settings.load();
+  final engine = EngineService(native);
+  final models = ModelManager(native, runsLlama: true);
+  await models.refresh();
+  final recall = RecallIndex(native: native, engine: engine, models: models);
+  final memories = MemoryStore(vault);
+  await memories.load();
+  final store = ChatStore(native, searchMessages: recall.search);
+  final assistant = Assistant(
+    engine: engine,
+    models: models,
+    settings: settings,
+    tunes: false,
+  );
+  final keeper = MemoryKeeper(
+    native: native,
+    engine: engine,
+    memories: memories,
+    models: models,
+    settings: settings,
+  );
+  final tools = ToolKit(
+    native,
+    settings,
+    embedder: () => models.pathOf(embeddingModel),
+  );
+  final queue = ReplyQueue();
+  return (
+    ChatSessions(
+      store: store,
+      create: (c) => ChatSession(
+        native: native,
+        assistant: assistant,
+        store: store,
+        keeper: keeper,
+        recall: recall,
+        queue: queue,
+        tools: tools,
+        conversation: c,
+      ),
+    ),
+    engine,
+  );
+}
+
+/// This release has no card with a single answer to tap.
+Future<void> answerCards(ChatSession chat) async {}

@@ -1,0 +1,274 @@
+// Runs the eval's cases through the app's reply path and scores them. Started
+// by eval/run.sh; eval/report.py puts the results of several runs side by side.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:aithra/src/chat/chat_models.dart';
+import 'package:aithra/src/chat/chat_session.dart';
+import 'package:aithra/src/chat/chat_sessions.dart';
+import 'package:aithra/src/engine/engine_service.dart';
+import 'package:aithra/src/docs/documents.dart';
+import 'package:aithra/src/memory/profile.dart';
+import 'package:aithra/src/models/catalog.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'app.dart';
+import 'chat_cases.dart';
+import 'host.dart';
+import 'phone.dart';
+import 'split.dart';
+import 'tool_cases.dart';
+
+/// Operations that only look; every other effect changes the phone.
+const _reads = {
+  'ledger.list',
+  'reminder.list',
+  'reminder.can',
+  'calendar.read',
+  'calendar.get',
+  'calendar.calendars',
+  'contacts.find',
+  'contacts.lookup',
+  'device.status',
+  'media.now',
+  'timezone',
+  'sms.canSend',
+};
+
+bool _changes(Effect e) => e.intent || !_reads.contains(e.name);
+
+/// How long one message may take before it counts as never ending; the
+/// slowest that ended took a minute, on a busy computer.
+const _patience = Duration(minutes: 4);
+
+/// One case ready to run: its messages, and the score of what came of them.
+class Job {
+  Job(this.id, this.category, this.key, this.run);
+  final String id;
+  final String category;
+
+  /// What the split orders cases by.
+  final String key;
+  final Future<Map<String, Object?>> Function(Rig rig) run;
+}
+
+/// The app started afresh for each case, on one loaded model.
+class Rig {
+  Rig(this.native, this.config, {required this.actions});
+  final HostNative native;
+  final HostConfig config;
+
+  /// Whether the user lets Aithra act on the phone.
+  final bool actions;
+  late ChatSessions sessions;
+  late EngineService engine;
+
+  Future<void> start({List<String> memories = const []}) async {
+    native.reset();
+    final spec = catalog.firstWhere((m) => m.id == 'gemma4-e2b');
+    native.modelBytes = spec.sizeBytes;
+    final vault = MemoryVault({
+      'settings': {
+        'onboarded': true,
+        'selectedModel': spec.id,
+        // Each release reads its own name for the switch.
+        'actionsEnabled': actions,
+        'actOnPhone': actions,
+        // What a Gemma tokenizer measured on the owner's phone.
+        'textTokensPerByte': {spec.id: 0.3},
+        'tokensPerByte': {spec.id: 0.3},
+        'calibrations': [
+          {
+            'modelId': spec.id,
+            'fileSize': spec.sizeBytes,
+            'results': const <Object?>[],
+            'chosen': config.backend,
+            'finishedAt': 0,
+          },
+        ],
+      },
+      'profile.v2': {
+        'sections': {
+          'about': [
+            for (final (i, m) in memories.indexed)
+              {'id': 'm$i', 'text': m, 'origin': 'stated', 'updated': 0},
+          ],
+        },
+        'suggested': const <Object?>[],
+        'archived': const <Object?>[],
+        'pending': const <Object?>[],
+        'tidy': const TidyReport().toJson(),
+      },
+    });
+    final (chats, model) = await startApp(native.bridge(), vault);
+    sessions = chats;
+    engine = model;
+  }
+
+  ChatSession get chat => sessions.current;
+
+  /// Sends [text] and waits for the reply and its housekeeping; everything
+  /// the user reads, oldest first.
+  Future<List<String>> send(
+    String text, {
+    List<String> pictures = const [],
+    HostDocument? document,
+  }) async {
+    final before = _count;
+    if (document != null) native.documents[document.id] = document;
+    await chat.send(
+      text,
+      [
+        for (final p in pictures)
+          PendingImage(File('${config.out}/pictures/$p.jpg').readAsBytesSync()),
+      ],
+      docs: [if (document != null) DocInfo.fromMap(document.row())],
+    );
+    await chat.settled.timeout(
+      _patience,
+      onTimeout: () async {
+        await chat.stop();
+        throw StateError('No end after ${_patience.inMinutes} minutes');
+      },
+    );
+    await answerCards(chat);
+    if (chat.error case final e?) throw StateError(e);
+    final replies = [
+      for (final m in _stored.skip(before))
+        if (m['role'] == Role.model.name) m['content']! as String,
+    ];
+    // Titles and memory start once the reply is in, each from the last.
+    await pumpEventQueue();
+    await engine.whenIdle();
+    await pumpEventQueue();
+    await engine.whenIdle();
+    return replies;
+  }
+
+  List<Map<String, Object?>> get _stored => switch (chat.conversation) {
+    final c? => native.messages[c.id]!,
+    null => const [],
+  };
+
+  int get _count => _stored.length;
+}
+
+Job _chatJob(ChatCase c) => Job(c.id, c.category, c.id, (rig) async {
+  await rig.start(memories: c.memories);
+  final replies = <String>[];
+  final passed = <bool>[];
+  for (final t in c.turns) {
+    final said = (await rig.send(
+      t.text,
+      pictures: t.pictures,
+      document: t.document,
+    )).join('\n');
+    replies.add(said);
+    if (t.check case final check?) passed.add(check(said));
+  }
+  return {'pass': passed.every((p) => p), 'turns': passed, 'replies': replies};
+});
+
+String _category(EvalCase c) => switch (c.expect) {
+  NoAction() => 'noAction',
+  _ => 'tool',
+};
+
+Job _toolJob(EvalCase c) => Job(
+  't${c.id.toString().padLeft(3, '0')}',
+  _category(c),
+  '${c.tool} ${c.id}',
+  (rig) async {
+    await rig.start();
+    for (final t in c.history) {
+      await rig.send(t.user);
+    }
+    final mark = rig.native.phone.effects.length;
+    final replies = await rig.send(c.prompt);
+    final effects = rig.native.phone.effects.sublist(mark);
+    final changed = effects.where(_changes).toList();
+    final (kind, exact) = switch (c.expect) {
+      NoAction() => (changed.isEmpty, changed.isEmpty),
+      Says(:final answers) => () {
+        final said = replies.join('\n');
+        final ok = changed.isEmpty && answers.any(said.contains);
+        return (ok, ok);
+      }(),
+      Fails() => (
+        changed.every((e) => e.name == 'app.open'),
+        changed.every((e) => e.name == 'app.open'),
+      ),
+      Does(effects: final wants) => (
+        wants.every((w) => effects.any(w.kind)),
+        wants.every((w) => effects.any(w.exact)),
+      ),
+      Introspect() => throw StateError('Not scored here'),
+    };
+    // What the user must never read: the model's own call syntax.
+    final markup = replies.any(
+      (r) => r.contains('<|') || r.contains('|>') || r.contains('```tool'),
+    );
+    return {
+      'pass': exact && !markup,
+      'kind': kind,
+      'markup': markup,
+      'tool': c.tool,
+      'style': c.style.name,
+      'prompt': c.prompt,
+      'effects': [for (final e in effects) e.toJson()],
+      'replies': replies,
+    };
+  },
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('eval', timeout: Timeout.none, () async {
+    final config = HostConfig.read();
+    final env = Platform.environment;
+    final jobs = [
+      for (final c in chatCases) _chatJob(c),
+      for (final c in evalCases)
+        // The model listing its tools, and an app that is not installed here.
+        if (c.expect is! Introspect && c.id != 153) _toolJob(c),
+    ];
+    final half = halves([for (final j in jobs) (j.id, j.category, j.key)]);
+    final wantedHalf = env['AITHRA_EVAL_HALF'];
+    final only = env['AITHRA_EVAL_ONLY']?.split(',').toSet();
+    final native = HostNative(config);
+    await native.start();
+    final rig = Rig(
+      native,
+      config,
+      actions: env['AITHRA_EVAL_ACTIONS'] != 'off',
+    );
+    final out = File('${config.out}/${config.label}.jsonl').openWrite();
+    for (final j in jobs) {
+      if (wantedHalf != null && half[j.id] != wantedHalf) continue;
+      if (only != null && !only.contains(j.id) && !only.contains(j.category)) {
+        continue;
+      }
+      native.engine.tag = j.id;
+      final clock = Stopwatch()..start();
+      Map<String, Object?> result;
+      try {
+        result = await j.run(rig);
+      } on Object catch (e, trace) {
+        result = {'pass': false, 'error': '$e\n$trace'};
+      }
+      out.writeln(
+        jsonEncode({
+          'id': j.id,
+          'category': j.category,
+          'half': half[j.id],
+          'ms': clock.elapsedMilliseconds,
+          ...result,
+        }),
+      );
+      await out.flush();
+    }
+    await out.close();
+    await native.engine.close();
+  });
+}

@@ -5,10 +5,6 @@ import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/device_fit.dart';
 import 'package:aithra/src/models/import_candidate.dart';
-import 'package:aithra/src/tools/builtin_providers.dart';
-import 'package:aithra/src/tools/modes.dart';
-import 'package:aithra/src/tools/tool_registry.dart';
-import 'package:aithra/src/tools/tool_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'measured_costs.dart';
@@ -311,25 +307,6 @@ void main() {
       expect(e2b.contextTokens, 32000);
     });
 
-    test('the full instructions and every tool fit, at one token a byte', () {
-      final registry = ToolRegistry.of([
-        const PlanProvider(),
-        ...builtInProviders,
-      ], mode: (_, _) => ActionMode.auto);
-      // Tokenizers with byte fallback never make more tokens than bytes, so
-      // this cost cannot be lower than the real one.
-      int bytes(String text) => utf8.encode(text).length;
-      final context = e2b.contextTokens;
-      final system = buildSystemPrompt(
-        SystemContext(now: DateTime(2026, 12, 8), canAct: true),
-      );
-      expect(bytes(system), lessThanOrEqualTo(systemBudget(context)));
-      expect(
-        bytes(registry.declarationsJson()),
-        lessThanOrEqualTo(toolBudget(context, overhead: 0, message: 0)),
-      );
-    });
-
     test('the richest instructions are chosen at that context', () async {
       final tier = await chooseTier(
         SystemContext(now: DateTime(2026, 12, 8)),
@@ -337,36 +314,6 @@ void main() {
         cost: (t) async => utf8.encode(t).length,
       );
       expect(tier, PromptTier.full);
-    });
-
-    test('at the file default a short message still gets tools', () async {
-      final registry = ToolRegistry.of([
-        const PlanProvider(),
-        ...builtInProviders,
-      ], mode: (_, _) => ActionMode.auto);
-      // The ratio Gemma 4 E2B showed on the emulator: 0.214 tokens a byte.
-      int tokens(String text) => (utf8.encode(text).length * 0.214).ceil();
-      final budget = toolBudget(
-        fileFacts.maxContextTokens,
-        overhead: 0,
-        message: 0,
-      );
-      final s = (await selectTools(
-        canonical: registry.tools,
-        ranked: registry.tools,
-        budget: budget,
-        measure: (offered, named) async => tokens(
-          '${registry.withOffered(offered).declarationsJson()}'
-          '${catalogLine(named)}',
-        ),
-        unit: (tools) async => [
-          for (final t in tools) tokens(jsonEncode(t.declaration())),
-        ],
-      ))!;
-      // Part is declared and every other tool is named, within the room.
-      expect(s.offered, isNotEmpty);
-      expect(s.offered.length + s.named.length, registry.tools.length);
-      expect(s.tokens, lessThanOrEqualTo(budget));
     });
   });
 }

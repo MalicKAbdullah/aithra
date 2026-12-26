@@ -1,0 +1,6 @@
+Phone actions now start off, also if you update. Turn on "Act on your phone" under Settings, Actions.
+The first word of an answer comes sooner.
+Documents are read again when phone actions are on.
+Long chats keep the facts from their beginning.
+One message can no longer set the same reminder over and over.
+A small card asks for a GitHub star after two weeks. You can say no for good.

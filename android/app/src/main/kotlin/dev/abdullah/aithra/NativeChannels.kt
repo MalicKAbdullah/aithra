@@ -328,6 +328,7 @@ class NativeChannels(
                     thinking = call.argument<Boolean>("thinking") == true,
                     ignoreEos = call.argument<Boolean>("ignoreEos")!!,
                     keepContext = call.argument<Boolean>("keepContext")!!,
+                    holdOpening = call.argument<Boolean>("holdOpening") == true,
                     tools = call.argument<String>("tools"),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)

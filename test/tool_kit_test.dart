@@ -75,6 +75,7 @@ void main() {
     test('only switched-on providers are read, once, all at once', () async {
       final phone = _Phone()..gate = Completer<void>();
       final settings = SettingsStore(_MemVault())
+        ..actionsEnabled = true
         ..appModes.addAll({
           'ext:com.a': ActionMode.ask,
           'ext:com.b': ActionMode.ask,
@@ -93,6 +94,7 @@ void main() {
     test('a provider that is off is never bound', () async {
       final phone = _Phone();
       final settings = SettingsStore(_MemVault())
+        ..actionsEnabled = true
         ..appModes['ext:com.a'] = ActionMode.ask;
       final kit = ToolKit(phone, settings, embedder: () => null);
       final registry = (await kit.registry())!;
@@ -103,6 +105,7 @@ void main() {
     test('switching one on reads it; an updated app is read again', () async {
       final phone = _Phone();
       final settings = SettingsStore(_MemVault())
+        ..actionsEnabled = true
         ..appModes['ext:com.a'] = ActionMode.ask;
       final kit = ToolKit(phone, settings, embedder: () => null);
       await kit.registry();

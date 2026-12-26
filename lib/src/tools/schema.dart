@@ -1,3 +1,16 @@
+/// Marks a property the app fills in when it settles a call (the id of the
+/// reminder the user named). The model and the user are never shown it.
+const String settledKey = 'settled';
+
+/// The properties of [schema] a caller fills in.
+Map<String, Map<String, Object?>> askedProperties(
+  Map<String, Object?> schema,
+) => {
+  for (final MapEntry(:key, :value) in (schema['properties']! as Map).entries)
+    if ((value as Map)[settledKey] != true)
+      key as String: value.cast<String, Object?>(),
+};
+
 /// Checks [args] against [schema], the JSON Schema subset tools use (see
 /// `Tool.inputSchema`). Returns null when valid, else a message for the
 /// model that names what to fix. Nothing is filled in or coerced except an
@@ -18,7 +31,7 @@ String? checkArguments(
   for (final key in given.keys) {
     if (!props.containsKey(key)) {
       return '$tool has no argument "$key". Arguments: '
-          '${props.isEmpty ? 'none' : props.keys.join(', ')}.';
+          '${props.isEmpty ? 'none' : askedProperties(schema).keys.join(', ')}.';
     }
   }
   for (final name in props.keys) {
@@ -48,10 +61,8 @@ String? _value(
         return bad('one of ${options.join(', ')}');
       }
       switch (p['format']) {
-        case 'local-datetime' when _local(v) == null:
-          return bad('a local date and time like 2026-03-14T09:30');
-        case 'local-date' when localDate(v) == null:
-          return bad('a date like 2026-03-14');
+        case 'date' when dateOf(v, DateTime.now()) == null:
+          return bad('a date like 03-05, or 2027-03-05 with the year');
         case 'local-time' when timeOfDay(v) == null:
           return bad('a 24-hour time like 07:30 or 19:00');
         case 'duration' when durationSeconds(v) == null:
@@ -109,13 +120,45 @@ String? _range(String name, Map<String, Object?> p, num v) {
   return null;
 }
 
-/// A local date and time; a zone designator is not local and is rejected.
-DateTime? _local(String s) {
-  final t = DateTime.tryParse(s);
-  if (t == null || t.isUtc || RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(s)) {
-    return null;
+const _weekdays = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+];
+
+/// The days a call can name by a word, so the model passes on the day it was
+/// told and [dayOf] works out the date.
+const List<String> dayWords = ['today', 'tomorrow', ..._weekdays];
+
+/// The date one of [dayWords] is, seen from [now]. A weekday is the next one
+/// after today.
+DateTime dayOf(String word, DateTime now) {
+  final ahead = switch (dayWords.indexOf(word)) {
+    0 => 0,
+    1 => 1,
+    final i => (i - 1 - now.weekday - 1) % 7 + 1,
+  };
+  return DateTime(now.year, now.month, now.day + ahead);
+}
+
+/// The date a `date` argument is, seen from [now]: without a year, the next
+/// time it comes. One of [dayWords] means the same here as in a day field.
+/// Null when it is no date.
+DateTime? dateOf(String date, DateTime now) {
+  if (dayWords.contains(date)) return dayOf(date, now);
+  if (localDate(date) case final d?) return d;
+  if (localDate('${now.year}-$date') case final d?) {
+    if (!d.isBefore(DateTime(now.year, now.month, now.day))) return d;
   }
-  return t;
+  // 29 February comes only in some years, at most eight apart.
+  for (var y = now.year + 1; y <= now.year + 8; y++) {
+    if (localDate('$y-$date') case final d?) return d;
+  }
+  return null;
 }
 
 /// A date as YYYY-MM-DD, at the start of that day locally.
@@ -146,4 +189,39 @@ int? durationSeconds(String s) {
   int part(int i) => m[i] == null ? 0 : int.parse(m[i]!);
   final total = part(1) * 86400 + part(2) * 3600 + part(3) * 60 + part(4);
   return total > 0 ? total : null;
+}
+
+/// The tool [name] with arguments [schema] as a one-line signature, for
+/// prompts that are plain text.
+String signature(String name, Map<String, Object?> schema) {
+  final props = askedProperties(schema);
+  final required = (schema['required']! as List).cast<String>();
+  String type(Map p) {
+    final options = (p['enum'] as List?)?.cast<String>();
+    if (options != null) return options.join('|');
+    switch (p['format']) {
+      case 'date':
+        return 'MM-DD or YYYY-MM-DD';
+      case 'local-time':
+        return 'HH:MM';
+      case 'duration':
+        return 'ISO 8601 duration';
+    }
+    if (p['type'] == 'array') {
+      final items = p['items']! as Map;
+      if (items['type'] == 'object') {
+        final fields = (items['properties']! as Map).cast<String, Map>();
+        return 'list of {${[for (final f in fields.entries) '${f.key}: ${type(f.value)}'].join(', ')}}';
+      }
+      final options = (items['enum'] as List?)?.join('|');
+      return 'list of ${options ?? 'strings'}';
+    }
+    return '${p['type']}';
+  }
+
+  final args = [
+    for (final e in props.entries)
+      '${e.key}${required.contains(e.key) ? '' : '?'}: ${type(e.value)}',
+  ];
+  return '$name(${args.join(', ')})';
 }

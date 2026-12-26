@@ -1,6 +1,7 @@
-// The requests of the tool eval (tool_eval.dart) and what each must do to
-// the fake phone. Dates are against Tuesday 8 December 2026, 09:00.
-import 'tool_eval.dart';
+// Requests for something done on the phone, and requests that sound like one
+// but are not, with what each must do to the fake phone. Dates are against
+// Tuesday 8 December 2026, 09:00.
+import 'phone.dart';
 
 /// What kind of request a case is, for the per-style report.
 enum Style {

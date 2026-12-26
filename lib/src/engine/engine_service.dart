@@ -300,7 +300,9 @@ class EngineService extends ChangeNotifier {
   /// [thinking] has the model reason first, streamed on
   /// [Generation.thoughts]. [tools] is the JSON list of function
   /// declarations for a runtime with native tool calling (LiteRT-LM); its
-  /// calls arrive in [Generation.toolCalls].
+  /// calls arrive in [Generation.toolCalls]. [holdOpening] has the engine
+  /// keep the processed system turn and tools for the next request that
+  /// opens the same, beside the chat's own state.
   Generation generate(
     List<EngineTurn> turns, {
     int? maxTokens,
@@ -308,6 +310,7 @@ class EngineService extends ChangeNotifier {
     bool ignoreEos = false,
     bool keepContext = false,
     bool thinking = false,
+    bool holdOpening = false,
     String? tools,
   }) {
     preemptBackground();
@@ -346,6 +349,7 @@ class EngineService extends ChangeNotifier {
           ignoreEos: ignoreEos,
           keepContext: keepContext,
           thinking: thinking,
+          holdOpening: holdOpening,
           tools: tools,
         );
         generation.cancelled = m['cancelled']! as bool;

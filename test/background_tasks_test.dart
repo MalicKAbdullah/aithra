@@ -53,6 +53,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
     bool keepContext = false,
     bool background = false,
     bool thinking = false,
+    bool holdOpening = false,
     String? tools,
   }) {
     started.add(requestId);

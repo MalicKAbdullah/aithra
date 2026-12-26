@@ -8,8 +8,9 @@ enum PromptTier {
   compact,
 }
 
-/// The format of a chart fence, for the model: in the system prompt and in
-/// the request to fix a spec that could not be drawn.
+/// The full format of a chart fence, for the request to fix a spec that
+/// could not be drawn. The system message has the short one ([_charts]):
+/// every message pays for its length, and few ask for a chart.
 const String chartFormat =
     'The fence language is plot or chart, never json or python. A ```plot '
     'block graphs formulas of x, for example '
@@ -23,8 +24,12 @@ const String chartFormat =
     '[x,y] pairs; a pie has one series).';
 
 const String _charts =
-    '$chartFormat Chart only when asked or when numbers read far better as '
-    'a picture, and only numbers you were given or computed.';
+    'To graph formulas of x, write a ```plot block (never json) like '
+    '{"fn":["sin(x)","x^2/4"],"x":[-6.28,6.28]}. To chart data, write a '
+    '```chart block like {"type":"bar","title":"Sales","labels":["Q1","Q2"],'
+    '"series":[{"name":"2025","data":[3,5]}]}; type is bar, line, pie or '
+    'scatter (scatter data is [x,y] pairs). Chart only when asked or when '
+    'numbers read far better as a picture, and only numbers you were given.';
 
 /// The rule for what Aithra knows about the user, in every variant.
 const String useQuietly =
@@ -32,18 +37,6 @@ const String useQuietly =
     "Never add suggestions, follow-up offers or closing lines tied to the "
     "user's interests unless asked, and never mention a memory just to show "
     "it is remembered.";
-
-/// Said when tools are offered: actions happen only through a tool call.
-const String canActNote =
-    "You can act on the user's phone with the tools you are given. When the "
-    'user asks for something a tool does, call it. Never say you did '
-    'something on the phone unless you called its tool and it succeeded.';
-
-/// Said when no tools are offered, so the model never pretends to act.
-const String cannotActNote =
-    "You cannot act on the user's phone in this chat: you cannot open apps, "
-    'place calls, send messages, set alarms or read the calendar. Never say '
-    'you did; tell the user how to do it themselves.';
 
 const String _fullHead =
     "You are Aithra, a private assistant that runs entirely on the user's "
@@ -158,8 +151,7 @@ const String _compactTail =
     '- Short follow-ups refer to the conversation so far.\n'
     '- To graph functions write a ```plot block: {"fn":["x^2"],"x":[-5,5]}. '
     'To chart data write a ```chart block: {"type":"bar","labels":["A","B"],'
-    '"series":[{"name":"S","data":[1,2]}]} (type bar, line, pie or scatter; '
-    'one plain number per label). Fence language: plot or chart only.\n'
+    '"series":[{"name":"S","data":[1,2]}]}.\n'
     '- $useQuietly';
 
 /// The sentence that replaces "Treat the user as an adult and answer

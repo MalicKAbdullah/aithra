@@ -1,4 +1,3 @@
-import '../../schema.dart';
 import '../../tool.dart';
 import 'clock.dart';
 
@@ -22,21 +21,23 @@ class SetTimer extends Tool {
   @override
   ToolRisk get risk => ToolRisk.confirm;
   @override
-  Map<String, Object?> get inputSchema => objectSchema(
-    {'duration': durationProp('How long.'), 'label': stringProp('Timer name.')},
-    required: ['duration'],
-  );
+  Map<String, Object?> get inputSchema => objectSchema({
+    'duration': durationProp('How long.'),
+    'label': stringProp('What it is for, if they said.'),
+  });
 
   @override
   String summary(Map<String, Object?> a) => [
-    lengthText(durationSeconds(a['duration']! as String)!),
+    lengthText(lengthOf(a['duration']).inSeconds),
     if (a['label'] case final String label) label,
   ].join(' · ');
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
-    final s = durationSeconds(args['duration']! as String)!;
-    return s > maxTimerSeconds
+    if (args['duration'] == null) {
+      return const Unresolved('No length was given. Ask how long.');
+    }
+    return lengthOf(args['duration']).inSeconds > maxTimerSeconds
         ? const Unresolved(
             'Android timers run at most 24 hours. Tell the user; set an '
             'alarm instead if they want one.',
@@ -50,7 +51,7 @@ class SetTimer extends Tool {
     Map<String, Object?> a,
     RunContext context,
   ) async {
-    final seconds = durationSeconds(a['duration']! as String)!;
+    final seconds = lengthOf(a['duration']).inSeconds;
     final launch = await env.startIntent({
       'action': 'android.intent.action.SET_TIMER',
       'extras': {

@@ -50,7 +50,7 @@ Every reply shows its own speed. To run the same benchmark on your phone and sha
 
 | | |
 |---|---|
-| ⚡ **Actions** | "Wake me at 6:30", "add lunch with Sara on Friday", "text Mum I'm running late": Aithra sets alarms and timers, adds calendar events and reminders, drafts messages and emails, calls, opens apps and maps, and toggles the flashlight, volume and Do Not Disturb. Anything that changes something waits for your tap. You can switch each tool on or off. |
+| ⚡ **Actions** | "Wake me at 6:30", "add lunch with Sara on Friday", "text Mum I'm running late": Aithra sets alarms and timers, adds calendar events and reminders, drafts messages and emails, calls, opens apps and maps, and toggles the flashlight, volume and Do Not Disturb. Anything that changes something waits for your tap. You can switch each tool on or off, or all of it with one switch: Aithra then only answers. |
 | 🧩 **Tools from other apps** | Apps can offer Aithra their own tools through an on-device protocol shaped like MCP. A provider is off until you enable it, and every call it handles waits for your tap. See [docs/tools.md](docs/tools.md) to build one. |
 | 🟠 **Your phone's assistant** | Set Aithra as the default digital assistant, then long-press power in any app. It reads the screen, and the screenshot if you allow it, and answers about what you're looking at. |
 | 📚 **Library** | Pick folders of PDFs, Word and text files. Aithra indexes them in the background, keeps the index encrypted, and answers with the exact file and page. |

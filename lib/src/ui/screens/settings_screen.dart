@@ -1,4 +1,5 @@
 import 'package:core_lock/core_lock.dart';
+import 'package:core_star/core_star.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
@@ -129,18 +130,29 @@ class SettingsScreen extends StatelessWidget {
                 listenable: s.settings,
                 builder: (context, _) => SettingsTile(
                   icon: Icons.touch_app_outlined,
-                  title: 'Linked apps',
-                  subtitle: !s.settings.actionsEnabled
-                      ? 'Off · Aithra only answers'
-                      : s.settings.autoRun
-                      ? 'Clock, Calendar, Phone and more · Auto'
-                      : 'Clock, Calendar, Phone and more · Ask first',
-                  onTap: () => _push(context, const LinkedAppsScreen()),
+                  title: 'Act on your phone',
+                  subtitle: s.settings.actionsEnabled
+                      ? 'Set alarms, add events, open apps and more'
+                      : 'Off · Aithra only answers',
+                  onTap: () => s.settings.update(
+                    (x) => x.actionsEnabled = !x.actionsEnabled,
+                  ),
                   trailing: Switch(
                     value: s.settings.actionsEnabled,
                     onChanged: (v) =>
                         s.settings.update((x) => x.actionsEnabled = v),
                   ),
+                ),
+              ),
+              ListenableBuilder(
+                listenable: s.settings,
+                builder: (context, _) => SettingsTile(
+                  icon: Icons.apps_outlined,
+                  title: 'Linked apps',
+                  subtitle: s.settings.autoRun
+                      ? 'Clock, Calendar, Phone and more · Auto'
+                      : 'Clock, Calendar, Phone and more · Ask first',
+                  onTap: () => _push(context, const LinkedAppsScreen()),
                 ),
               ),
               const _AssistantSetting(),
@@ -265,6 +277,7 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: 'Speed test results and diagnostics',
                 onTap: () => _push(context, const PerformanceScreen()),
               ),
+              StarTile(prompt: s.star),
             ],
           ),
           const SizedBox(height: AppSpacing.md),

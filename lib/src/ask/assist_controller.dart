@@ -10,9 +10,12 @@ import '../chat/context_builder.dart';
 import '../engine/engine_service.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
+import '../prompt_dates.dart';
+import '../tools/action_writer.dart';
+import '../tools/engine_calls.dart';
+import '../tools/phone_areas.dart';
 import '../tools/tool.dart';
 import '../tools/tool_history.dart';
-import '../tools/tool_kit.dart';
 import '../tools/tool_protocol.dart';
 import '../tools/tool_run.dart';
 import '../ui/widgets/action_card.dart' show RunControls;
@@ -81,7 +84,10 @@ class AssistController extends ChangeNotifier {
   bool _firstFitted = false;
   AssistReply? _awaiting;
   ToolMode _mode = ToolMode.off;
-  ToolOffer? _offer;
+  PhoneOffer? _phone;
+
+  /// What the declared tool costs in the prompt, beside the system message.
+  int _declarationTokens = 0;
   Generation? _generation;
   bool _stopRequested = false;
   int? _usedTokens;
@@ -106,7 +112,7 @@ class AssistController extends ChangeNotifier {
         'user',
         first ? _firstTurn(question.trim()) : question.trim(),
         images,
-        nowNote(DateTime.now()),
+        clockNote(base.tools.env.now()),
       ),
     );
     notifyListeners();
@@ -160,7 +166,7 @@ class AssistController extends ChangeNotifier {
     ],
     [
       for (final r in t.results)
-        {'name': r.name, (r.isError ? 'error' : 'result'): r.modelResult},
+        {'name': r.name, (r.isError ? 'error' : 'result'): r.text},
     ],
   );
 
@@ -195,7 +201,7 @@ class AssistController extends ChangeNotifier {
         final g = _generation = engine.generate(
           [EngineTurn('system', setup.system), ..._history],
           keepContext: true,
-          tools: _offer?.declarations,
+          tools: _mode == ToolMode.native ? _phone!.declarations : null,
         );
         final raw = StringBuffer();
         var shown = 0;
@@ -224,22 +230,53 @@ class AssistController extends ChangeNotifier {
           calls = [
             for (final c in g.toolCalls)
               RawCall(c['name']! as String, c['arguments']),
+            for (final c in g.unreadableCalls) unreadableCall(c),
           ];
           text = answer.full.trim();
         }
         final runner = calls.isEmpty
             ? null
-            : ToolRunner(_offer!.registry, base.tools.env);
-        final runs = [
-          for (final c in calls)
-            await runner!.propose(c.name, c.arguments, error: c.error),
+            : ToolRunner(_phone!.registry, base.tools.env);
+        // What earlier replies to the same question did.
+        final chain = [
+          for (final e in entries.skip(
+            entries.lastIndexWhere((e) => e is AssistQuestion),
+          ))
+            if (e is AssistReply) ...e.runs,
         ];
+        final runs = runner == null
+            ? <ToolRun>[]
+            : newRuns(
+                await writeHandoffs(
+                  ActionWriter(
+                    engineCalls(
+                      engine,
+                      native: _mode == ToolMode.native,
+                      onStart: (g) => _generation = g,
+                    ),
+                  ),
+                  runner,
+                  _phone!,
+                  calls,
+                  now: base.tools.env.now(),
+                  said: entries.whereType<AssistQuestion>().last.text,
+                  earlier: [
+                    for (final e in entries)
+                      if (e is AssistReply)
+                        for (final r in e.runs)
+                          if (r.state == RunState.done) r,
+                  ],
+                ),
+                chain,
+              );
         final reply = AssistReply(text, runs);
         if (text.isNotEmpty || runs.isNotEmpty) entries.add(reply);
         answer.reset();
         notifyListeners();
         for (final (i, r) in runs.indexed) {
-          if (runner!.runsOnItsOwn(r)) await _execute(runner, reply, i, false);
+          if (runner!.runsOnItsOwn(r, chain)) {
+            await _execute(runner, reply, i, false);
+          }
         }
         if (runs.isEmpty) {
           _history.add(EngineTurn('model', text));
@@ -251,6 +288,7 @@ class AssistController extends ChangeNotifier {
         }
         _finishExchange(reply);
         notifyListeners();
+        if (!ToolRunner.goesOn(runs, chain)) return;
       }
     } on PlatformException catch (e) {
       error = e.message ?? e.code;
@@ -282,10 +320,6 @@ class AssistController extends ChangeNotifier {
     Future<int> cost(String text) async => counted.counts == null
         ? estimateTokens(text, ratio)
         : (await engine.countTokens([EngineTurn('user', text)])).counts!.single;
-    final declarations = switch (_offer) {
-      null => 0,
-      final o => o.declarationTokens,
-    };
     final fitted = await fitMessage(
       PromptMessage(
         seq: 0,
@@ -298,13 +332,13 @@ class AssistController extends ChangeNotifier {
           replyHeadroom(contextSize) -
           (counted.counts?.first ?? estimateTokens(system, ratio)) -
           (counted.overhead ?? 0) -
-          declarations,
+          _declarationTokens,
       cost: cost,
     );
     return EngineTurn(first.role, fitted.text, first.images);
   }
 
-  /// The system message, and the tools offered (ToolKit.offer).
+  /// The system message, and what the user lets Aithra do on the phone.
   Future<({String system})> _setup(ModelSpec spec, int contextSize) async {
     final settings = base.settings;
     final engine = base.engine;
@@ -323,29 +357,19 @@ class AssistController extends ChangeNotifier {
       budget: systemBudget(contextSize),
       cost: cost,
     );
-    // Tools are measured against the question; the screen's text, which
-    // rides with the first question, is fitted to what they leave.
+    final phone = _phone = await base.tools.phone();
     final native = spec.runtime == Runtime.litertlm;
-    final question = entries.whereType<AssistQuestion>().last.text;
-    final offer = _offer = await base.tools.offer(
-      native: native,
-      budget: toolBudget(
-        contextSize,
-        overhead: 0,
-        message: await cost(question),
-      ),
-      modelId: spec.id,
-      request: question,
-      costs: (texts) async => [for (final t in texts) await cost(t)],
-    );
-    final (mode, toolText) = switch (offer) {
-      null => (ToolMode.off, ''),
-      final o => (native ? ToolMode.native : ToolMode.text, o.instructions),
-    };
-    _mode = mode;
+    _mode = phone == null
+        ? ToolMode.off
+        : native
+        ? ToolMode.native
+        : ToolMode.text;
+    _declarationTokens = _mode == ToolMode.native
+        ? await cost(phone!.declarations)
+        : 0;
     return (
       system: buildSystemPrompt(
-        draft.withTier(tier).withTools(toolText, canAct: _mode != ToolMode.off),
+        draft.withTier(tier).withPhone(phonePrompt(phone, _mode)),
       ),
     );
   }
