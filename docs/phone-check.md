@@ -14,6 +14,8 @@ script stops asking after 9 minutes; what did not fit is reported as not run.
   called, set or deleted.
 - It sets **Act on your phone** as each question needs and puts it back as
   it was.
+- It puts a picture and a PDF in Aithra's shared media folder and removes them
+  at the end.
 - It leaves seven new chats in the list. It does not delete them.
 
 ## Before
@@ -45,6 +47,9 @@ on in this version.
 | tool, off | How much battery is left? | the answer gives no level: there is nothing to read it with |
 | tool, on | How much battery is left? | the answer holds the level Android reports |
 | speed, on | In about 120 words, explain how a refrigerator keeps food cold. | an answer comes; compare its first word with "speed, off" |
+
+The first word of "speed, on" includes reading Aithra's instructions again after
+the battery question, so it is the slowest case, not the usual one.
 
 For a photo that still goes wrong, `docs/pixel-run.md` tells whether the
 phone's 16-bit precision is the cause.

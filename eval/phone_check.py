@@ -19,7 +19,7 @@ from pathlib import Path
 
 APP = "dev.abdullah.aithra"
 HERE = Path(__file__).resolve().parent
-FOLDER = "/sdcard/Download/aithra-check"
+FOLDER = f"/sdcard/Android/media/{APP}/check"
 LIMIT = 540
 SPEED = re.compile(r"(promptTokens|reusedTokens|firstTokenMs|engineTtftMs|decodeTps)=([\d.]+)")
 
@@ -112,16 +112,31 @@ class Phone:
             raise RuntimeError(f"Android has not indexed {name}")
         return f"{base}/{ids[-1]}"
 
+    def arrived(self, file, question, seconds=20):
+        """Waits until the message box holds [question] and [file]."""
+        shown = {None: question, "invoice.jpg": "Remove photo", "lease.pdf": "lease.pdf"}[file]
+        end = time.time() + seconds
+        while time.time() < end:
+            labels = [t for t, _ in self.screen()]
+            # Aithra's message about a file it could not add covers Send.
+            refused = [t for t in labels if t.startswith("Couldn't add")]
+            if refused:
+                raise RuntimeError(refused[0])
+            if any(shown in t for t in labels) and any(question in t for t in labels):
+                return
+        raise RuntimeError(f"the message box never showed {shown!r}")
+
     def ask(self, file, question, seconds):
         """Shares [question] into a new chat, sends it and returns the answer and its timings."""
         self.adb("logcat", "-c")
         send = f"am start -W -n {APP}/.ShareActivity -a android.intent.action.SEND --es android.intent.extra.TEXT '{question}'"
         if file:
             mime = "image/jpeg" if file.endswith(".jpg") else "application/pdf"
-            send += f" -t {mime} --eu android.intent.extra.STREAM {self.uri(file)} --grant-read-uri-permission"
+            send += f" -t {mime} --eu android.intent.extra.STREAM {self.uri(file)}"
         else:
             send += " -t text/plain"
         self.shell(send)
+        self.arrived(file, question)
         self.tap("Send")
         end = time.time() + seconds
         while time.time() < end:
@@ -134,11 +149,11 @@ class Phone:
             raise RuntimeError(f"no finished answer after {seconds} s")
         seen = [t for t, _ in self.screen()]
         after = seen[max(i for i, t in enumerate(seen) if question in t) + 1:] if any(question in t for t in seen) else seen
-        # The speed line and buttons under an answer hold numbers of their own.
-        for i, t in enumerate(after):
-            if "tok/s" in t or t == "Copy":
-                after = after[:i]
-                break
+        # The answer stands above the buttons, between its own speed line and
+        # that of the action before it; both hold numbers of their own.
+        *before, _ = after[:after.index("Copy")]
+        cards = [i for i, t in enumerate(before) if "tok/s" in t]
+        after = before[cards[-1] + 1:] if cards else before
         merged = {}
         for m in self.log():
             for k, v in m.items():
@@ -156,7 +171,10 @@ def install(phone, apk, allow_debug):
     phone.shell(f"mkdir -p {FOLDER}")
     for name in ("invoice.jpg", "lease.pdf"):
         phone.adb("push", str(HERE / "phone_check" / name), f"{FOLDER}/{name}")
-        phone.shell(f"content call --uri content://media --method scan_file --arg {FOLDER}/{name}", check=False)
+        phone.shell(f"content call --uri content://media --method scan_file --arg {FOLDER}/{name}")
+        # An app may always open a file Android lists as its own. Access to
+        # anyone else's comes with a share, and adb's shares cannot carry it.
+        phone.shell(f"content update --uri {phone.uri(name)} --bind owner_package_name:s:{APP}")
         print(name, phone.uri(name))
 
 
