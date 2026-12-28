@@ -46,6 +46,21 @@ void main() {
       );
     });
 
+    test('its words as plain text need no language of their own', () {
+      expect(
+        Visual.parse('cycle', 'Water\nRain\nVapour').text,
+        'Water\n1. Rain\n2. Vapour\n↩ 1',
+      );
+      expect(
+        Visual.parse('timeline', 'Move\nToday | Van ✓\nSun | Move').text,
+        'Move\nToday: Van ✓\nSun: Move',
+      );
+      expect(
+        plainCode('timeline', 'Move\nNo date here\nNor here'),
+        'Move\n• No date here\n• Nor here',
+      );
+    });
+
     test('a decision in any language', () {
       final d =
           Visual.parse('decide', 'T\nQ?\nہاں: A | b\nنہیں: C\nThen call')
@@ -126,7 +141,7 @@ void main() {
     test('copy and share give the words, never the block', () {
       expect(
         plainText(reply),
-        'Kettle\n1. Fill: Halfway\n\nDone.\n\n• Move\n• No date',
+        'Kettle\n1. Fill: Halfway\n\nDone.\n\nMove\n• No date',
       );
       expect(plainPreview(reply), isNot(contains('|')));
       expect(markdownHtml(reply), isNot(contains('<pre>')));
@@ -213,6 +228,8 @@ void main() {
     testWidgets('an unreadable block is a list, not code', (tester) async {
       await tester.pumpWidget(host('```timeline\nMove\nNo date here\n```'));
       expect(find.text('No date here'), findsOneWidget);
+      // The title is a line of its own, so only the entry has a bullet.
+      expect(find.text('•'), findsOneWidget);
       expect(find.byType(CodeBlock), findsNothing);
       expect(find.byType(VisualCard), findsNothing);
     });

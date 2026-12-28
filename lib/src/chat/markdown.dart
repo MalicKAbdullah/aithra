@@ -930,7 +930,11 @@ String plainCode(String language, String code) {
     try {
       return Visual.parse(language, code).text;
     } on FormatException {
-      return Visual.readable(code).map((l) => '• $l').join('\n');
+      final lines = Visual.readable(code);
+      return [
+        ...lines.take(1),
+        for (final l in lines.skip(1)) '• $l',
+      ].join('\n');
     }
   }
   if (!ChartSpec.languages.contains(language)) return code;

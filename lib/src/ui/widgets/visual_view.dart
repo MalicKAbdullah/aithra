@@ -74,7 +74,9 @@ class _Listed extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final line in lines)
+          // The first line of a block is its title.
+          for (final line in lines.take(1)) Text(line, style: style),
+          for (final line in lines.skip(1))
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
               child: Row(

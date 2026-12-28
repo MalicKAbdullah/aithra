@@ -109,7 +109,7 @@ class Cycle extends Visual {
   String get text => [
     title,
     for (final (i, s) in stages.indexed) '${i + 1}. $s',
-    if (stages.length > 1) 'Then back to 1.',
+    if (stages.length > 1) '↩ 1',
   ].join('\n');
 }
 
@@ -152,7 +152,7 @@ class Timeline extends Visual {
   @override
   String get text => [
     title,
-    for (final e in events) '${e.date}: ${e.event}${e.done ? ' (done)' : ''}',
+    for (final e in events) '${e.date}: ${e.event}${e.done ? ' ✓' : ''}',
   ].join('\n');
 }
 

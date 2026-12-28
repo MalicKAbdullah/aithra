@@ -547,7 +547,7 @@ class TableBlock extends StatelessWidget {
                     Icons.check_rounded,
                     size: 14,
                     color: c.accent,
-                    semanticLabel: 'better',
+                    semanticLabel: '✓',
                   ),
                 )
               : null,
