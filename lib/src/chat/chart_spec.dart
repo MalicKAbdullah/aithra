@@ -82,7 +82,10 @@ class PlotSpec extends ChartSpec {
   final double? yMax;
 }
 
-enum ChartType { bar, line, pie, scatter }
+/// [bar] is rows, one per category; [column] is upright, for labels that run
+/// in order such as months. The data cannot say which its labels are, so the
+/// model does.
+enum ChartType { bar, column, line, pie, scatter }
 
 class Series {
   const Series(this.name, this.values);
@@ -99,6 +102,8 @@ class DataChart extends ChartSpec {
     required this.type,
     required this.labels,
     required this.series,
+    this.subtitle = '',
+    this.unit = '',
   });
 
   factory DataChart._from(Map<String, Object?> json) {
@@ -106,7 +111,9 @@ class DataChart extends ChartSpec {
         .where((t) => t.name == json['type'])
         .firstOrNull;
     if (type == null) {
-      throw const FormatException('"type" must be bar, line, pie or scatter');
+      throw const FormatException(
+        '"type" must be bar, column, line, pie or scatter',
+      );
     }
     final rawLabels = json['labels'] ?? const <Object?>[];
     if (rawLabels is! List<Object?>) {
@@ -162,14 +169,49 @@ class DataChart extends ChartSpec {
     return DataChart(
       title: _string(json['title']),
       type: type,
+      subtitle: _string(json['subtitle']),
+      unit: _string(json['unit']),
       labels: labels,
       series: series,
     );
   }
 
   final ChartType type;
+  final String subtitle;
+
+  /// What the values are counted in, such as "$" or "h"; may be empty.
+  final String unit;
   final List<String> labels;
   final List<Series> series;
+
+  /// [v] with its unit, as a reader writes it: a currency sign goes before
+  /// the number, a percent sign right after it and any other unit after a
+  /// space.
+  String value(double v) {
+    final negative = v < 0;
+    final digits = groupThousands(_num(v.abs()));
+    final s = unit.isEmpty
+        ? digits
+        : _currency.hasMatch(unit)
+        ? '$unit$digits'
+        : unit == '%'
+        ? '$digits%'
+        : '$digits $unit';
+    return negative ? '−$s' : s;
+  }
+
+  /// The chart in words, for a screen reader.
+  String get description => [
+    '${type == ChartType.pie ? 'Split bar' : '${type.name} chart'}'
+        '${title.isEmpty ? '' : ': $title'}',
+    if (subtitle.isNotEmpty) subtitle,
+    if (type == ChartType.scatter)
+      for (final s in series)
+        '${s.name} ${s.values.map((p) => '(${_num(p.$1)}, ${value(p.$2)})').join(' ')}'
+    else
+      for (var i = 0; i < labels.length; i++)
+        '${labels[i]} ${[for (final s in series) '${series.length > 1 ? '${s.name} ' : ''}${value(s.values[i].$2)}'].join(', ')}',
+  ].join('. ');
 
   /// The data as tab-separated values, which spreadsheets paste as cells.
   String tsv() {
@@ -186,6 +228,22 @@ class DataChart extends ChartSpec {
         [labels[i], for (final s in series) _num(s.values[i].$2)].join('\t'),
     ].join('\n');
   }
+}
+
+final _currency = RegExp(r'^\p{Sc}+$', unicode: true);
+
+/// [number] with its thousands separated by commas.
+String groupThousands(String number) {
+  if (number.startsWith('−')) return '−${groupThousands(number.substring(1))}';
+  final dot = number.indexOf('.');
+  final whole = dot < 0 ? number : number.substring(0, dot);
+  if (number.contains('e') || whole.length < 4) return number;
+  final b = StringBuffer();
+  for (var i = 0; i < whole.length; i++) {
+    if (i > 0 && (whole.length - i) % 3 == 0) b.write(',');
+    b.write(whole[i]);
+  }
+  return '$b${dot < 0 ? '' : number.substring(dot)}';
 }
 
 String _num(double v) =>

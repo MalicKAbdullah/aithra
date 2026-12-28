@@ -1,4 +1,5 @@
 import 'chart_spec.dart';
+import 'visual_spec.dart';
 
 /// A small Markdown parser for chat replies: fenced code, display math,
 /// headings, lists (with task items), quotes, tables, rules and paragraphs,
@@ -912,7 +913,7 @@ String _plainBlocks(List<MdBlock> blocks) {
             }} '
             '${_inlinePlain(text).replaceAll('\n', '\n${'  ' * indent}  ')}',
       MdQuote(:final blocks) => _plainBlocks(blocks),
-      MdCode(:final language, :final code) => _plainCode(language, code),
+      MdCode(:final language, :final code) => plainCode(language, code),
       MdMath(:final tex) => tex,
       MdTable() => tableTsv(block),
       MdRule() => '———',
@@ -922,8 +923,16 @@ String _plainBlocks(List<MdBlock> blocks) {
   return b.toString();
 }
 
-/// A chart's data rather than its JSON spec, when the spec is drawable.
-String _plainCode(String language, String code) {
+/// What a drawing says, rather than the lines or JSON that ask for it; other
+/// code as written.
+String plainCode(String language, String code) {
+  if (Visual.languages.contains(language)) {
+    try {
+      return Visual.parse(language, code).text;
+    } on FormatException {
+      return Visual.readable(code).map((l) => '• $l').join('\n');
+    }
+  }
   if (!ChartSpec.languages.contains(language)) return code;
   try {
     return switch (ChartSpec.parse(language, code)) {
@@ -962,7 +971,8 @@ String plainPreview(String source) {
           ...header,
           for (final r in rows) ...r,
         ].map((c) => _inlinePlain(c, urls: false)).join(' '),
-        MdCode(:final code) || MdMath(tex: final code) => code,
+        MdCode(:final language, :final code) => plainCode(language, code),
+        MdMath(:final tex) => tex,
         MdRule() => '',
       },
   ];
@@ -1039,8 +1049,11 @@ String _htmlBlocks(List<MdBlock> blocks) {
       MdParagraph(:final text) => '<p>${_inlineHtml(text)}</p>',
       MdQuote(:final blocks) =>
         '<blockquote>${_htmlBlocks(blocks)}</blockquote>',
+      MdCode(:final language, :final code)
+          when Visual.languages.contains(language) =>
+        '<p>${_escape(plainCode(language, code)).replaceAll('\n', '<br>')}</p>',
       MdCode(:final language, :final code) =>
-        '<pre><code>${_escape(_plainCode(language, code))}</code></pre>',
+        '<pre><code>${_escape(plainCode(language, code))}</code></pre>',
       MdMath(:final tex) => '<p><code>${_escape(tex)}</code></p>',
       MdRule() => '<hr>',
       MdTable(:final header, :final rows) =>

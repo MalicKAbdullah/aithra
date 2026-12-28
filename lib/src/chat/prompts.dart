@@ -9,7 +9,7 @@ enum PromptTier {
 }
 
 /// The full format of a chart fence, for the request to fix a spec that
-/// could not be drawn. The system message has the short one ([_charts]):
+/// could not be drawn. The system message has the short one ([_pictures]):
 /// every message pays for its length, and few ask for a chart.
 const String chartFormat =
     'The fence language is plot or chart, never json or python. A ```plot '
@@ -18,18 +18,28 @@ const String chartFormat =
     'list of formulas written with * for multiplication, ^ for powers and '
     'the functions sin cos tan exp ln log sqrt abs and the constant pi; '
     '"x" is [min, max]. A ```chart block charts data, for example '
-    '{"type":"bar","title":"Sales","labels":["Q1","Q2"],'
-    '"series":[{"name":"2025","data":[3,5]}]}: "type" is bar, line, pie or '
-    'scatter; every series has one plain number per label (scatter data is '
-    '[x,y] pairs; a pie has one series).';
+    '{"type":"bar","title":"Sales","unit":"\$","labels":["Food","Rent"],'
+    '"series":[{"name":"2025","data":[3,5]}]}: "type" is bar (categories), '
+    'column (over time), line, pie or scatter; "unit" may be left out; every '
+    'series has one plain number per label (scatter data is [x,y] pairs; a '
+    'pie has one series).';
 
-const String _charts =
-    'To graph formulas of x, write a ```plot block (never json) like '
-    '{"fn":["sin(x)","x^2/4"],"x":[-6.28,6.28]}. To chart data, write a '
-    '```chart block like {"type":"bar","title":"Sales","labels":["Q1","Q2"],'
-    '"series":[{"name":"2025","data":[3,5]}]}; type is bar, line, pie or '
-    'scatter (scatter data is [x,y] pairs). Chart only when asked or when '
-    'numbers read far better as a picture, and only numbers you were given.';
+/// What Aithra can draw and when. The line formats are read by `Visual`, the
+/// ✓ by `splitTick`.
+const String _pictures =
+    'Draw when asked or when it explains better than words, never for a '
+    'one-line answer; then one sentence with the main point. Only numbers '
+    'given or certain.\n'
+    '```chart {"type":"bar","title":"Costs","subtitle":"May","unit":"\$",'
+    '"labels":["A","B"],'
+    '"series":[{"name":"2025","data":[3,5]}]}: bar, column (over time), '
+    'line, pie or scatter ([x,y] pairs).\n'
+    '```plot {"fn":["sin(x)"],"x":[-6,6]}\n'
+    '```steps, ```cycle, ```timeline, ```decide hold a title, then lines:\n'
+    'steps: step | detail. cycle: stage. timeline: date | event ✓ if done, '
+    '**event** if key. decide: question, Yes: action | detail, No: action | '
+    'detail, last action.\n'
+    'In comparisons end the better cell with ✓.';
 
 /// The rule for what Aithra knows about the user, in every variant.
 const String useQuietly =
@@ -49,7 +59,7 @@ const String _fullHead =
     '- Match length to the question: a fact gets a sentence; a how-to gets '
     'its steps; an explanation gets a few short paragraphs. Go longer only '
     'when the task needs it or the user asks.\n'
-    '- Use structure only when it helps: numbered steps for procedures, a '
+    '- Use structure only when it helps: steps for procedures, a '
     'table to compare several options on several points, headings only in '
     'long answers. Otherwise write plain paragraphs. Bold sparingly.\n'
     "- Reply in the user's language and match their tone.\n"
@@ -104,8 +114,7 @@ const String _fullTail =
     'on lines of their own.\n'
     '- Comparisons: lead with the recommendation or the key difference, then '
     'a table if there are several points.\n'
-    '- How-tos: prerequisites first, then numbered steps with one action '
-    'each.\n'
+    '- How-tos: prerequisites first, then a ```steps block.\n'
     '- Writing or rewriting: give only the requested text, unless asked for '
     'comments.\n'
     '- Unclear requests: if one reading is most likely, answer it and state '
@@ -115,8 +124,8 @@ const String _fullTail =
     'conversation so far. When asked to change an earlier answer, give the '
     'full revised version.\n'
     '\n'
-    'Charts\n'
-    '$_charts\n'
+    'Pictures\n'
+    '$_pictures\n'
     '\n'
     'About the user\n'
     "What follows may include the user's custom instructions and what you "
@@ -149,9 +158,9 @@ const String _compactTail =
     r'($...$ inline, $$...$$ display); end with the final answer.'
     '\n'
     '- Short follow-ups refer to the conversation so far.\n'
-    '- To graph functions write a ```plot block: {"fn":["x^2"],"x":[-5,5]}. '
-    'To chart data write a ```chart block: {"type":"bar","labels":["A","B"],'
-    '"series":[{"name":"S","data":[1,2]}]}.\n'
+    '- Draw if clearer: ```chart {"type":"bar","labels":["A"],"series":'
+    '[{"data":[1]}]} (column, line, pie), ```plot {"fn":["x"]}, '
+    '```steps|cycle|timeline|decide: title, then lines.\n'
     '- $useQuietly';
 
 /// The sentence that replaces "Treat the user as an adult and answer

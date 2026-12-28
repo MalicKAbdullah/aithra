@@ -228,11 +228,11 @@ void main() {
     test('the built-in instructions stay short', () {
       // Every first message is read in full before a word appears, and past
       // about 2,000 tokens a 16-bit GPU misreads. This is what they took
-      // when only answering, 775 tokens in Gemma 4's tokenizer.
+      // when only answering, 832 tokens in Gemma 4's tokenizer.
       final system = buildSystemPrompt(
         SystemContext(now: DateTime(2026, 12, 8)),
       );
-      expect(system.length, lessThanOrEqualTo(3193));
+      expect(system.length, lessThanOrEqualTo(3406));
     });
 
     test('system prompt includes instructions, memories, summary', () {
