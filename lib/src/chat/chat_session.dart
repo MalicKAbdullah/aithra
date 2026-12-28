@@ -350,6 +350,24 @@ class ChatSession extends ChangeNotifier {
   bool get hasMore => _hasMore && _conversation != null;
   bool get busy => phase != ReplyPhase.idle;
 
+  int _views = 0;
+  Completer<void>? _unseen;
+
+  /// A screen shows this session until it calls [hide].
+  void show() => _views++;
+
+  void hide() {
+    if (--_views > 0) return;
+    _unseen?.complete();
+    _unseen = null;
+  }
+
+  /// Completes once no screen shows this session. A screen outlives the
+  /// moment another chat is opened: it fades out, and saves its draft when
+  /// it goes.
+  Future<void> get unseen =>
+      _views == 0 ? Future.value() : (_unseen ??= Completer<void>()).future;
+
   /// Whether a photo is among the messages read so far.
   bool get showsPhotos => _messages.any((m) => m.imageIds.isNotEmpty);
 

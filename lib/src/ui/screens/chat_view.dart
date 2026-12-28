@@ -67,6 +67,7 @@ class _ChatViewState extends State<ChatView> {
   void initState() {
     super.initState();
     _session
+      ..show()
       ..addListener(_takeReveal)
       ..addListener(_preparePhotos);
     _session.finding.addListener(_findToggled);
@@ -225,6 +226,7 @@ class _ChatViewState extends State<ChatView> {
     }
     _composer.dispose();
     _scroll.dispose();
+    _session.hide();
     super.dispose();
   }
 

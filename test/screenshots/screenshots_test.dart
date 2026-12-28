@@ -51,7 +51,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../fake_replies.dart';
 
 const _dpr = 2.625;
 const _phys = Size(1080, 2400);
@@ -90,7 +93,7 @@ class MemStorage implements ISecureStorage {
   Future<Map<String, String>> readAll() async => Map.of(_v);
 }
 
-class FakeNative extends NativeBridge {
+class FakeNative extends NativeBridge with FakeReplies {
   FakeNative._(this._events)
     : super(channel: const MethodChannel('fake'), events: _events.stream);
   factory FakeNative() => FakeNative._(StreamController<Object?>.broadcast());
@@ -329,6 +332,9 @@ class FakeNative extends NativeBridge {
   Future<({List<int>? counts, int? overhead})> countTokens(
     List<EngineTurn> turns,
   ) async => (counts: null, overhead: null);
+
+  @override
+  Future<List<Map<String, Object?>>> dbActions(String convId) async => [];
 
   @override
   Future<void> dbSetTokens(Map<int, int> counts, String model) async {}
@@ -839,6 +845,7 @@ void _seedChats(FakeNative n, Uint8List photo) {
         'ord': ord,
         'page': page,
         'name': 'ferry-timetable.pdf',
+        'inLibrary': false,
       },
   ];
   n.conversations.add(conv('data', 'Running this month', now - 20 * min));
@@ -948,6 +955,19 @@ Future<Harness> _build(
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('fake'),
     (_) async => null,
+  );
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel('core_star'),
+    (_) async => Directory.systemTemp.path,
+  );
+  // Installed today, so the card that asks for a star stays away.
+  PackageInfo.setMockInitialValues(
+    appName: 'Aithra',
+    packageName: 'dev.abdullah.aithra',
+    version: '0.11.0',
+    buildNumber: '17',
+    buildSignature: '',
+    installTime: DateTime.now(),
   );
 
   final native = FakeNative();

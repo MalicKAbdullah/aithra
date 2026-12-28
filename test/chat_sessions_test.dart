@@ -693,6 +693,26 @@ void main() {
       expect(h.sessions.replying(aId), isFalse);
     });
 
+    test('a chat outlasts the screen that shows it, which fades out after '
+        'another is opened', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current..show();
+      unawaited(a.send('Explain tides', const []));
+      await h.settle();
+      h.native.finish('The moon pulls the sea.');
+      await h.settle();
+
+      h.sessions.startNew();
+      await h.settle();
+      void listener() {}
+      a
+        ..addListener(listener)
+        ..removeListener(listener)
+        ..hide();
+      await h.settle();
+      expect(() => a.addListener(listener), throwsFlutterError);
+    });
+
     test('coming back to a chat that is still replying shows the same '
         'session, still streaming', () async {
       final h = await Harness.start();
