@@ -3,6 +3,7 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../assistant.dart';
 import '../../chat/chat_session.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
@@ -280,8 +281,8 @@ class _StatusBanner extends StatelessWidget {
           return banner(
             'Tuning for your phone',
             tuning.givesWay
-                ? 'Testing ${tuning.label}. You can chat meanwhile.'
-                : 'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes.',
+                ? 'Testing ${tuning.label}. You can chat meanwhile. ${CalibrationStatus.ifLeft}'
+                : 'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes. ${CalibrationStatus.ifLeft}',
           );
         }
         if (s.modelSwitch.unseen) {

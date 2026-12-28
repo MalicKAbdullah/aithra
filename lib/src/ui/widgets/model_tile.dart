@@ -3,6 +3,7 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../assistant.dart';
 import '../../calibration/calibration.dart';
 import '../../models/catalog.dart';
 import '../../models/download_state.dart';
@@ -213,7 +214,7 @@ class ModelTile extends StatelessWidget {
                         ),
                         _ActionRow(
                           status: Text(
-                            'Tuning for your phone… testing ${calibrating.label}',
+                            'Tuning for your phone: testing ${calibrating.label}. ${CalibrationStatus.ifLeft}',
                             style: caption,
                           ),
                         ),

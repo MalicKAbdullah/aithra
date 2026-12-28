@@ -11,6 +11,8 @@ import 'package:aithra/src/engine/run_metrics.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
+import 'package:aithra/src/ui/widgets/composer.dart';
+import 'package:aithra/src/ui/widgets/composer_attach.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -113,6 +115,11 @@ class _Engine extends NativeBridge with FakeReplies {
       'cacheWrittenMb': 0.0,
     };
   }
+
+  final photo = Completer<Uint8List?>();
+
+  @override
+  Future<Uint8List?> pickImage() => photo.future;
 
   /// Loads and requests, in order.
   final log = <String>[];
@@ -259,8 +266,10 @@ void main() {
 
     test('comes when a photo is being chosen, and stays', () async {
       final (assistant, native) = await opened();
-      assistant.warmUp(photos: true);
+      assistant.photoChats.add('picker');
+      assistant.warmUp();
       await _settle();
+      assistant.photoChats.clear();
       assistant.warmUp();
       await _settle();
       expect(native.log, ['load', 'load with photos']);
@@ -306,6 +315,32 @@ void main() {
       expect(native.log, [photo ? 'load with photos' : 'load']);
       expect(native.embedderHolds, hasLength(1));
     }
+  });
+
+  test('a message being written and the photo picked for it outlast a model '
+      'freed behind the picker, which comes back once, with photos', () async {
+    final (assistant, native, _) = await _start();
+    assistant.warmUp();
+    await _settle();
+    final composer = ComposerController()..text.text = 'What is this?';
+    final picked = addPhoto(composer, native, assistant, camera: false);
+    await _settle();
+    // Android 12: the picker counts as having left.
+    assistant.didChangeAppLifecycleState(AppLifecycleState.paused);
+    native
+      ..send({'type': 'visibility', 'visible': false})
+      ..send({'type': 'engine', 'kind': 'unloaded'});
+    await _settle();
+    native.log.clear();
+    native.send({'type': 'visibility', 'visible': true});
+    assistant.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    native.photo.complete(Uint8List(1));
+    await picked;
+    await _settle();
+    expect(composer.text.text, 'What is this?');
+    expect(composer.images.value, hasLength(1));
+    expect(native.log, ['load with photos']);
+    composer.dispose();
   });
 
   test('a picker over the app does not let go of the model', () async {

@@ -3,6 +3,7 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../assistant.dart';
 import '../../calibration/calibration.dart';
 import '../../calibration/report.dart';
 import '../../engine/engine_service.dart';
@@ -142,7 +143,8 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
               if (active != null) ...[
                 const SizedBox(height: AppSpacing.xs + 2),
                 Text(
-                  'Tests every backend for ${active.name} on this phone.',
+                  'Tests every backend for ${active.name} on this phone. '
+                  '${CalibrationStatus.ifLeft}',
                   style: AithraType.caption.copyWith(color: c.textTertiary),
                 ),
               ],

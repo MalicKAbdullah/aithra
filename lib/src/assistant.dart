@@ -34,6 +34,10 @@ class CalibrationStatus {
 
   /// Whether a reply may start meanwhile, which stops it.
   final bool givesWay;
+
+  /// What leaving the app does to it (see CalibrationRunner).
+  static const String ifLeft =
+      'If you leave Aithra, this test starts again when you come back.';
 }
 
 /// Decides which model and backend answer the user, tunes new models to the
@@ -364,10 +368,10 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// read photos ([PhotoCheck]); a reply that arrives meanwhile cancels that
   /// (see [prepare]) and the next warm-up runs it again.
   ///
-  /// With [photos], or while a chat with photos is open ([photoChats]), the
-  /// part that reads them comes too: loading it while the user picks and
-  /// writes keeps the reply from waiting for it.
-  void warmUp({bool photos = false}) {
+  /// While a photo is on screen or being picked ([photoChats]), the part that
+  /// reads them comes too: loading it while the user picks and writes keeps
+  /// the reply from waiting for it.
+  void warmUp() {
     final spec = activeModel;
     if (spec == null || _calibration != null || engine.replying) return;
     if (backendFor(spec) == null) return;
@@ -383,14 +387,15 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
           await _inSlot(() => _checkPhotos(spec, path));
         }
         if (!engine.replying) {
-          await prepare(photos: photos || photoChats.isNotEmpty);
+          await prepare(photos: photoChats.isNotEmpty);
           warm.value++;
         }
       }().then((_) {}, onError: (_) {}),
     );
   }
 
-  /// The open chats that show a photo or are about to be sent one.
+  /// What needs the part that reads photos now: the open chats that show a
+  /// photo or are about to be sent one, and a photo being picked.
   final Set<Object> photoChats = {};
 
   bool _embedderHeld = false;
