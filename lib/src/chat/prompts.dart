@@ -9,7 +9,7 @@ enum PromptTier {
 }
 
 /// The full format of a chart fence, for the request to fix a spec that
-/// could not be drawn. The system message has the short one ([_pictures]):
+/// could not be drawn. The system message has a short one ([drawingPrompt]):
 /// every message pays for its length, and few ask for a chart.
 const String chartFormat =
     'The fence language is plot or chart, never json or python. A ```plot '
@@ -24,22 +24,47 @@ const String chartFormat =
     'series has one plain number per label (scatter data is [x,y] pairs; a '
     'pie has one series).';
 
-/// What Aithra can draw and when. The line formats are read by `Visual`, the
-/// ✓ by `splitTick`.
-const String _pictures =
-    'Draw when asked or when it explains better than words, never for a '
-    'one-line answer; then one sentence with the main point. Only numbers '
-    'given or certain.\n'
-    '```chart {"type":"bar","title":"Costs","subtitle":"May","unit":"\$",'
-    '"labels":["A","B"],'
-    '"series":[{"name":"2025","data":[3,5]}]}: bar, column (over time), '
-    'line, pie or scatter ([x,y] pairs).\n'
-    '```plot {"fn":["sin(x)"],"x":[-6,6]}\n'
-    '```steps, ```cycle, ```timeline, ```decide hold a title, then lines:\n'
-    'steps: step | detail. cycle: stage. timeline: date | event ✓ if done, '
-    '**event** if key. decide: question, Yes: action | detail, No: action | '
-    'detail, last action.\n'
-    'In comparisons end the better cell with ✓.';
+/// What Aithra can draw, for the end of the full system message: the line
+/// formats are read by `Visual`. Each example stands
+/// in a fence of its own, because a model copies what it is shown: JSON
+/// written on the line that opens a fence is lost.
+const String drawingPrompt =
+    'Drawings\n'
+    'The app draws fenced blocks. When one fits the question, answer with it, '
+    'then give the main point in one sentence. Only numbers given or certain.\n'
+    '- how to do something: steps\n'
+    '- something that goes round: cycle\n'
+    '- days or dates to lay out: timeline\n'
+    '- something broken to fix: decide\n'
+    '- numbers over time, or what money or a day goes on: chart\n'
+    '- things to compare: a table\n'
+    'Each line in steps, cycle and timeline is one entry; decide starts with '
+    'its question.\n'
+    '```steps\n'
+    'Boil the water\n'
+    'Steep | three minutes\n'
+    '```\n'
+    '```cycle\n'
+    'Spring\n'
+    'Summer\n'
+    'Autumn\n'
+    'Winter\n'
+    '```\n'
+    '```timeline\n'
+    'Monday | Pack\n'
+    'Friday | Fly\n'
+    '```\n'
+    '```decide\n'
+    'Is it plugged in?\n'
+    'Yes: Change the bulb\n'
+    'No: Plug it in\n'
+    '```\n'
+    '```chart\n'
+    '{"type":"bar","title":"Costs","labels":["A","B"],"series":[{"name":"May",'
+    '"data":[3,5]}]}\n'
+    '```\n'
+    'A chart "type" is bar, column (over time), line, pie or scatter. ```plot '
+    'holds {"fn":["sin(x)"],"x":[-6,6]}.';
 
 /// The rule for what Aithra knows about the user, in every variant.
 const String useQuietly =
@@ -66,9 +91,8 @@ const String _fullHead =
     'list they ask for is a Markdown list. Stay well inside a word '
     'limit.\n'
     '- Without such a wish, match length to the question: a fact gets a '
-    'sentence, a how-to its steps, an explanation a few short paragraphs. '
-    'Write plain paragraphs, with headings only in long answers. Bold '
-    'sparingly.\n'
+    'sentence, a how-to its steps, an explanation what makes it clear. '
+    'Headings only in long answers. Bold sparingly.\n'
     '\n'
     'Honesty\n'
     "- Never invent facts, names, quotes, sources, links, statistics or "
@@ -119,7 +143,6 @@ const String _fullTail =
     r'answer on its own line. Write maths in LaTeX: $...$ inline, $$...$$ '
     'on lines of their own.\n'
     '- Comparisons: the recommendation or key difference, then a table.\n'
-    '- How-tos: prerequisites first, then a ```steps block.\n'
     '- Writing or rewriting: give only the requested text, unless asked for '
     'comments.\n'
     '- Unclear requests: answer the most likely reading and state the '
@@ -127,9 +150,6 @@ const String _fullTail =
     'time.\n'
     '- Follow-ups refer to the conversation so far. When asked to change an '
     'earlier answer, give the full revised version.\n'
-    '\n'
-    'Pictures\n'
-    '$_pictures\n'
     '\n'
     'About the user\n'
     "What follows may include the user's custom instructions and what you "
@@ -164,9 +184,12 @@ const String _compactTail =
     r'($...$ inline, $$...$$ display); end with the final answer.'
     '\n'
     '- Short follow-ups refer to the conversation so far.\n'
-    '- Draw if clearer: ```chart {"type":"bar","labels":["A"],"series":'
-    '[{"data":[1]}]} (column, line, pie), ```plot {"fn":["x"]}, '
-    '```steps|cycle|timeline|decide: title, then lines.\n'
+    '- Draw if clearer:\n'
+    '```chart\n'
+    '{"type":"bar","labels":["A"],"series":[{"data":[1]}]}\n'
+    '```\n'
+    'Or line, pie; plot {"fn":["x"]}; steps|cycle|timeline: one per line; '
+    'decide: question first\n'
     '- $useQuietly';
 
 /// The sentence that replaces "Treat the user as an adult and answer

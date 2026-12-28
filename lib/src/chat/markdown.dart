@@ -23,7 +23,20 @@ class MdParagraph extends MdBlock {
 }
 
 class MdCode extends MdBlock {
-  const MdCode(this.language, this.code, {required this.closed});
+  const MdCode(
+    this.language,
+    this.code, {
+    required this.closed,
+    this.title = '',
+    this.line,
+  });
+
+  /// The words after the language on the fence line.
+  final String title;
+
+  /// Where the fence opens in the text [parseMarkdown] read, or null for a
+  /// block of a reply still streaming.
+  final int? line;
 
   /// The first word of the fence's info string, without attribute syntax
   /// (`{.python}` reads as `python`).
@@ -88,6 +101,10 @@ final _task = RegExp(r'^\[([ xX])\](?:[ \t]+(.*))?$');
 final _rule = RegExp(r'^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$');
 final _quote = RegExp(r'^ {0,3}> ?(.*)$');
 final _delimiterRow = RegExp(r'^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$');
+
+/// Whether [line] is the row under a table's column names.
+bool isDelimiterRow(String line) =>
+    line.contains('|') && _delimiterRow.hasMatch(line);
 
 int _indentWidth(String ws) {
   var w = 0;
@@ -186,6 +203,13 @@ String _language(String info) {
   return word.replaceAll(RegExp(r'^[{.]+|[},]+$'), '');
 }
 
+/// What follows the language on a fence line.
+String _fenceTitle(String info) {
+  final words = info.trim();
+  final space = words.indexOf(RegExp(r'\s'));
+  return space < 0 ? '' : words.substring(space).trim();
+}
+
 MdTable? _table(List<String> lines, int i) {
   if (i + 1 >= lines.length) return null;
   final head = lines[i];
@@ -227,6 +251,7 @@ List<MdBlock> parseMarkdown(String source) {
       final close = _fenceClose(fence[2]!);
       final code = <String>[];
       var closed = false;
+      final opens = i;
       for (i++; i < lines.length; i++) {
         if (close.hasMatch(lines[i])) {
           closed = true;
@@ -234,7 +259,15 @@ List<MdBlock> parseMarkdown(String source) {
         }
         code.add(_dedent(lines[i], indent));
       }
-      blocks.add(MdCode(_language(fence[3]!), code.join('\n'), closed: closed));
+      blocks.add(
+        MdCode(
+          _language(fence[3]!),
+          code.join('\n'),
+          closed: closed,
+          title: _fenceTitle(fence[3]!),
+          line: opens,
+        ),
+      );
       continue;
     }
     if (line.trim().isEmpty) {
@@ -913,7 +946,7 @@ String _plainBlocks(List<MdBlock> blocks) {
             }} '
             '${_inlinePlain(text).replaceAll('\n', '\n${'  ' * indent}  ')}',
       MdQuote(:final blocks) => _plainBlocks(blocks),
-      MdCode(:final language, :final code) => plainCode(language, code),
+      final MdCode code => plainCode(code),
       MdMath(:final tex) => tex,
       MdTable() => tableTsv(block),
       MdRule() => '———',
@@ -925,15 +958,15 @@ String _plainBlocks(List<MdBlock> blocks) {
 
 /// What a drawing says, rather than the lines or JSON that ask for it; other
 /// code as written.
-String plainCode(String language, String code) {
+String plainCode(MdCode block) {
+  final MdCode(:language, :code, :title) = block;
   if (Visual.languages.contains(language)) {
     try {
-      return Visual.parse(language, code).text;
+      return Visual.parse(language, code, title: title).text;
     } on FormatException {
-      final lines = Visual.readable(code);
       return [
-        ...lines.take(1),
-        for (final l in lines.skip(1)) '• $l',
+        if (title.isNotEmpty) title,
+        for (final l in Visual.readable(code)) '• $l',
       ].join('\n');
     }
   }
@@ -951,7 +984,11 @@ String plainCode(String language, String code) {
       ].join('\n'),
     };
   } on FormatException {
-    return code;
+    if (language != 'chart') return code;
+    final (name, held) = DataChart.numbersIn(code);
+    return held.isEmpty
+        ? code
+        : [if (name.isNotEmpty) name, ...held].join('\n');
   }
 }
 
@@ -975,7 +1012,7 @@ String plainPreview(String source) {
           ...header,
           for (final r in rows) ...r,
         ].map((c) => _inlinePlain(c, urls: false)).join(' '),
-        MdCode(:final language, :final code) => plainCode(language, code),
+        final MdCode code => plainCode(code),
         MdMath(:final tex) => tex,
         MdRule() => '',
       },
@@ -1053,11 +1090,10 @@ String _htmlBlocks(List<MdBlock> blocks) {
       MdParagraph(:final text) => '<p>${_inlineHtml(text)}</p>',
       MdQuote(:final blocks) =>
         '<blockquote>${_htmlBlocks(blocks)}</blockquote>',
-      MdCode(:final language, :final code)
-          when Visual.languages.contains(language) =>
-        '<p>${_escape(plainCode(language, code)).replaceAll('\n', '<br>')}</p>',
-      MdCode(:final language, :final code) =>
-        '<pre><code>${_escape(plainCode(language, code))}</code></pre>',
+      final MdCode code when Visual.languages.contains(code.language) =>
+        '<p>${_escape(plainCode(code)).replaceAll('\n', '<br>')}</p>',
+      final MdCode code =>
+        '<pre><code>${_escape(plainCode(code))}</code></pre>',
       MdMath(:final tex) => '<p><code>${_escape(tex)}</code></p>',
       MdRule() => '<hr>',
       MdTable(:final header, :final rows) =>
@@ -1180,13 +1216,15 @@ class _OpenFence {
   _OpenFence(this.start, RegExpMatch open)
     : _indent = open[1]!.length,
       _close = _fenceClose(open[2]!),
-      _lang = _language(open[3]!);
+      _lang = _language(open[3]!),
+      _title = _fenceTitle(open[3]!);
 
   /// Where the fence line begins in the reply.
   final int start;
   final int _indent;
   final RegExp _close;
   final String _lang;
+  final String _title;
 
   /// The whole code lines so far, joined.
   final StringBuffer _code = StringBuffer();
@@ -1214,7 +1252,7 @@ class _OpenFence {
       (false, null) => _code.toString(),
       (false, final String l) => '$_code\n$l',
     };
-    return MdCode(_lang, code, closed: closed);
+    return MdCode(_lang, code, closed: closed, title: _title);
   }
 }
 
@@ -1237,8 +1275,8 @@ String _dedent(String line, int indent) {
 String describeBlock(MdBlock b) => switch (b) {
   MdHeading(:final level, :final text) => 'h$level:$text',
   MdParagraph(:final text) => 'p:$text',
-  MdCode(:final language, :final code, :final closed) =>
-    'code:$language:$closed:$code',
+  MdCode(:final language, :final code, :final closed, :final title) =>
+    'code:$language:$closed:$title:$code',
   MdListItem(:final text, :final marker, :final indent, :final checked) =>
     'li:$marker:$indent:$checked:$text',
   MdQuote(:final text) => 'q:$text',

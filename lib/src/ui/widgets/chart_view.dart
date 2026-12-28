@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../chat/chart_spec.dart';
 import '../aithra_type.dart';
 import 'chart_marks.dart';
+import 'visual_view.dart';
 import 'visual_card.dart';
 
 /// A ```plot or ```chart fence: drawn once it has closed, a "Drawing…"
@@ -46,9 +47,17 @@ class ChartBlock extends StatelessWidget {
     return switch (_parse(language, source)) {
       final ChartSpec spec => ChartCard(spec: spec),
       FormatException() =>
-        LiveReply.of(context) ? const _Drawing() : const _Undrawable(),
+        LiveReply.of(context) ? const _Drawing() : _undrawable(),
       _ => throw StateError('_parse returns a spec or its error'),
     };
+  }
+
+  /// The numbers a chart holds, where it cannot be drawn and was not
+  /// repaired.
+  Widget _undrawable() {
+    if (language != 'chart') return const _Undrawable();
+    final (title, held) = DataChart.numbersIn(source);
+    return held.isEmpty ? const _Undrawable() : ListedLines(held, title: title);
   }
 }
 

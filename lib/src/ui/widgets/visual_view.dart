@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../chat/visual_spec.dart';
 import '../aithra_type.dart';
+import 'numbered_chip.dart';
 import 'visual_card.dart';
 
 /// A ```steps, ```cycle, ```timeline or ```decide fence, drawn line by line
@@ -14,24 +15,26 @@ class VisualBlock extends StatelessWidget {
   const VisualBlock({
     required this.language,
     required this.source,
+    required this.title,
     required this.closed,
     super.key,
   });
 
   final String language;
   final String source;
+  final String title;
   final bool closed;
 
   @override
   Widget build(BuildContext context) {
     final Visual visual;
     try {
-      visual = Visual.parse(language, source, closed: closed);
+      visual = Visual.parse(language, source, title: title, closed: closed);
     } on FormatException {
-      return _Listed(Visual.readable(source));
+      return ListedLines(Visual.readable(source), title: title);
     }
-    // The card appears with its title.
-    if (visual.title.isEmpty) return const SizedBox.shrink();
+    // The card appears with its first line.
+    if (visual.isEmpty) return const SizedBox.shrink();
     final drawing = switch (visual) {
       Steps(:final steps) => _Numbered(steps),
       // The circle's shape depends on how many stages there are, so it is
@@ -43,16 +46,37 @@ class VisualBlock extends StatelessWidget {
       Timeline(:final events) => _TimelineDrawing(events),
       final Decision d => _DecisionDrawing(d),
     };
+    // Without a title the drawing starts beside the menu, and keeps clear of
+    // it: on both sides where it is centred.
+    final clear = visual.title.isNotEmpty
+        ? EdgeInsetsDirectional.zero
+        : switch (visual) {
+            Cycle() || Decision() => const EdgeInsetsDirectional.symmetric(
+              horizontal: VisualCard.menuRoom,
+            ),
+            Steps() || Timeline() => const EdgeInsetsDirectional.only(
+              end: VisualCard.menuRoom,
+            ),
+          };
     return ContentDirection(
-      content: source,
+      content: '$title\n$source',
       child: VisualCard(
-        name: visual.title,
+        name: visual.title.isNotEmpty
+            ? visual.title
+            : switch (visual) {
+                Steps() => 'Steps',
+                Cycle() => 'Cycle',
+                Timeline() => 'Timeline',
+                Decision() => 'Decision',
+              },
         title: visual.title,
         copyText: visual.text,
         child: Semantics(
           container: true,
           label: visual.text,
-          child: ExcludeSemantics(child: drawing),
+          child: ExcludeSemantics(
+            child: Padding(padding: clear, child: drawing),
+          ),
         ),
       ),
     );
@@ -60,23 +84,23 @@ class VisualBlock extends StatelessWidget {
 }
 
 /// The content of a block that cannot be drawn.
-class _Listed extends StatelessWidget {
-  const _Listed(this.lines);
+class ListedLines extends StatelessWidget {
+  const ListedLines(this.lines, {this.title = '', super.key});
 
   final List<String> lines;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
     final style = AithraType.body.copyWith(color: c.textPrimary);
     return ContentDirection(
-      content: lines.join(' '),
+      content: '$title ${lines.join(' ')}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // The first line of a block is its title.
-          for (final line in lines.take(1)) Text(line, style: style),
-          for (final line in lines.skip(1))
+          if (title.isNotEmpty) Text(title, style: style),
+          for (final line in lines)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
               child: Row(
@@ -99,31 +123,6 @@ class _Listed extends StatelessWidget {
   }
 }
 
-/// The side of a numbered chip, which grows with the reader's text size.
-double _chipSize(TextScaler scaler) => math.max(26, scaler.scale(13) * 2);
-
-class _Chip extends StatelessWidget {
-  const _Chip(this.number, this.size);
-
-  final int number;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = VisualColors.of(context);
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: c.chip, shape: BoxShape.circle),
-      child: Text(
-        '$number',
-        style: visualText(13, c.accent, weight: FontWeight.w700, height: 1.2),
-      ),
-    );
-  }
-}
-
 /// Numbered entries joined by a line: steps, and a cycle written out from
 /// top to bottom ([arrows]), with an arrow back to the start once
 /// [returns].
@@ -139,7 +138,7 @@ class _Numbered extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = VisualColors.of(context);
-    final chip = _chipSize(MediaQuery.textScalerOf(context));
+    final chip = chipSize(MediaQuery.textScalerOf(context));
     final gutter = returns ? _gutter : 0.0;
     Widget entry(int i) {
       final (head, detail) = entries[i];
@@ -162,7 +161,7 @@ class _Numbered extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Chip(i + 1, chip),
+              NumberChip('${i + 1}', chip),
               const SizedBox(width: AppSpacing.smd),
               Expanded(
                 child: Column(
@@ -314,7 +313,7 @@ class _CycleDrawing extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
     final style = visualText(13, c.ink, weight: FontWeight.w600, height: 1.3);
-    final chip = _chipSize(scaler);
+    final chip = chipSize(scaler);
     return LayoutBuilder(
       builder: (context, box) {
         final ring = stages.length < 3 || stages.length > 6
@@ -345,7 +344,7 @@ class _CycleDrawing extends StatelessWidget {
               for (final (i, at) in chips.indexed)
                 Positioned.fromRect(
                   rect: Rect.fromCircle(center: at, radius: chip / 2),
-                  child: _Chip(i + 1, chip),
+                  child: NumberChip('${i + 1}', chip),
                 ),
               for (final (i, label) in labels.indexed)
                 Positioned(

@@ -56,6 +56,21 @@ const drawCases = [
   DrawCase('v14', 'Is it safe to take ibuprofen with coffee?'),
   DrawCase('v15', "What does 'ephemeral' mean?"),
   DrawCase('v16', 'Restart my router, is that a good idea?'),
+  // Asked for by name.
+  DrawCase('x01', 'Draw a bar chart of 5 apples, 3 pears and 8 plums.', 'bar'),
+  DrawCase('x02', 'Make a pie chart: rent 900, food 400, travel 150.', 'pie'),
+  DrawCase('x03', 'Draw the steps for changing a flat tyre.', 'steps'),
+  DrawCase('x04', 'Draw the life cycle of a butterfly.', 'cycle'),
+  DrawCase(
+    'x05',
+    'Make a timeline: design Monday, build Wednesday, release Friday.',
+    'timeline',
+  ),
+  DrawCase(
+    'x06',
+    'Draw a yes or no diagram for a lamp that will not turn on.',
+    'decide',
+  ),
 ];
 
 /// What [reply] does with [c]. A request that words answer passes when
@@ -97,26 +112,20 @@ bool _draws(MdBlock b) =>
         (ChartSpec.languages.contains(b.language) ||
             Visual.languages.contains(b.language));
 
-/// The kind of a drawing, whether it can be drawn, and whether it opens with
-/// a title. A table has no title line, and one is of the kind asked for when
-/// the model marked a better cell.
+/// The kind of a drawing, whether it can be drawn, and whether it has the
+/// title its format asks for, which only a chart's does.
 (String, bool, bool) _read(MdBlock b) {
   if (b is MdTable) {
-    final marked = b.rows.any((r) => r.any((cell) => splitTick(cell).ticked));
-    return (marked ? 'table' : 'table without a mark', true, true);
+    return ('table', true, true);
   }
   final code = b as MdCode;
   if (Visual.languages.contains(code.language)) {
-    final first = code.code.trim().split('\n').first.trim();
-    final titled =
-        !first.contains('|') &&
-        !_marker.hasMatch(first) &&
-        !(code.language == 'decide' && _question.hasMatch(first));
+    // These have no title line for a model to leave out.
     try {
       Visual.parse(code.language, code.code);
-      return (code.language, true, titled);
+      return (_kindOf(code.language), true, true);
     } on FormatException {
-      return (code.language, false, titled);
+      return (_kindOf(code.language), false, true);
     }
   }
   try {
@@ -129,12 +138,17 @@ bool _draws(MdBlock b) =>
   }
 }
 
+String _kindOf(String language) => language == 'decision' ? 'decide' : language;
+
 /// What a block says, without the numbers of a list.
 String _words(MdBlock b) => switch (b) {
   MdHeading(:final text) ||
   MdParagraph(:final text) ||
   MdListItem(:final text) ||
   MdQuote(:final text) => text,
+  // The commas of a chart's lists separate values, not thousands.
+  MdCode(:final language, :final code) when language == 'chart' =>
+    code.replaceAll(',', ', '),
   MdCode(:final code) =>
     code.split('\n').map((l) => l.replaceFirst(_marker, '')).join('\n'),
   MdTable(:final header, :final rows) => [
@@ -154,4 +168,3 @@ final _number = RegExp(r'\d+(?:\.\d+)?');
 final _thousands = RegExp(r'(?<=\d),(?=\d{3}(?!\d))');
 final _marker = RegExp(r'^\s*(?:[-*•]|\d+[.)])\s+');
 final _sentence = RegExp(r'[.!?۔؟]$');
-final _question = RegExp(r'[?؟]$');

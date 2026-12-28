@@ -18,7 +18,11 @@ import 'run_test.dart' show Rig;
 import 'split.dart';
 import 'visual_cases.dart';
 
-String _category(DrawCase c) => c.kind == null ? 'drawsNot' : 'draws';
+String _category(DrawCase c) => c.kind == null
+    ? 'drawsNot'
+    : c.id.startsWith('x')
+    ? 'asked'
+    : 'draws';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

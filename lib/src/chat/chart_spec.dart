@@ -106,7 +106,8 @@ class DataChart extends ChartSpec {
     this.unit = '',
   });
 
-  factory DataChart._from(Map<String, Object?> json) {
+  factory DataChart._from(Map<String, Object?> written) {
+    final json = _paired(written);
     final type = ChartType.values
         .where((t) => t.name == json['type'])
         .firstOrNull;
@@ -174,6 +175,82 @@ class DataChart extends ChartSpec {
       labels: labels,
       series: series,
     );
+  }
+
+  /// A chart written as `"data": [{"label": …, "value": …}]`, in the form
+  /// with labels and series.
+  static Map<String, Object?> _paired(Map<String, Object?> json) {
+    final data = json['data'];
+    if (json['series'] != null ||
+        data is! List<Object?> ||
+        !data.every(
+          (d) =>
+              d is Map<String, Object?> &&
+              d.containsKey('label') &&
+              d.containsKey('value'),
+        )) {
+      return json;
+    }
+    final points = data.cast<Map<String, Object?>>();
+    return {
+      ...json,
+      'labels': [for (final p in points) p['label']],
+      'series': [
+        {
+          'data': [for (final p in points) p['value']],
+        },
+      ],
+    };
+  }
+
+  /// The title and the numbers, a line each, of a chart that cannot be drawn;
+  /// no lines when it holds none or is not JSON.
+  static (String, List<String>) numbersIn(String source) {
+    final Object? json;
+    try {
+      json = parseJson5(source);
+    } on FormatException {
+      return ('', const []);
+    }
+    final lines = <String>[];
+    void read(String name, Object? v, List<Object?>? labels) {
+      switch (v) {
+        case num():
+          lines.add(name.isEmpty ? '$v' : '$name: $v');
+        case List<Object?>() when v.every((e) => e is num):
+          if (labels != null && labels.length == v.length) {
+            for (final (i, n) in v.indexed) {
+              lines.add('${labels[i]}: $n');
+            }
+          } else if (v.isNotEmpty) {
+            lines.add('$name: ${v.join(', ')}');
+          }
+        case List<Object?>():
+          for (final e in v) {
+            read(name, e, labels);
+          }
+        case Map<String, Object?>():
+          final words = [
+            for (final e in v.values)
+              if (e is String) e,
+          ];
+          final numbers = [
+            for (final e in v.values)
+              if (e is num) e,
+          ];
+          if (words.isNotEmpty && numbers.isNotEmpty) {
+            lines.add('${words.join(' ')}: ${numbers.join(', ')}');
+            return;
+          }
+          final own = v['labels'];
+          for (final e in v.entries) {
+            read(e.key, e.value, own is List<Object?> ? own : labels);
+          }
+      }
+    }
+
+    read('', json, null);
+    return (json is Map<String, Object?> ? _string(json['title']) : '', lines);
   }
 
   final ChartType type;

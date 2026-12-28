@@ -1687,7 +1687,7 @@ class ChatSession extends ChangeNotifier {
   /// it cannot fix stays as written, for the model to read in the next turn.
   Future<String> _drawable(String reply) async {
     var text = reply;
-    for (final broken in ChartRepair.broken(reply)) {
+    for (final broken in ChartRepair.broken(reply).reversed) {
       final tried = {broken.source};
       BrokenChart? chart = broken;
       while (chart != null && !_stopRequested) {
@@ -1703,7 +1703,7 @@ class ChatSession extends ChangeNotifier {
         final spec = ChartRepair.specIn('$out');
         chart = ChartRepair.check(broken.language, spec);
         if (chart == null) {
-          text = text.replaceFirst(broken.source, spec);
+          text = ChartRepair.replaced(text, broken, spec);
         } else if (!tried.add(spec)) {
           break;
         }
