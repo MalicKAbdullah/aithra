@@ -16,23 +16,24 @@ import androidx.lifecycle.Lifecycle
 import dev.abdullah.aithra.engine.ChatTurn
 import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.Embedder
-import dev.abdullah.aithra.engine.TurnImage
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
+import dev.abdullah.aithra.engine.NoModel
 import dev.abdullah.aithra.engine.ProcessMemory
 import dev.abdullah.aithra.engine.Sampling
 import dev.abdullah.aithra.engine.ToolCallData
 import dev.abdullah.aithra.engine.ToolResultData
+import dev.abdullah.aithra.engine.TurnImage
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 
 /**
  * The `aithra/native` method channel and `aithra/events` stream of one
@@ -78,6 +79,11 @@ class NativeChannels(
     private var pendingFolder: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var captureFile: File? = null
+
+    /** Whether something the user was sent to for an answer is open. */
+    val picking
+        get() = listOf(pendingImage, pendingModel, pendingDocument, pendingFolder, pendingPermission, pendingToolPermission, pendingNote)
+            .any { it != null }
 
     private val pickImage: ActivityResultLauncher<PickVisualMediaRequest> =
         activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { deliverImage(it) }
@@ -268,7 +274,7 @@ class NativeChannels(
     private fun <T> reply(result: MethodChannel.Result, code: String, outcome: Result<T>) = activity.runOnUiThread {
         outcome.fold(
             { result.success(if (it is Unit) null else it) },
-            { result.error(code, it.message ?: it.javaClass.simpleName, null) },
+            { result.error(if (it is NoModel) "unloaded" else code, it.message ?: it.javaClass.simpleName, null) },
         )
     }
 
@@ -315,7 +321,12 @@ class NativeChannels(
     private fun onCall(call: MethodCall, result: MethodChannel.Result) {
         if (extra(call, result)) return
         when (call.method) {
-            "engine.load" -> onEngine(result) { engineHost.load(call.arguments as Map<String, Any?>) }
+            // Dart asks before it knows that the user has just left.
+            "engine.load" -> if (app.replies.attended) {
+                onEngine(result) { engineHost.load(call.arguments as Map<String, Any?>) }
+            } else {
+                result.error("away", "Nobody is with Aithra", null)
+            }
             "engine.generate" -> {
                 val requestId = call.argument<Int>("requestId")!!
                 val id = nativeId(requestId)
@@ -444,10 +455,18 @@ class NativeChannels(
                 }
             }
 
-            "app.visible" -> result.success(app.replies.visible)
+            "app.visible" -> result.success(app.replies.present)
             "app.replying" -> result.success(app.replies.replying)
             "reply.begin" -> {
                 app.replies.begin(nativeId(call.argument<Int>("id")!!))
+                result.success(null)
+            }
+            "job.begin" -> {
+                app.replies.beginJob(nativeId(call.argument<Int>("id")!!))
+                result.success(null)
+            }
+            "job.end" -> {
+                app.replies.endJob(nativeId(call.argument<Int>("id")!!))
                 result.success(null)
             }
             "reply.end" -> {

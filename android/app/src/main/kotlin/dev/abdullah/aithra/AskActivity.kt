@@ -24,7 +24,6 @@ class AskActivity : FlutterFragmentActivity() {
     private val sheetListener: (Map<String, Any?>) -> Unit = { context -> channels.notify(mapOf("type" to "assist") + context) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        app.surfaces++
         // A screen restored after Android killed the process looks the
         // engine group up while super.onCreate restores its Flutter
         // fragment, so the group has to exist before that.
@@ -89,8 +88,6 @@ class AskActivity : FlutterFragmentActivity() {
             AssistHandoff.session = null
         }
         channels.destroy()
-        app.surfaces--
-        if (isFinishing && !isChangingConfigurations) app.releaseIfNoSurface()
         super.onDestroy()
     }
 

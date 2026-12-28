@@ -174,8 +174,9 @@ class NativeBridge {
   Future<void> cancel(int requestId) =>
       _channel.invokeMethod('engine.cancel', {'requestId': requestId});
 
-  /// Whether an Aithra activity is on screen; `visibility` events follow
-  /// every change.
+  /// Whether the user is with Aithra: one of its activities is on screen, or
+  /// a picker or the camera it opened for them covers it. `visibility`
+  /// events follow every change.
   Future<bool> appVisible() => _call<bool>('app.visible');
 
   /// Whether a reply is in progress in any Flutter engine; `replying`
@@ -187,6 +188,14 @@ class NativeBridge {
   /// `reply` event of kind `stop`).
   Future<void> replyBegin(int id) =>
       _channel.invokeMethod('reply.begin', {'id': id});
+
+  /// Job [id], which the user started and which gives way to replies, has
+  /// begun: like a reply it keeps the model and the process while they are
+  /// away.
+  Future<void> jobBegin(int id) =>
+      _channel.invokeMethod('job.begin', {'id': id});
+
+  Future<void> jobEnd(int id) => _channel.invokeMethod('job.end', {'id': id});
 
   /// Reply [id] has ended. With [readyTitle], it delivered something the
   /// user has not seen, announced unless its screen (the app, or this Ask

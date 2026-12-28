@@ -67,6 +67,7 @@ Future<void> _pickImage(
   required bool camera,
 }) async {
   final native = context.services.native;
+  context.services.assistant.warmUp(photos: true);
   final Uint8List? jpeg;
   try {
     jpeg = camera ? await native.capturePhoto() : await native.pickImage();

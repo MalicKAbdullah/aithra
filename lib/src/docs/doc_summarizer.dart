@@ -4,9 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../engine/run_metrics.dart';
 import '../assistant.dart';
 import '../chat/context_builder.dart';
+import '../engine/engine_service.dart';
+import '../engine/run_metrics.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
 import 'documents.dart';
@@ -17,10 +18,10 @@ typedef SummaryProgress = ({int done, int total});
 /// A summary of a whole document, which rarely fits in one prompt: each
 /// group of pages is summarised on its own (map), then the part summaries
 /// are combined (reduce). The user starts it from the document. It runs as
-/// background work on the engine, giving way to every chat reply, pausing
-/// while Aithra is off screen and picking up where it left off; each
-/// finished part is stored, so closing the app loses at most the part in
-/// progress. The summary is posted to the document's chat as a reply.
+/// background work on the engine, giving way to every chat reply. It goes on
+/// while the user is away, unless they stop it from its notification: then
+/// it waits for them. Each finished part is stored, so closing the app
+/// loses at most the part in progress. The summary is posted to the document's chat as a reply.
 class DocSummarizer extends ChangeNotifier {
   DocSummarizer({
     required NativeBridge native,
@@ -54,6 +55,8 @@ class DocSummarizer extends ChangeNotifier {
     failures.remove(sent.id);
     running[sent.id] = (done: 0, total: 0);
     notifyListeners();
+    late final JobHold hold;
+    hold = _assistant.engine.holdJob(onStop: () => hold.end());
     try {
       // The stored row, with the parts of a summary already under way.
       final doc = DocInfo.fromMap((await _native.document(sent.id))!);
@@ -72,13 +75,14 @@ class DocSummarizer extends ChangeNotifier {
     } on StateError catch (e) {
       failures[sent.id] = e.message;
     } finally {
+      hold.end();
       running.remove(sent.id);
       notifyListeners();
     }
   }
 
   Future<String> _summarize(DocInfo doc) async {
-    await _assistant.engine.whenHousekeepingAllowed();
+    await _assistant.engine.whenJobAllowed();
     final spec = await _ready();
     final contextSize = _assistant.engine.contextSize!;
     final pages = [
@@ -190,17 +194,15 @@ class DocSummarizer extends ChangeNotifier {
     final engine = _assistant.engine;
     while (true) {
       await engine.whenIdle();
-      // Reloading the model below is housekeeping too.
-      await engine.whenHousekeepingAllowed();
+      await engine.whenJobAllowed();
       final spec = _assistant.activeModel;
       final backend = spec == null ? null : _assistant.backendFor(spec);
       if (spec == null || backend == null) {
         throw StateError('No model is ready. Download one in Models.');
       }
-      // A reload preempts background work, so it only happens when Android
-      // took the model back.
+      // The model is freed while this waits for the user to come back.
       if (!engine.isLoaded(spec, backend)) await _ready();
-      final out = await engine.backgroundRun().generate([
+      final out = await engine.backgroundRun(job: true).generate([
         EngineTurn('user', fitted.text),
       ], temperature: 0.2);
       if (out != null) return out.trim();

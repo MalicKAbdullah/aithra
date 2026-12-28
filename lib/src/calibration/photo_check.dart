@@ -129,7 +129,7 @@ class PhotoCheck {
     Uint8List picture,
   ) async {
     if (_cancelled) return null;
-    await _engine.ensureLoaded(spec, path, backend);
+    await _engine.ensureLoaded(spec, path, backend, photos: true);
     if (_cancelled) return null;
     final clock = Stopwatch()..start();
     final g = _running = _engine.generate(

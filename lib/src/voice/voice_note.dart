@@ -74,6 +74,7 @@ class VoiceNoteRunner extends ChangeNotifier {
     running = true;
     output.value = '';
     notifyListeners();
+    final hold = _assistant.engine.holdReply(onStop: () => unawaited(stop()));
     try {
       final prepared = await _assistant.prepare();
       if (prepared == null) {
@@ -109,6 +110,8 @@ class VoiceNoteRunner extends ChangeNotifier {
     } catch (e) {
       if (run != _run) return;
       error = e is PlatformException ? (e.message ?? e.code) : '$e';
+    } finally {
+      hold.end();
     }
     running = false;
     _generation = null;

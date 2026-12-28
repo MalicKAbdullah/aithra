@@ -152,6 +152,33 @@ On a GPU, a file that holds a drafting model writes with it: the small model
 proposes the next words and the large one checks them together. Only words the
 large one would have written itself are taken, so answers do not change.
 
+## When the model is loaded
+
+Loading begins as soon as the app's first screen is drawn and never holds up
+drawing or typing; a message sent meanwhile is taken at once and answered when
+the model is ready. The part that reads photos adds time and memory, so the
+model first comes without it. It is loaded when the user goes to pick or take
+a photo, when a chat that shows one is opened, and in any case before a request
+that carries one (`EngineService`). That is a full load, after which the engine
+reads the chat again. Once loaded, the part stays.
+
+The models, the embedding model included, are freed as soon as the user leaves
+Aithra, and loaded again when they come back. Native code decides this in one
+place for the app and the Ask sheet (`Replies.kt`):
+
+- The user is with Aithra while one of its screens shows; voice mode and the
+  assistant sheet are such screens. A picker, the camera or a permission
+  question that Aithra opened counts too. It opens in Aithra's own task, and
+  Android says whether a task is visible (`TaskInfo.isVisible`), so leaving
+  from there is noticed. Android 12 cannot say, and there the models go as soon
+  as a picker covers the app.
+- A reply, or a document summary the user asked for, that still runs when they
+  leave is finished first, with a notification, and the models go right after
+  it. Tuning a model stops and starts over when they are back: with another app
+  in front it would measure that app too.
+- Nothing is loaded meanwhile. Naming the chat, memories, judging replies and
+  indexing wait, and run once the model is loaded for the user's return.
+
 ## Which file of a model
 
 Gemma 4 E2B has two files. One is built for GPUs alone and is the faster where

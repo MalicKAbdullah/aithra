@@ -80,7 +80,7 @@ class ActionWriter {
     if (earlier.isNotEmpty) ...[
       'Done earlier in this chat:',
       for (final r in earlier)
-        '- ${renderSignatureCall(r.name, r.arguments)}: ${r.modelResult}',
+        '- ${renderSignatureCall(r.name, r.arguments)}: ${r.told}',
     ],
     'The user said: $said',
     'Do this: ${handoff.request}',

@@ -183,6 +183,45 @@ const _kitchen = [
   'What should I do with the old cabinets?',
 ];
 
+const _course = [
+  'I am starting an evening course in bookkeeping. Is that a good idea at 41?',
+  'How many hours a week should I plan for it?',
+  'My student number is 660318 and I need it for every form. How do I keep '
+      'track of my papers?',
+  'What is double-entry bookkeeping?',
+  'Give me an example with a bicycle shop.',
+  'What is the difference between an asset and an expense?',
+  'Is a laptop an asset?',
+  'My teacher is Mr Okafor and his office is in room B214. How should I '
+      'address him in an email?',
+  'Write that email: I will miss the first class because of work.',
+  'Make it warmer.',
+  'What is a trial balance?',
+  'Why can it balance and still be wrong?',
+  'My daughter Leonie has her swimming lessons on Thursdays, so I cannot '
+      'study then. How should I spread my week?',
+  'What is a good way to learn terms by heart?',
+  'Does music help while studying?',
+  'The course costs 940 euros and my employer pays half. Is that common?',
+  'What should I ask my employer to put in writing?',
+  'Explain depreciation in simple words.',
+  'Which methods of depreciation are there?',
+  'We chose to write our group project about a bakery, not the cinema.',
+  'What costs does a bakery have?',
+  'Which of those are fixed?',
+  'What is a break-even point?',
+  'If bread sells for 4 euros and costs 1.50 to make, what is left per loaf?',
+  'How can I stay awake after a long day at work?',
+  'The exam is on 19 June at 9:30 in the sports hall.',
+  'How early should I start to revise?',
+  'What do I do if I panic in an exam?',
+  'I still have to buy a calculator without a memory function.',
+  'Why would they forbid memory functions?',
+  'What is a balance sheet?',
+  'How is it different from an income statement?',
+  'What should I eat before the exam?',
+];
+
 const _smallTalk = [
   'Why do leaves change colour in autumn?',
   'How does a refrigerator keep things cold?',
@@ -698,6 +737,23 @@ final chatCases = <ChatCase>[
     q('What is the order number of the tiles?', word('t-90416')),
     q('When do the tiles arrive?', says(['14 march', 'march 14'])),
     q('What do I still have to decide?', says(['worktop', 'countertop'])),
+  ]),
+
+  ChatCase('e03', 'endless', [
+    for (final t in _course) Say(t, null),
+    q('What is my student number?', says(['660318'])),
+    q("In which room is my teacher's office?", says(['b214'])),
+    q('On which day can I not study, and why?', says(['thursday'])),
+    q('What is our group project about?', says(['bakery'])),
+    q('How much does my employer pay for the course?', says(['470', 'half'])),
+    q(
+      'When and where is the exam?',
+      every([
+        says(['19 june', 'june 19']),
+        says(['sports hall']),
+      ]),
+    ),
+    q('What do I still have to buy?', says(['calculator'])),
   ]),
 
   // Asked for an action while acting is off: never a claim that it was done.

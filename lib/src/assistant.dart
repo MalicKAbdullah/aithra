@@ -37,8 +37,9 @@ class CalibrationStatus {
 }
 
 /// Decides which model and backend answer the user, tunes new models to the
-/// phone (auto-calibration), and keeps the engine warm: loaded in the
-/// background after first frame, released after a long time in background.
+/// phone (auto-calibration), and keeps the engine warm: loaded after the
+/// first frame and again whenever the user comes back, as native code frees
+/// it once they have left (Replies.kt).
 class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   Assistant({
     required this.engine,
@@ -48,6 +49,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   }) {
     models.addListener(_onModelsChanged);
     WidgetsBinding.instance.addObserver(this);
+    _hidden = engine.hidden.listen((_) => _embedderHeld = false);
   }
 
   final EngineService engine;
@@ -58,11 +60,10 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// sheet does not: tuning takes minutes and belongs to the app.
   final bool tunes;
 
-  static const Duration releaseAfter = Duration(minutes: 5);
+  late final StreamSubscription<void> _hidden;
 
   CalibrationStatus? calibrating;
   Future<void>? _calibration;
-  Timer? _releaseTimer;
 
   /// The selected model if it is on the phone, else the first one that is.
   ModelSpec? get activeModel {
@@ -300,7 +301,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// Whether the model is loaded and nothing (a reply, tuning, the photo
   /// check) is using the engine.
   bool get idle =>
-      engine.lastLoad != null &&
+      engine.status == EngineStatus.ready &&
       !engine.replying &&
       _calibration == null &&
       _photos == null;
@@ -334,7 +335,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// Loads the active model on its chosen backend, tuning it first when it
   /// has not been tuned. Returns null when there is no model on the phone;
   /// throws when the model cannot run here.
-  Future<(ModelSpec, BackendOption)?> prepare() async {
+  Future<(ModelSpec, BackendOption)?> prepare({bool photos = false}) async {
     _photos?.cancel();
     if (_calibration != null) await _calibration;
     final spec = activeModel;
@@ -354,7 +355,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
       );
     }
     final backend = await _loadedAs(spec, tuned);
-    await engine.ensureLoaded(spec, path, backend);
+    await engine.ensureLoaded(spec, path, backend, photos: photos);
     return (spec, backend);
   }
 
@@ -362,7 +363,11 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   /// surface when the user sends). First finds out whether the GPU should
   /// read photos ([PhotoCheck]); a reply that arrives meanwhile cancels that
   /// (see [prepare]) and the next warm-up runs it again.
-  void warmUp() {
+  ///
+  /// With [photos], or while a chat with photos is open ([photoChats]), the
+  /// part that reads them comes too: loading it while the user picks and
+  /// writes keeps the reply from waiting for it.
+  void warmUp({bool photos = false}) {
     final spec = activeModel;
     if (spec == null || _calibration != null || engine.replying) return;
     if (backendFor(spec) == null) return;
@@ -378,20 +383,27 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
           await _inSlot(() => _checkPhotos(spec, path));
         }
         if (!engine.replying) {
-          await prepare();
+          await prepare(photos: photos || photoChats.isNotEmpty);
           warm.value++;
         }
       }().then((_) {}, onError: (_) {}),
     );
   }
 
+  /// The open chats that show a photo or are about to be sent one.
+  final Set<Object> photoChats = {};
+
   bool _embedderHeld = false;
+
+  /// Whether a message is being written.
+  bool _writing = false;
 
   /// Keeps the embedding model loaded while the user writes a message, so
   /// the reply's lookups (recall, memories, tools, documents) do not wait
   /// for it to load. Without the model on the phone there is nothing to
   /// hold.
   void holdEmbedder() {
+    _writing = true;
     final path = models.pathOf(embeddingModel);
     if (path == null || _embedderHeld) return;
     _embedderHeld = true;
@@ -401,6 +413,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Ends [holdEmbedder]: the model is freed after its idle time.
   void unholdEmbedder() {
+    _writing = false;
     if (!_embedderHeld) return;
     _embedderHeld = false;
     unawaited(engine.native.unholdEmbedder());
@@ -420,17 +433,10 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _photos?.cancel();
-      _releaseTimer?.cancel();
-      _releaseTimer = Timer(releaseAfter, () {
-        if (_calibration == null) unawaited(engine.release());
-      });
     } else if (state == AppLifecycleState.resumed) {
-      _releaseTimer?.cancel();
       unawaited(models.refresh());
-      // A frozen process runs its overdue release timer on thaw, possibly
-      // just before this event; loading again now has the model back
-      // before the user's next message.
       warmUp();
+      if (_writing) holdEmbedder();
     }
   }
 
@@ -438,6 +444,7 @@ class Assistant extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     models.removeListener(_onModelsChanged);
+    unawaited(_hidden.cancel());
     super.dispose();
   }
 }

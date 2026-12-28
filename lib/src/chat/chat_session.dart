@@ -350,6 +350,9 @@ class ChatSession extends ChangeNotifier {
   bool get hasMore => _hasMore && _conversation != null;
   bool get busy => phase != ReplyPhase.idle;
 
+  /// Whether a photo is among the messages read so far.
+  bool get showsPhotos => _messages.any((m) => m.imageIds.isNotEmpty);
+
   Future<void> loadMore() async {
     final conv = _conversation;
     if (conv == null || _loading || !_hasMore) return;

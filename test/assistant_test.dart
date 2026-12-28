@@ -12,6 +12,7 @@ import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_replies.dart';
@@ -32,8 +33,12 @@ final _e2b = catalog.firstWhere((m) => m.id == 'gemma4-e2b-fast');
 
 /// An engine that records every load.
 class _Engine extends NativeBridge with FakeReplies {
-  _Engine()
-    : super(channel: const MethodChannel('fake'), events: const Stream.empty());
+  _Engine._(this._events)
+    : super(channel: const MethodChannel('fake'), events: _events.stream);
+  _Engine() : this._(StreamController.broadcast());
+
+  final StreamController<Map<String, Object?>> _events;
+  void send(Map<String, Object?> event) => _events.add(event);
 
   final List<int> loads = [];
   final List<String> backends = [];
@@ -98,6 +103,7 @@ class _Engine extends NativeBridge with FakeReplies {
     required bool drafts,
   }) async {
     loads.add(contextSize);
+    log.add(vision ? 'load with photos' : 'load');
     backends.add(backend);
     return {
       'contextSize': contextSize,
@@ -108,8 +114,35 @@ class _Engine extends NativeBridge with FakeReplies {
     };
   }
 
+  /// Loads and requests, in order.
+  final log = <String>[];
+
   @override
-  Future<void> unload() async {}
+  Future<Map<String, Object?>> generate({
+    required int requestId,
+    required List<EngineTurn> turns,
+    required int? maxTokens,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required bool ignoreEos,
+    bool keepContext = false,
+    bool reuse = true,
+    bool background = false,
+    bool thinking = false,
+    bool holdOpening = false,
+    String? tools,
+  }) async {
+    log.add('reply');
+    return {
+      'toolCalls': const <Object?>[],
+      'unreadableCalls': const <Object?>[],
+      'cancelled': false,
+    };
+  }
+
+  @override
+  Future<void> unload() async => log.add('unload');
 }
 
 /// A backend that passed what 0.10.0 asked, writing 128 tokens in [decodeMs].
@@ -209,6 +242,81 @@ void main() {
       results: [_tried('gpu_fp32', decodeMs: 8000)],
     );
     expect(assistant.calibrationFor(_e2b), isNull);
+  });
+
+  group('the part of the model that reads photos', () {
+    Future<(Assistant, _Engine)> opened() async {
+      final (assistant, native, _) = await _start();
+      assistant.warmUp();
+      await _settle();
+      return (assistant, native);
+    }
+
+    test('does not hold up the start', () async {
+      final (_, native) = await opened();
+      expect(native.log, ['load']);
+    });
+
+    test('comes when a photo is being chosen, and stays', () async {
+      final (assistant, native) = await opened();
+      assistant.warmUp(photos: true);
+      await _settle();
+      assistant.warmUp();
+      await _settle();
+      expect(native.log, ['load', 'load with photos']);
+    });
+
+    test('is there for any request with a photo, asked for or not', () async {
+      final (assistant, native) = await opened();
+      Future<void> ask(EngineTurn turn) async {
+        final reply = assistant.engine.generate([turn]);
+        await reply.text.drain<void>();
+        await reply.done;
+      }
+
+      await ask(EngineTurn('user', 'Hello'));
+      await ask(EngineTurn('user', 'What is this?', [Uint8List(1)]));
+      expect(native.log, ['load', 'reply', 'load with photos', 'reply']);
+    });
+  });
+
+  test('coming back loads the model again, with the part a photo on screen '
+      'needs', () async {
+    final (assistant, native, _) = await _start(embedder: true);
+    assistant.warmUp();
+    await _settle();
+    assistant.holdEmbedder();
+    await _settle();
+    for (final photo in [false, true]) {
+      if (photo) assistant.photoChats.add(photo);
+      native.log.clear();
+      native.embedderHolds.clear();
+      assistant.didChangeAppLifecycleState(AppLifecycleState.paused);
+      native
+        ..send({'type': 'visibility', 'visible': false})
+        ..send({'type': 'engine', 'kind': 'unloaded'});
+      await _settle();
+      expect(assistant.idle, isFalse);
+      assistant.warmUp();
+      await _settle();
+      expect(native.log, isEmpty, reason: 'nothing loads out of sight');
+      native.send({'type': 'visibility', 'visible': true});
+      assistant.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await _settle();
+      expect(native.log, [photo ? 'load with photos' : 'load']);
+      expect(native.embedderHolds, hasLength(1));
+    }
+  });
+
+  test('a picker over the app does not let go of the model', () async {
+    final (assistant, native, _) = await _start();
+    assistant.warmUp();
+    await _settle();
+    assistant.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await _settle();
+    assistant.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await _settle();
+    expect(native.log, ['load']);
   });
 
   group('the embedding model while a message is written', () {

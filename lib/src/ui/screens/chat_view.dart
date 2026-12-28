@@ -66,13 +66,16 @@ class _ChatViewState extends State<ChatView> {
   @override
   void initState() {
     super.initState();
-    _session.addListener(_takeReveal);
+    _session
+      ..addListener(_takeReveal)
+      ..addListener(_preparePhotos);
     _session.finding.addListener(_findToggled);
     _composer.text.text = _session.conversation?.draft ?? '';
     _composer.text.addListener(_onDraftChanged);
     _composer.summarise = _summarise;
     _composer.compare = _compare;
     _composer.docs.addListener(_prepareDocs);
+    _composer.images.addListener(_preparePhotos);
     _session.incoming.addListener(_takeIncoming);
     _takeIncoming();
     _scroll.addListener(() {
@@ -89,6 +92,7 @@ class _ChatViewState extends State<ChatView> {
     // reader's place in them is the newest end.
     if (_session.messages.isEmpty) {
       _session.loadMore().then((_) {
+        if (mounted) _preparePhotos();
         final offset = _session.conversation?.scroll ?? 0;
         if (offset > 0 && _scroll.hasClients) {
           _scroll.jumpTo(offset.clamp(0, _scroll.position.maxScrollExtent));
@@ -97,6 +101,16 @@ class _ChatViewState extends State<ChatView> {
       });
     } else {
       _takeReveal();
+    }
+  }
+
+  /// Has the model come with the part that reads photos while this chat
+  /// shows one or is about to be sent one.
+  void _preparePhotos() {
+    if (_composer.images.value.isEmpty && !_session.showsPhotos) {
+      _assistant.photoChats.remove(this);
+    } else if (_assistant.photoChats.add(this)) {
+      _assistant.warmUp();
     }
   }
 
@@ -195,9 +209,12 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _assistant.photoChats.remove(this);
     _assistant.warm.removeListener(_prepareOpening);
     _quickActions.removeListener(_onQuickAction);
-    _session.removeListener(_takeReveal);
+    _session
+      ..removeListener(_takeReveal)
+      ..removeListener(_preparePhotos);
     _session.finding.removeListener(_findToggled);
     _reveal.dispose();
     _draftTimer?.cancel();

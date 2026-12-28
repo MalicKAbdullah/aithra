@@ -25,6 +25,15 @@ mixin FakeReplies on NativeBridge {
   @override
   Future<void> replyBegin(int id) async => begun.add(id);
 
+  /// Held jobs, begun and not ended.
+  final Set<int> jobs = {};
+
+  @override
+  Future<void> jobBegin(int id) async => jobs.add(id);
+
+  @override
+  Future<void> jobEnd(int id) async => jobs.remove(id);
+
   @override
   Future<void> replyEnd(int id, {String? convId, String? readyTitle}) async =>
       ended.add((id, convId, readyTitle));
