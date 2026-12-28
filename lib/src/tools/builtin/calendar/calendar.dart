@@ -173,6 +173,7 @@ Future<Resolution> settleEvent(ToolEnv env, Map<String, Object?> args) async {
       'No event is called "$which"'
       '${day == null ? '' : ' on ${cardDay(day)}'}. '
       '${near.isEmpty ? 'There are no events ${day == null ? 'in the next days' : 'that day'}.' : 'Call again with the title of the one the user means: ${near.map(eventLine).join('; ')}.'}',
+      card: 'No event is called “$which”',
     ),
     [final one] when match.sure || picked.isNotEmpty => Resolved(settled(one)),
     _ => Ambiguous(which, [

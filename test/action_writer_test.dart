@@ -109,6 +109,34 @@ void main() {
     expect(runs.single.modelResult, contains('Nothing was done'));
   });
 
+  test('a refused change ends on a card, and no reply can claim it', () async {
+    final m = _Model([
+      _calls([('set_alarm', const <String, Object?>{})]),
+      _calls([('set_alarm', const <String, Object?>{})]),
+    ]);
+    final runs = (await propose(m))!;
+    expect(m.asked.last.inFull!.name, 'set_alarm');
+    expect(runs.single.failure!.headline, 'For what time?');
+    expect(ToolRunner.goesOn(runs, const []), isFalse);
+  });
+
+  test('a call is corrected once, whatever is wrong with the next', () async {
+    final m = _Model([
+      for (final t in ['7 am', 'seven', '7h'])
+        _calls([
+          ('set_alarm', {'time': t}),
+        ]),
+    ]);
+    await propose(m);
+    expect(m.replies, hasLength(1));
+  });
+
+  test('a request to write a call has room for one, and an end', () async {
+    final m = _Model([null]);
+    await propose(m);
+    expect(m.asked.single.room, inInclusiveRange(100, 600));
+  });
+
   test('words after a refused call are not taken for its result', () async {
     final m = _Model([
       _calls([

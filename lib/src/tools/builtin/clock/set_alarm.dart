@@ -34,7 +34,10 @@ class SetAlarm extends Tool {
       return settleRing(args, env.now());
     }
     if (args['in'] == null) {
-      return const Unresolved('No time was given. Ask for what time.');
+      return const Unresolved(
+        'No time was given. Ask for what time.',
+        card: 'For what time?',
+      );
     }
     final wait = lengthOf(args['in']);
     if (wait.inHours >= 24) {

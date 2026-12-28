@@ -275,6 +275,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
+    String? schema,
   }) {
     // A one-token run measures a prompt's tokens (as a real engine reports
     // them, about 0.3 a byte).
@@ -691,6 +692,31 @@ void main() {
       await h.settle();
       expect(h.contents(aId), ['Explain tides', 'The moon pulls the sea.']);
       expect(h.sessions.replying(aId), isFalse);
+    });
+
+    test('a blank reply is asked for once more, and a second one is an error '
+        'and not silence', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Hello', const []));
+      await h.settle();
+      h.native.finish('');
+      await h.settle();
+      expect(a.error, isNull);
+      h.native.finish('Hi there.');
+      await h.settle();
+      expect(a.error, isNull);
+      expect(a.messages.first.content, 'Hi there.');
+
+      unawaited(a.send('And now?', const []));
+      await h.settle();
+      h.native.finish(' ');
+      await h.settle();
+      h.native.finish('');
+      await h.settle();
+      expect(h.native.replies, isEmpty);
+      expect(a.busy, isFalse);
+      expect(a.error, contains('Try again'));
     });
 
     test('a chat outlasts the screen that shows it, which fades out after '

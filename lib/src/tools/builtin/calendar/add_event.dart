@@ -55,7 +55,10 @@ class AddEvent extends Tool {
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
     if (args['start'] == null) {
-      return const Unresolved('No start time was given. Ask when it starts.');
+      return const Unresolved(
+        'No start time was given. Ask when it starts.',
+        card: 'When does it start?',
+      );
     }
     if (args['end'] != null && args['length'] != null) {
       return const Unresolved('Give the end or the length, not both.');

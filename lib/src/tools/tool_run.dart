@@ -47,6 +47,7 @@ class ToolRun {
     this.status,
     this.choices = const [],
     this.handoff,
+    this.card,
   });
 
   /// A stored run. One stored while it was running did not finish: Aithra
@@ -137,6 +138,10 @@ class ToolRun {
   /// call it wrote itself (Aithra 0.9 and before). Calls next to each other
   /// with the same one answer the same request.
   final Handoff? handoff;
+
+  /// For a refused call: [Unresolved.card]. Not stored: a card shows the
+  /// [failure] made of it ([ToolRunner.notDone]).
+  final String? card;
 
   Map<String, Object?> toJson() => {
     'name': name,
@@ -238,8 +243,8 @@ class ToolRun {
 
   /// What came of this call, in words.
   String get told => switch (state) {
-    // The user sees no card for a call that was not understood, so the
-    // model tells them.
+    // The user sees no more than that nothing was done, so the model tells
+    // them why.
     RunState.rejected when failure == null =>
       '$result Nothing was done. Tell the user, or ask them for what is '
           'missing.',
@@ -290,8 +295,8 @@ class ToolRunner {
       case ToolValid(:final tool, :final args):
         final Map<String, Object?> settled;
         switch (await tool.resolve(env, args)) {
-          case Unresolved(:final error, failure: null):
-            return _rejected(name, arguments, error, handoff);
+          case Unresolved(:final error, :final card, failure: null):
+            return _rejected(name, arguments, error, handoff, card: card);
           case Unresolved(:final error, :final failure):
             return ToolRun(
               name: name,
@@ -359,6 +364,27 @@ class ToolRunner {
       !runs.any((r) => r.refusedForGood) &&
       runs.any((r) => !already.any((a) => a.name == r.name));
 
+  /// [run], refused and not put right, as it ends. A tool that changes
+  /// something ends on a card that says it was not done, and the model adds
+  /// no words: told that a reminder was refused, Gemma 4 says it is set.
+  ToolRun notDone(ToolRun run) {
+    final tool = registry.byName(run.name);
+    if (tool == null || tool.risk == ToolRisk.readOnly) return run;
+    return ToolRun(
+      name: run.name,
+      arguments: run.arguments,
+      app: run.app,
+      title: tool.title,
+      verb: tool.title,
+      summary: run.handoff!.request,
+      risk: tool.risk,
+      state: RunState.rejected,
+      result: '${run.result!} Nothing was done.',
+      failure: Failure(run.card ?? 'Not done: some of it was unclear'),
+      handoff: run.handoff,
+    );
+  }
+
   /// What came of [handoff] when no call was made for it: [why], for the
   /// chat model.
   ToolRun refused(Handoff handoff, String why) =>
@@ -400,8 +426,9 @@ class ToolRunner {
     String name,
     Object? arguments,
     String error,
-    Handoff? handoff,
-  ) => ToolRun(
+    Handoff? handoff, {
+    String? card,
+  }) => ToolRun(
     name: name,
     arguments: arguments,
     app: registry.providerOf(name)?.id,
@@ -412,6 +439,7 @@ class ToolRunner {
     state: RunState.rejected,
     result: error,
     handoff: handoff,
+    card: card,
   );
 
   /// Runs proposal [run]: on its own, or on the user's tap ([tapped]).

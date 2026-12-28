@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../prompt_dates.dart';
 import 'phone_areas.dart';
 import 'schema.dart';
@@ -13,6 +15,7 @@ class CallPrompt {
     required this.system,
     required this.tools,
     required this.turns,
+    this.inFull,
   });
 
   /// The same for every request to one part on one day, so the engine can
@@ -24,6 +27,34 @@ class CallPrompt {
 
   /// The request, then for each call that could not run the call and why.
   final List<CallTurn> turns;
+
+  /// The tool whose arguments are written, every one of them; null when the
+  /// model also chooses the tool.
+  final Tool? inFull;
+
+  /// More tokens than the calls can take, so a model that goes on without end
+  /// is stopped. A value is copied from the request or has a fixed form, a
+  /// token is at least a byte, and there is at most one call per word.
+  int get room {
+    int bytes(String s) => utf8.encode(s).length;
+    final asked = [
+      for (final t in turns)
+        if (t is AskTurn) t.text,
+    ].join('\n');
+    final longest = [
+      for (final t in tools)
+        bytes(
+          jsonEncode({
+            for (final p in askedProperties(t.inputSchema).keys)
+              p: '0000-00-00',
+          }),
+        ),
+    ].reduce((a, b) => a > b ? a : b);
+    final name = [
+      for (final t in tools) bytes(t.name),
+    ].reduce((a, b) => a > b ? a : b);
+    return bytes(asked) + longest + asked.split(RegExp(r'\s+')).length * name;
+  }
 }
 
 sealed class CallTurn {
@@ -87,8 +118,8 @@ class ActionWriter {
   ].join('\n');
 
   /// The proposals for [handoff], each checked against its tool. A call that
-  /// does not fit its tool is shown its error and written again, for as long
-  /// as that gives a call not already refused. Null when it was stopped.
+  /// does not fit its tool is shown its error and written again, once, with
+  /// every argument. Null when it was stopped.
   Future<List<ToolRun>?> propose(
     ToolRunner runner,
     PhoneOffer offer,
@@ -110,51 +141,65 @@ class ActionWriter {
     final tools = offer.toolsOf(area);
     if (tools.isEmpty) return [runner.off(handoff, area)];
 
-    final turns = <CallTurn>[
-      AskTurn(ask(handoff, said: said, earlier: earlier)),
-    ];
-    final tried = <String>{};
-    final settled = <ToolRun>[];
-    var failed = <ToolRun>[];
-    while (true) {
-      final written = await _write(
-        CallPrompt(system: system(now), tools: tools, turns: [...turns]),
-      );
-      if (written == null) return null;
-      if (written.calls.isEmpty) {
-        // After a refused call the model may claim it went through, so what
-        // the chat is told is why it did not.
-        return settled.isEmpty && failed.isEmpty
-            ? [runner.refused(handoff, written.text.trim())]
-            : [...settled, ...failed];
-      }
-      final refused = <RefusedTurn>[];
-      failed = [];
-      for (final call in written.calls) {
-        final run = await runner.propose(
-          call.name,
-          call.arguments,
-          error: call.error,
-          handoff: handoff,
-        );
-        // Only the form of a call can be corrected: one that is refused
-        // because its app is off stays so.
-        if (run.state == RunState.rejected && run.failure == null) {
-          refused.add(RefusedTurn(call, '${run.result!} $_again'));
-          failed.add(run);
-        } else if (!settled.any((r) => _same(r, run))) {
-          // Written again beside the corrected one, a call still runs once.
-          settled.add(run);
-        }
-      }
-      final again = [
-        for (final r in refused)
-          if (tried.add(renderSignatureCall(r.call.name, r.call.arguments))) r,
-      ];
-      if (again.isEmpty) return [...settled, ...failed];
-      turns.addAll(again);
+    final request = AskTurn(
+      ActionWriter.ask(handoff, said: said, earlier: earlier),
+    );
+    final first = await _write(
+      CallPrompt(system: system(now), tools: tools, turns: [request]),
+    );
+    if (first == null) return null;
+    if (first.calls.isEmpty) {
+      return [runner.refused(handoff, first.text.trim())];
     }
+    final settled = <ToolRun>[];
+    final refused = <(RawCall, ToolRun)>[];
+    for (final call in first.calls) {
+      final run = await _check(runner, call, handoff);
+      // Only the form of a call can be corrected: one that is refused
+      // because its app is off stays so.
+      if (run.state == RunState.rejected && run.failure == null) {
+        refused.add((call, run));
+      } else {
+        settled.add(run);
+      }
+    }
+    for (final (call, run) in refused) {
+      final tool = tools.where((t) => t.name == call.name).firstOrNull;
+      final again = await _write(
+        CallPrompt(
+          system: system(now),
+          tools: tools,
+          turns: [request, RefusedTurn(call, '${run.result!} $_again')],
+          inFull: tool,
+        ),
+      );
+      if (again == null) return null;
+      final written = again.calls.isEmpty
+          // After a refused call the model may claim it went through, so
+          // what the chat is told is why it did not.
+          ? [run]
+          : [for (final c in again.calls) await _check(runner, c, handoff)];
+      for (final r in written) {
+        final ended = r.state == RunState.rejected && r.failure == null
+            ? runner.notDone(r)
+            : r;
+        // Written again beside the corrected one, a call still runs once.
+        if (!settled.any((s) => _same(s, ended))) settled.add(ended);
+      }
+    }
+    return settled;
   }
+
+  static Future<ToolRun> _check(
+    ToolRunner runner,
+    RawCall call,
+    Handoff handoff,
+  ) => runner.propose(
+    call.name,
+    call.arguments,
+    error: call.error,
+    handoff: handoff,
+  );
 
   /// Follows why a call was refused. The chat model is not told this: it
   /// would take it for done.

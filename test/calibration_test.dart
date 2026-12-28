@@ -83,6 +83,7 @@ class CancellingEngine extends NativeBridge with FakeReplies {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
+    String? schema,
   }) async => {
     'toolCalls': const <Object?>[],
     'unreadableCalls': const <Object?>[],
@@ -148,6 +149,7 @@ class LeavingEngine extends NativeBridge with FakeReplies {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
+    String? schema,
   }) async {
     if (_first == null) {
       _first = Completer();

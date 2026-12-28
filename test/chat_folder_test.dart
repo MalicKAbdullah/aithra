@@ -120,6 +120,7 @@ class _Native extends NativeBridge {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
+    String? schema,
   }) async {
     final ask = turns.single.text;
     asked.add(ask);

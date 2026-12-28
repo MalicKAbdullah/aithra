@@ -112,6 +112,7 @@ class FakeModel extends NativeBridge with FakeReplies {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
+    String? schema,
   }) async {
     final kind = kindOf(turns);
     prompts.add((kind, turns));

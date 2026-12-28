@@ -20,6 +20,7 @@ import '../share/shared_item.dart';
 import '../tools/action_writer.dart';
 import '../tools/engine_calls.dart';
 import '../tools/phone_areas.dart';
+import '../tools/plan.dart';
 import '../tools/tool_history.dart';
 import '../tools/tool_kit.dart';
 import '../tools/tool_protocol.dart';
@@ -207,6 +208,10 @@ class ChatSession extends ChangeNotifier {
   /// Set by a reply that made calls that all ran, so the model answers
   /// again with their results.
   bool _followUp = false;
+
+  /// Whether the last run of the model ended with nothing for the user: no
+  /// words, and no card from an earlier run for the same message.
+  bool _blank = false;
 
   /// The passages each reply was given, by message id: its Sources row.
   final Map<int, List<Source>> sources = {};
@@ -552,15 +557,25 @@ class ChatSession extends ChangeNotifier {
     try {
       // A reply whose tool calls all ran is answered again with their
       // results; Stop ends the chain.
+      var askedAgain = false;
       do {
-        _followUp = false;
+        _followUp = _blank = false;
         delivered =
             await _replyIn(_conversation!, recallQuery, continuing, thinking) ||
             delivered;
+        if (_blank && !askedAgain) {
+          askedAgain = true;
+          continue;
+        }
+        if (_blank) {
+          error = 'Aithra found no words for this. Try again.';
+          notifyListeners();
+        }
+        askedAgain = false;
         recallQuery = null;
         continuing = null;
         thinking = false;
-      } while (_followUp && !_stopRequested);
+      } while ((_followUp || _blank && askedAgain) && !_stopRequested);
     } finally {
       final conv = _conversation!;
       hold.end(
@@ -922,6 +937,9 @@ class ChatSession extends ChangeNotifier {
               'Android needed memory back before Aithra could answer. '
               'Try again.';
         }
+        // A continuation with nothing to add leaves its reply as it is.
+        _blank =
+            !generation.cancelled && continuing == null && !_shown(history);
         return false;
       }
       if (continuing != null) {
@@ -969,7 +987,10 @@ class ChatSession extends ChangeNotifier {
           ),
       ], chain);
       // Stopped before a call was written, or only repeats of this chain.
-      if (text.isEmpty && runs.isEmpty) return false;
+      if (text.isEmpty && runs.isEmpty) {
+        _blank = !_stopRequested && !_shown(history);
+        return false;
+      }
       final saved = await _native.dbAddMessage(
         convId: conv.id,
         role: 'model',
@@ -1073,6 +1094,11 @@ class ChatSession extends ChangeNotifier {
   }
 
   static bool _isUser(ChatMessage m) => m.role == Role.user;
+
+  /// Whether a reply to the newest message of [history] left a card.
+  bool _shown(List<ChatMessage> history) => history
+      .skip(history.lastIndexWhere(_isUser))
+      .any((m) => actions[m.id]?.any(shownRun) ?? false);
 
   /// Stores what the chat model was asked to remember with [call].
   Future<ToolRun> _keep(RawCall call) async {

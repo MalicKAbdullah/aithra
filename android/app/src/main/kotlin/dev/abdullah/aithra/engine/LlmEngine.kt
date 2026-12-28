@@ -95,6 +95,11 @@ data class GenerateRequest(
      * tools. Part of what a kept conversation was opened with.
      */
     val tools: String? = null,
+    /**
+     * A JSON Schema the reply is held to, for a runtime that can: what it
+     * writes is then one JSON object of that form and no tool call.
+     */
+    val schema: String? = null,
 )
 
 /**

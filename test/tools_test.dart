@@ -26,6 +26,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'tool_fakes.dart';
 
 void main() {
+  test('a form written in full has every asked field, and null for one that '
+      'may be missing', () {
+    final form = writtenInFull(const SetAlarm().inputSchema);
+    final fields = form['properties']! as Map;
+    expect(form['required'], fields.keys);
+    expect(fields, isNot(contains('rings')));
+    expect(((fields['time'] as Map)['anyOf'] as List).last, {'type': 'null'});
+  });
+
   test('a call the engine could not parse keeps its tool name and tells '
       'the model to write it again', () {
     final call = unreadableCall('<|tool_call>call:phone_call{to:<|"|>}');

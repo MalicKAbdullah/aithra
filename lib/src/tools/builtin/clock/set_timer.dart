@@ -37,7 +37,10 @@ class SetTimer extends Tool {
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
     if (args['duration'] == null) {
-      return const Unresolved('No length was given. Ask how long.');
+      return const Unresolved(
+        'No length was given. Ask how long.',
+        card: 'For how long?',
+      );
     }
     return lengthOf(args['duration']).inSeconds > maxTimerSeconds
         ? const Unresolved(

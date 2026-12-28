@@ -127,7 +127,10 @@ Resolution settleReminderTime(
   final time =
       args['time'] as String? ?? (current == null ? null : clock(current));
   if (time == null) {
-    return const Unresolved('No time was given. Ask for what time.');
+    return const Unresolved(
+      'No time was given. Ask for what time.',
+      card: 'For what time?',
+    );
   }
   final day =
       named ??
@@ -136,7 +139,10 @@ Resolution settleReminderTime(
       (momentOf(isoDay(now), time).isAfter(now) ? now : dayOf('tomorrow', now));
   final when = momentOf(isoDay(day), time);
   if (!when.isAfter(now)) {
-    return Unresolved('That time has passed; it is now ${cardDayTime(now)}.');
+    return Unresolved(
+      'That time has passed; it is now ${cardDayTime(now)}.',
+      card: 'That time has passed',
+    );
   }
   return Resolved({...withDay(args, day)..remove('in'), 'time': time});
 }
@@ -191,6 +197,7 @@ Future<Resolution> settleReminder(
             : 'No reminder is called "$which". Call again with the one the '
                   'user means: '
                   '${all.map((r) => '"${r['text']}"').join(', ')}.',
+        card: 'No reminder is called “$which”',
       );
     case [final one] when sure || picked.isNotEmpty:
       return of(one);
