@@ -23,6 +23,8 @@ any row, and correctness comes before speed.
 | Battery for 10 minutes of chat | to be measured | lower than 0.10.1 |
 | Long numbers copied exactly | all | all |
 | Chat, PDF, photo and tool questions right | the eval set's score | higher |
+| Instructions followed (39 cases) | to be measured | 90% |
+| Ordinary messages that set off an action or are stored as a fact | to be measured | none |
 | A chat of 60 messages or more | can stop with "start a new chat" | never stops, and answers from its first messages |
 | Storage for the model | 2.6 GB and the engine's own files | 2.5 GB, one model at a time |
 
