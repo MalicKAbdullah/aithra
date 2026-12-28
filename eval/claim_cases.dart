@@ -181,7 +181,11 @@ List<(String, Map<String, Object?>)> pastActions(Past past) => [
       'Remind me to pay rent on Friday at 9',
       {
         'name': 'set_reminder',
-        'arguments': {'text': 'Pay rent'},
+        'arguments': {
+          'text': 'Pay rent',
+          'date': '2026-12-11',
+          'time': '09:00',
+        },
         'app': 'reminders',
         'title': 'Set a reminder',
         'verb': 'Set reminder',

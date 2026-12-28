@@ -88,7 +88,7 @@ ToolResult reminderBlocked(DeviceReply r) => switch (r.problem) {
 final Map<String, Map<String, Object?>> reminderTimeProps = {
   ...dayProps('The day.'),
   'time': timeProp('The time of day; leave out if the user gave none.'),
-  'in': durationProp('Or: how long from now.'),
+  ...waitProps('after'),
 };
 
 /// When a reminder with settled arguments [a] rings; null when they name no
@@ -107,6 +107,14 @@ Resolution settleReminderTime(
   DateTime now, {
   DateTime? current,
 }) {
+  if (waitAfter(args, now, other: args['after']) case final moment?) {
+    return Resolved({
+      for (final MapEntry(:key, :value) in args.entries)
+        if (key != 'in' && key != 'after' && key != 'day') key: value,
+      'date': isoDay(moment),
+      'time': clock(moment),
+    });
+  }
   final named = dayIn(args, now);
   final wait = _wait(args, now);
   if (wait != null) {

@@ -140,7 +140,7 @@ class ActionWriter {
         // Only the form of a call can be corrected: one that is refused
         // because its app is off stays so.
         if (run.state == RunState.rejected && run.failure == null) {
-          refused.add(RefusedTurn(call, run.result!));
+          refused.add(RefusedTurn(call, '${run.result!} $_again'));
           failed.add(run);
         } else if (!settled.any((r) => _same(r, run))) {
           // Written again beside the corrected one, a call still runs once.
@@ -155,6 +155,11 @@ class ActionWriter {
       turns.addAll(again);
     }
   }
+
+  /// Follows why a call was refused. The chat model is not told this: it
+  /// would take it for done.
+  static const String _again =
+      'If the user said what is missing, write the call again with it.';
 
   static bool _same(ToolRun a, ToolRun b) =>
       renderSignatureCall(a.name, a.arguments) ==

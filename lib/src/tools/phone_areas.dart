@@ -110,15 +110,15 @@ class PhoneOffer {
   /// The system prompt's words on acting.
   static const String note =
       'On the phone\n'
-      'Most messages are talk: questions, advice, recommendations, ideas, '
-      'plans to think up, texts to write, news about the user. Answer those '
-      'in words. Call $phoneToolName only for a request to operate the phone '
-      'now (set, add, send, call, open, play, copy, change, delete), for a '
-      'sum, or to read what is on it: alarms, timers, events, reminders, '
-      'contacts, battery, what is playing. For those, never say you have '
-      'no access: call the tool and it will tell you. One call for each '
-      'thing asked. Say something was done only when the tool answered that '
-      'it was.';
+      'Answer in words by default. Call $phoneToolName only when the user '
+      'tells you to set, change or start something on this phone (an alarm, '
+      'timer, reminder, calendar event, contact, call, message, app, music '
+      'or setting), or asks what is on it ("Am I free on Monday?", '
+      '"What alarms are set?"): events, alarms, timers, reminders, contacts, '
+      'battery, what is playing. For those never say you have no access: '
+      'the tool will tell you. Never call it for advice, how-tos, trips and plans to think up, or texts '
+      'they want written here. One call for each thing asked. Say something '
+      'was done only when the tool answered that it was.';
 
   /// The same while Aithra may not act. A model that is not told claims to
   /// have set the alarm it was asked for.

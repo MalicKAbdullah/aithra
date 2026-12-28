@@ -19,9 +19,10 @@ abstract final class Remember {
   static final Map<String, Object?> declaration = {
     'name': tool,
     'description':
-        'Keep something for all later chats, only when the user asks you to '
-        'remember it. Not for what they just mention, and not for a reminder '
-        'or anything to do at a time.',
+        'Save a fact about the user for all later chats. Only when their '
+        'newest message asks you to remember it, note it, keep it in mind or '
+        'not forget it. Not for a question, for thanks, for what they just '
+        'mention, or for a reminder.',
     'parameters': _parameters,
   };
 
@@ -40,8 +41,8 @@ abstract final class Remember {
 
   /// What the system message says about it.
   static const String note =
-      'When the user asks you to remember something, call $tool: only that '
-      'call keeps it.';
+      'When the user, in any language, asks you to remember, note or not '
+      'forget something, call $tool: only that call keeps it.';
 
   /// The facts of [call], or why they cannot be read.
   static ({List<String> facts, String? error}) read(RawCall call) {
