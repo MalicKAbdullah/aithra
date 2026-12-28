@@ -5,15 +5,41 @@ import 'dart:convert';
 /// their token cap is hit, or answer something else entirely, so anything
 /// that is not one well-formed object is rejected.
 Map<String, Object?>? jsonObjectIn(String raw) {
-  final start = raw.indexOf('{');
-  final end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    final v = jsonDecode(raw.substring(start, end + 1));
-    return v is Map<String, Object?> ? v : null;
-  } on FormatException {
-    return null;
+  for (
+    var start = raw.indexOf('{');
+    start >= 0;
+    start = raw.indexOf('{', start + 1)
+  ) {
+    final end = _closing(raw, start);
+    if (end == null) continue;
+    try {
+      final v = jsonDecode(raw.substring(start, end + 1));
+      if (v is Map<String, Object?>) return v;
+    } on FormatException {
+      // Not JSON from here; an object may start further in, as in the
+      // {{"a": 1}} that Gemma 4 can write.
+    }
   }
+  return null;
+}
+
+/// Where the brace opened at [start] closes, outside strings.
+int? _closing(String s, int start) {
+  var depth = 0;
+  var quoted = false;
+  for (var i = start; i < s.length; i++) {
+    switch (s[i]) {
+      case r'\' when quoted:
+        i++;
+      case '"':
+        quoted = !quoted;
+      case '{' when !quoted:
+        depth++;
+      case '}' when !quoted:
+        if (--depth == 0) return i;
+    }
+  }
+  return null;
 }
 
 /// [s] on one line with runs of whitespace collapsed; null when it holds

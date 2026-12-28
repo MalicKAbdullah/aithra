@@ -120,6 +120,37 @@ void main() {
     expect(ToolRunner.goesOn(runs, const []), isFalse);
   });
 
+  test('a rewrite adds to what was right, and a null takes back', () async {
+    Future<ToolRun> reminder(
+      Map<String, Object?> first,
+      Map<String, Object?> again,
+    ) async => (await propose(
+      _Model([
+        _calls([('set_reminder', first)]),
+        _calls([('set_reminder', again)]),
+      ]),
+      handoff: const Handoff('reminder', 'water the plants at 6'),
+    ))!.single;
+
+    const text = 'Remind me to water the plants at 6';
+    final set = await reminder({'time': '18:00'}, {'text': text});
+    expect(set.state, RunState.pending);
+    expect(set.arguments, containsPair('time', '18:00'));
+    expect(set.arguments, containsPair('text', text));
+
+    final both = await reminder(
+      {'time': '6 pm', 'text': 'water the plants'},
+      {'time': '18:00'},
+    );
+    expect(both.arguments, containsPair('text', 'water the plants'));
+
+    final asks = await reminder(
+      {'text': 'water the plants', 'day': 'someday'},
+      {'text': 'water the plants', 'time': null},
+    );
+    expect(asks.failure!.headline, 'For what time?');
+  });
+
   test('a call is corrected once, whatever is wrong with the next', () async {
     final m = _Model([
       for (final t in ['7 am', 'seven', '7h'])

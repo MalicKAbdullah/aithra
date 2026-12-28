@@ -345,7 +345,6 @@ class NativeChannels(
                     reuse = call.argument<Boolean>("reuse") != false,
                     holdOpening = call.argument<Boolean>("holdOpening") == true,
                     tools = call.argument<String>("tools"),
-                    schema = call.argument<String>("schema"),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {

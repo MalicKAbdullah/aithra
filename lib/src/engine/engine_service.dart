@@ -379,8 +379,7 @@ class EngineService extends ChangeNotifier {
   /// declarations for a runtime with native tool calling (LiteRT-LM); its
   /// calls arrive in [Generation.toolCalls]. [holdOpening] has the engine
   /// keep the processed system turn and tools for the next request that
-  /// opens the same, beside the chat's own state. [schema] holds the reply to
-  /// one JSON object of that form, on a runtime with native tool calling.
+  /// opens the same, beside the chat's own state.
   Generation generate(
     List<EngineTurn> turns, {
     int? maxTokens,
@@ -391,7 +390,6 @@ class EngineService extends ChangeNotifier {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
-    String? schema,
   }) => _run(
     turns,
     (id) => _native.generate(
@@ -407,7 +405,6 @@ class EngineService extends ChangeNotifier {
       thinking: thinking,
       holdOpening: holdOpening,
       tools: tools,
-      schema: schema,
     ),
   );
 

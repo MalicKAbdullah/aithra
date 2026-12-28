@@ -118,7 +118,6 @@ class NativeBridge {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
-    String? schema,
   }) => _map('engine.generate', {
     'requestId': requestId,
     'turns': [for (final t in turns) t.toMap()],
@@ -128,7 +127,6 @@ class NativeBridge {
     'topP': topP,
     'thinking': thinking,
     'tools': tools,
-    'schema': schema,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
     'reuse': reuse,

@@ -1,10 +1,7 @@
-import 'dart:convert';
-
 import '../engine/engine_service.dart';
 import '../model_output.dart';
 import '../platform/native.dart';
 import 'action_writer.dart';
-import 'schema.dart';
 import 'tool.dart';
 import 'tool_protocol.dart';
 
@@ -19,8 +16,7 @@ WriteCalls engineCalls(
   required void Function(Generation generation) onStart,
 }) => (prompt) async {
   final declarations = [for (final t in prompt.tools) t.declaration()];
-  // A reply held to a form is opened apart, so it takes no held opening.
-  final inFull = native ? prompt.inFull : null;
+  final inFull = prompt.inFull;
   final generation = engine.generate(
     [
       EngineTurn(
@@ -34,11 +30,8 @@ WriteCalls engineCalls(
     ],
     temperature: 0,
     maxTokens: prompt.room,
-    holdOpening: inFull == null,
+    holdOpening: true,
     tools: native ? declarationsJson(prompt.tools) : null,
-    schema: inFull == null
-        ? null
-        : jsonEncode(writtenInFull(inFull.inputSchema)),
   );
   onStart(generation);
   final text = StringBuffer();
@@ -47,13 +40,9 @@ WriteCalls engineCalls(
   await sub.cancel();
   if (generation.cancelled) return null;
   if (inFull != null) {
-    final arguments = jsonObjectIn(text.toString());
-    return WrittenCalls([
-      if (arguments != null)
-        RawCall(inFull.name, {
-          for (final MapEntry(:key, :value) in arguments.entries) key: ?value,
-        }),
-    ], text.toString());
+    if (jsonObjectIn(text.toString()) case final arguments?) {
+      return WrittenCalls([RawCall(inFull.name, arguments)], '');
+    }
   }
   if (!native) {
     final parsed = parseToolReply(text.toString());

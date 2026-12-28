@@ -28,8 +28,8 @@ class CallPrompt {
   /// The request, then for each call that could not run the call and why.
   final List<CallTurn> turns;
 
-  /// The tool whose arguments are written, every one of them; null when the
-  /// model also chooses the tool.
+  /// The tool whose arguments are written as JSON, every one of them, null
+  /// for one the user did not say; null when the model also chooses the tool.
   final Tool? inFull;
 
   /// More tokens than the calls can take, so a model that goes on without end
@@ -178,7 +178,14 @@ class ActionWriter {
           // After a refused call the model may claim it went through, so
           // what the chat is told is why it did not.
           ? [run]
-          : [for (final c in again.calls) await _check(runner, c, handoff)];
+          : [
+              for (final c in again.calls)
+                await _check(
+                  runner,
+                  tool == null ? c : _merged(tool, call, c),
+                  handoff,
+                ),
+            ];
       for (final r in written) {
         final ended = r.state == RunState.rejected && r.failure == null
             ? runner.notDone(r)
@@ -188,6 +195,22 @@ class ActionWriter {
       }
     }
     return settled;
+  }
+
+  /// [again] on top of what was right in [first]. Asked for a missing
+  /// argument, the model often writes that one and leaves out another it had
+  /// already given. A null takes one back.
+  static RawCall _merged(Tool tool, RawCall first, RawCall again) {
+    final written = again.arguments;
+    if (again.name != tool.name || written is! Map) return again;
+    return RawCall(
+      tool.name,
+      {
+        if (first.arguments case final Map given)
+          ...fittingArguments(tool.inputSchema, given),
+        for (final MapEntry(:key, :value) in written.entries) '$key': value,
+      }..removeWhere((_, value) => value == null),
+    );
   }
 
   static Future<ToolRun> _check(

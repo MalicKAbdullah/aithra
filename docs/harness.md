@@ -45,10 +45,10 @@ them. The request may write no more than its calls can take
 (`CallPrompt.room`), so a model that runs on is stopped.
 
 A call that does not fit its tool goes back with the error and is written
-again once. The engine then holds the reply to the tool's form with every
-field in it, null where the user said nothing, so a time or a text is not left
-out by oversight. This needs a runtime with native tool calling; llama.cpp
-writes the call again in its own words.
+again once, as JSON with every field in it, null where the user said nothing.
+What was right in the first call is kept under the second, because the model
+tends to give the missing field and drop the other. The engine is not asked to
+hold the reply to a schema: on the GPU, LiteRT-LM 0.21.0 ignores one.
 
 A change that still cannot be made ends on a card that says so or asks for
 what is missing, and the model adds no words: told that a reminder was

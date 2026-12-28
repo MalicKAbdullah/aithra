@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:aithra/src/data/settings_store.dart' show readModes;
+import 'package:aithra/src/model_output.dart';
 import 'package:aithra/src/tools/action_writer.dart';
 import 'package:aithra/src/tools/builtin/apps/open_app.dart';
 import 'package:aithra/src/tools/builtin/calendar/add_event.dart';
@@ -26,13 +27,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'tool_fakes.dart';
 
 void main() {
-  test('a form written in full has every asked field, and null for one that '
-      'may be missing', () {
-    final form = writtenInFull(const SetAlarm().inputSchema);
-    final fields = form['properties']! as Map;
-    expect(form['required'], fields.keys);
-    expect(fields, isNot(contains('rings')));
-    expect(((fields['time'] as Map)['anyOf'] as List).last, {'type': 'null'});
+  test('an object is read out of what the model writes around it', () {
+    const wanted = {'text': 'Remind me to water the plants at 6'};
+    for (final raw in [
+      '{"text": "Remind me to water the plants at 6"}',
+      '{{"text": "Remind me to water the plants at 6"}}',
+      '```json\n{"text": "Remind me to water the plants at 6"}```',
+      'For {this}: {"text": "Remind me to water the plants at 6"} }',
+    ]) {
+      expect(jsonObjectIn(raw), wanted, reason: raw);
+    }
+    expect(jsonObjectIn('{"text": "a } b"}'), {'text': 'a } b'});
+    expect(jsonObjectIn('{"text": '), isNull);
   });
 
   test('a call the engine could not parse keeps its tool name and tells '

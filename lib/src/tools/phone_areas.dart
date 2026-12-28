@@ -110,15 +110,13 @@ class PhoneOffer {
   /// The system prompt's words on acting.
   static const String note =
       'On the phone\n'
-      'Answer in words by default. Call $phoneToolName only when the user '
-      'tells you to set, change or start something on this phone (an alarm, '
-      'timer, reminder, calendar event, contact, call, message, app, music '
-      'or setting), or asks what is on it ("Am I free on Monday?", '
-      '"What alarms are set?"): events, alarms, timers, reminders, contacts, '
-      'battery, what is playing. For those never say you have no access: '
-      'the tool will tell you. Never call it for advice, how-tos, trips and plans to think up, or texts '
-      'they want written here. One call for each thing asked. Say something '
-      'was done only when the tool answered that it was.';
+      'Answer in words by default. Call $phoneToolName when the message asks '
+      'you to do something on this phone now, or to look up something that is '
+      'on it ("Am I free on Monday?"). Never say that you cannot, or have no '
+      'access: the tool will tell you. Talk, advice, how-tos, trips and plans '
+      'to think up, texts they want written here and photos need no call. One '
+      'call for each thing asked. Say something was done only when the tool '
+      'answered that it was.';
 
   /// The same while Aithra may not act. A model that is not told claims to
   /// have set the alarm it was asked for.
@@ -183,9 +181,10 @@ class PhoneOffer {
   late final Map<String, Object?> declaration = {
     'name': phoneToolName,
     'description':
-        "Operate the user's phone, or read what is on it: their calendar, "
-        'contacts, alarms, reminders, music and battery. Not for advice or '
-        'ideas.',
+        "Operate the user's phone, or read what is on it: alarms, timers, "
+        'reminders, calendar, contacts, calls, messages, music, volume, '
+        'flashlight, battery, storage, settings, maps, camera, apps, '
+        'clipboard, sharing, files. Not for advice or ideas.',
     'parameters': objectSchema(
       {
         'part': stringProp(

@@ -50,7 +50,6 @@ class LlamaEngine(path: String, threads: Int, nCtx: Int) : LlmEngine {
     override val contextSize: Int = LlamaNative.nativeContextSize(handle)
 
     override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {
-        require(request.schema == null) { "llama.cpp requests carry no schema" }
         val roles = request.turns.map { it.role }.toTypedArray()
         val contents = request.turns.map { it.prompt }.toTypedArray()
         val r = LlamaNative.nativeGenerate(

@@ -275,7 +275,6 @@ class FakeNative extends NativeBridge with FakeReplies {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
-    String? schema,
   }) {
     // A one-token run measures a prompt's tokens (as a real engine reports
     // them, about 0.3 a byte).

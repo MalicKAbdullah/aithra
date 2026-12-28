@@ -16,7 +16,6 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.OpenApiTool
-import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode
@@ -116,9 +115,6 @@ class LiteRtEngine(
     }
 
     override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {
-        require(request.schema == null || !request.keepContext && !request.holdOpening) {
-            "A conversation is opened with or without a reply format, so one with it is not kept"
-        }
         val prefix = request.turns.dropLast(1)
         val last = toMessage(request.turns.last())
         // Reasoning changes what the conversation has processed, so a
@@ -131,7 +127,7 @@ class LiteRtEngine(
         if (keep && reused == null) kept.lastMiss?.let { android.util.Log.i("aithra.reuse", "not reused: $it") }
         val branch = if (request.holdOpening) branchOf(prefix, request) else null
         val conversation = reused ?: branch ?: engine.createConversation(
-            conversationConfig(prefix, request.tools, request.sampling, request.thinking, prefillOnInit = false, formatted = request.schema != null),
+            conversationConfig(prefix, request.tools, request.sampling, request.thinking, prefillOnInit = false),
         )
         val reusedTokens = (reused ?: branch)?.getTokenCount() ?: 0
         active = conversation
@@ -194,7 +190,6 @@ class LiteRtEngine(
                 },
                 maxOutputToken = request.maxTokens,
                 thinkingConfig = if (request.thinking) ThinkingConfig(true) else null,
-                responseFormat = request.schema?.let { ResponseFormat.json(it) },
             )
             done.await()
             failure?.let {
@@ -292,7 +287,6 @@ class LiteRtEngine(
         sampling: Sampling,
         thinking: Boolean,
         prefillOnInit: Boolean,
-        formatted: Boolean = false,
     ) = ConversationConfig(
         initialMessages = prefix.map(::toMessage),
         tools = declared(tools),
@@ -302,7 +296,6 @@ class LiteRtEngine(
         automaticToolCalling = false,
         channels = if (thinking) listOf(THOUGHT_CHANNEL) else null,
         prefillPrefaceOnInit = prefillOnInit,
-        enableResponseFormat = formatted,
     )
 
     /** A fresh seed per conversation, so regenerating a reply gives a new one. */

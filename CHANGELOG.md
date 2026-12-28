@@ -5,9 +5,8 @@
 - A faster model on phones whose GPU runs it exactly. New users get the right one for their phone. If you already use Aithra, it offers the switch in Models: it downloads the new file and then removes the old one.
 - Chats no longer end. When one gets long, Aithra keeps notes on its older part and goes on, with no need to start a new chat.
 - Say "remember that…" and Aithra stores it before it answers, so "I'll remember" means it was kept.
-- Charts are easier to read, and Aithra can draw steps, cycles, timelines and decisions.
+- Charts are easier to read. Ask for a chart, steps, a cycle, a timeline or a yes/no diagram, and Aithra tries to draw it. Numbered lists have a clearer look.
 - "Thanks" gets a friendly answer. It no longer sets off an action or ends in silence.
-- Aithra follows your wishes more closely: the length, the form and the language you ask for come first.
 - "Set another one 15 minutes later" counts from the alarm you mean. Short requests such as "Remind me to call Ana at 6" keep both the time and the text.
 - If an alarm, reminder or event can't be set, a card says so or asks for what is missing.
 - The model leaves your phone's memory when you leave Aithra, and loads again when you come back. A reply that is being written is finished first.

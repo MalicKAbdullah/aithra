@@ -11,52 +11,18 @@ Map<String, Map<String, Object?>> askedProperties(
       key as String: value.cast<String, Object?>(),
 };
 
-/// [schema] as the form a reply is held to: every property is written, so
-/// none is left out by oversight, and one that may be missing is null when
-/// the user did not say it.
-Map<String, Object?> writtenInFull(Map<String, Object?> schema) {
-  final required = [...?(schema['required'] as List?)?.cast<String>()];
-  final asked = askedProperties(schema);
-  return {
-    'type': 'object',
-    'properties': {
-      for (final MapEntry(:key, :value) in asked.entries)
-        key: required.contains(key)
-            ? _form(value)
-            : {
-                'anyOf': [
-                  _form(value),
-                  {'type': 'null'},
-                ],
-              },
-    },
-    'required': [...asked.keys],
-    'additionalProperties': false,
-  };
+/// The arguments of [args] that [schema] asks for and that fit it, each
+/// judged alone: what is right about a call that was refused.
+Map<String, Object?> fittingArguments(
+  Map<String, Object?> schema,
+  Map<Object?, Object?> args,
+) {
+  final out = <String, Object?>{};
+  for (final MapEntry(:key, :value) in askedProperties(schema).entries) {
+    if (args[key] case final given?) _value(key, value, given, out);
+  }
+  return out;
 }
-
-/// One property of [writtenInFull]. The formats are the ones [_value] reads.
-Map<String, Object?> _form(Map<String, Object?> p) => switch (p['type']) {
-  'object' => writtenInFull(p),
-  'array' => {
-    'type': 'array',
-    'items': _form((p['items']! as Map).cast()),
-    'minItems': 1,
-  },
-  final type => {
-    'type': type,
-    'enum': ?p['enum'],
-    'minimum': ?p['minimum'],
-    'maximum': ?p['maximum'],
-    'pattern': ?switch (p['format']) {
-      'date' => r'^([0-9]{4}-)?[0-9]{2}-[0-9]{2}$',
-      'local-time' => r'^([01][0-9]|2[0-3]):[0-5][0-9]$',
-      'duration' =>
-        r'^P([0-9]+D|([0-9]+D)?T([0-9]+H([0-9]+M)?([0-9]+S)?|[0-9]+M([0-9]+S)?|[0-9]+S))$',
-      _ => null,
-    },
-  },
-};
 
 /// Checks [args] against [schema], the JSON Schema subset tools use (see
 /// `Tool.inputSchema`). Returns null when valid, else a message for the

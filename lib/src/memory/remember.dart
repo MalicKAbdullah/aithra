@@ -22,7 +22,7 @@ abstract final class Remember {
         'Save a fact about the user for all later chats. Only when their '
         'newest message asks you to remember it, note it, keep it in mind or '
         'not forget it. Not for a question, for thanks, for what they just '
-        'mention, or for a reminder.',
+        'mention, or for a reminder or anything to do at a time.',
     'parameters': _parameters,
   };
 

@@ -134,7 +134,6 @@ class _Engine extends NativeBridge with FakeReplies {
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
-    String? schema,
   }) async {
     expect(turns.single.images, hasLength(1));
     if (held case final h?) await h.future;
