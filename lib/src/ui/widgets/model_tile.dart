@@ -3,6 +3,7 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../assistant.dart';
 import '../../calibration/calibration.dart';
 import '../../models/catalog.dart';
 import '../../models/download_state.dart';
@@ -66,7 +67,7 @@ class ModelTile extends StatelessWidget {
         : fitFor(spec, totalRamMb: ram, availRamMb: free);
     final speed = _measuredSpeed(s.settings.calibrations[spec.id]);
     final badges = [
-      if (s.models.recommended == spec) badge('Recommended', c.accent),
+      if (s.assistant.recommended == spec) badge('Recommended', c.accent),
       switch (fit) {
         Fit.comfortable => badge('Fits comfortably', c.positive),
         Fit.tight => badge('Tight on memory', c.warning),
@@ -213,7 +214,7 @@ class ModelTile extends StatelessWidget {
                         ),
                         _ActionRow(
                           status: Text(
-                            'Tuning for your phone… testing ${calibrating.label}',
+                            'Tuning for your phone: testing ${calibrating.label}. ${CalibrationStatus.ifLeft}',
                             style: caption,
                           ),
                         ),

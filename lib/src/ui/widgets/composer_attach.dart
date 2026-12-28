@@ -2,8 +2,10 @@ import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../assistant.dart';
 import '../../chat/chat_session.dart';
 import '../../docs/documents.dart';
+import '../../platform/native.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
 import '../screens/library_screen.dart';
@@ -66,18 +68,42 @@ Future<void> _pickImage(
   ComposerController controller, {
   required bool camera,
 }) async {
-  final native = context.services.native;
-  final Uint8List? jpeg;
+  final s = context.services;
   try {
-    jpeg = camera ? await native.capturePhoto() : await native.pickImage();
+    await addPhoto(controller, s.native, s.assistant, camera: camera);
   } on PlatformException catch (e) {
     if (context.mounted) {
       _toast(context, "Couldn't add the photo: ${e.message}");
     }
-    return;
   }
-  if (jpeg == null) return;
-  controller.images.value = [...controller.images.value, PendingImage(jpeg)];
+}
+
+/// Lets the user pick or take a photo for the message in [controller]. The
+/// model comes with the part that reads photos meanwhile, also where Android
+/// had it freed while the picker was open and it loads on their return.
+Future<void> addPhoto(
+  ComposerController controller,
+  NativeBridge native,
+  Assistant assistant, {
+  required bool camera,
+}) async {
+  final asking = Object();
+  assistant
+    ..photoChats.add(asking)
+    ..warmUp();
+  try {
+    final jpeg = camera
+        ? await native.capturePhoto()
+        : await native.pickImage();
+    if (jpeg != null) {
+      controller.images.value = [
+        ...controller.images.value,
+        PendingImage(jpeg),
+      ];
+    }
+  } finally {
+    assistant.photoChats.remove(asking);
+  }
 }
 
 Future<void> _pickFile(

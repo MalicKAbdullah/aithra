@@ -38,5 +38,6 @@ Future<Resolution> resolveApp(
         : 'No app is named exactly "$asked". Installed apps with related '
               'names: ${related.join(', ')}. Call $tool again with one of '
               'them only if it is what the user meant.',
+    card: 'No app is called “$asked”',
   );
 }

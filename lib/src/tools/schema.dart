@@ -11,6 +11,19 @@ Map<String, Map<String, Object?>> askedProperties(
       key as String: value.cast<String, Object?>(),
 };
 
+/// The arguments of [args] that [schema] asks for and that fit it, each
+/// judged alone: what is right about a call that was refused.
+Map<String, Object?> fittingArguments(
+  Map<String, Object?> schema,
+  Map<Object?, Object?> args,
+) {
+  final out = <String, Object?>{};
+  for (final MapEntry(:key, :value) in askedProperties(schema).entries) {
+    if (args[key] case final given?) _value(key, value, given, out);
+  }
+  return out;
+}
+
 /// Checks [args] against [schema], the JSON Schema subset tools use (see
 /// `Tool.inputSchema`). Returns null when valid, else a message for the
 /// model that names what to fix. Nothing is filled in or coerced except an

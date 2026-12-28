@@ -30,7 +30,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   static bool _modelReady(BuildContext context) {
     final s = context.services;
-    final suggested = s.models.recommended;
+    final suggested = s.assistant.recommended;
     return s.assistant.activeModel != null ||
         (suggested != null && s.models.availability(suggested) is Ready);
   }
@@ -252,13 +252,13 @@ class _Download extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.services;
     return ListenableBuilder(
-      listenable: s.models,
+      listenable: Listenable.merge([s.models, s.assistant]),
       builder: (context, _) => _page(context, s),
     );
   }
 
   Widget _page(BuildContext context, Services s) {
-    final suggested = s.models.recommended;
+    final suggested = s.assistant.recommended;
     final memory = switch (s.models.totalRamMb) {
       final mb? => ' (${(mb / 1024).round()} GB of memory)',
       null => '',
@@ -271,7 +271,8 @@ class _Download extends StatelessWidget {
           : 'Aithra needs a model file. ${suggested.name} fits this phone'
                 '$memory best. The download continues if you '
                 'leave the app; once it finishes, Aithra tunes itself to '
-                "your phone's chip. Other sizes are a tap away.",
+                "your phone's chip. That part needs Aithra open: if you leave, it "
+                'starts again when you come back. Other sizes are a tap away.',
       extra: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

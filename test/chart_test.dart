@@ -160,6 +160,16 @@ void main() {
       ),
       (
         'chart',
+        '{"type":"column","unit":"\$","labels":["Jan","Feb"],'
+            '"series":[{"data":[-3,5]}]}',
+      ),
+      (
+        'chart',
+        '{"type":"bar","labels":["a","b"],"series":[{"data":[-3,-5]},'
+            '{"data":[1,0]},{"data":[1,0]},{"data":[1,0]}]}',
+      ),
+      (
+        'chart',
         '{"type":"pie","labels":["a","b","c","d","e","f","g","h"],'
             '"series":[{"data":[1,2,3,4,5,6,7,8]}]}',
       ),
@@ -176,7 +186,17 @@ void main() {
             ),
           );
           expect(find.byType(ChartCard), findsOneWidget);
-          final box = tester.getRect(find.byType(CustomPaint).last);
+          // Charts on two axes read values off under the finger; rows and
+          // parts of a whole write them out.
+          final painted = find.byWidgetPredicate(
+            (w) =>
+                w is CustomPaint &&
+                w.painter != null &&
+                w.foregroundPainter != null,
+          );
+          final box = tester.getRect(
+            painted.evaluate().isEmpty ? find.byType(ChartCard) : painted,
+          );
           for (final f in [0.1, 0.5, 0.9]) {
             await tester.tapAt(
               Offset(box.left + box.width * f, box.top + box.height * f),
@@ -197,18 +217,18 @@ void main() {
       expect(find.text('Drawing…'), findsOneWidget);
     });
 
-    testWidgets('an invalid spec shows its source and why', (tester) async {
-      await tester.pumpWidget(
-        host(
-          const ChartBlock(
-            language: 'chart',
-            source: '{"type":"donut"}',
-            closed: true,
-          ),
-        ),
+    testWidgets('an invalid spec never shows its source: it is still being '
+        'drawn in a live reply, and said to have failed after', (tester) async {
+      const block = ChartBlock(
+        language: 'chart',
+        source: '{"type":"donut"}',
+        closed: true,
       );
-      expect(find.textContaining("Couldn't draw this"), findsOneWidget);
-      expect(find.textContaining('"donut"'), findsWidgets);
+      await tester.pumpWidget(host(const LiveReply(live: true, child: block)));
+      expect(find.text('Drawing…'), findsOneWidget);
+      await tester.pumpWidget(host(block));
+      expect(find.textContaining('could not be drawn'), findsOneWidget);
+      expect(find.textContaining('donut'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

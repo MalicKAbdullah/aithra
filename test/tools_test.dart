@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:aithra/src/data/settings_store.dart' show readModes;
+import 'package:aithra/src/model_output.dart';
 import 'package:aithra/src/tools/action_writer.dart';
 import 'package:aithra/src/tools/builtin/apps/open_app.dart';
 import 'package:aithra/src/tools/builtin/calendar/add_event.dart';
@@ -18,6 +19,7 @@ import 'package:aithra/src/tools/plan.dart';
 import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool.dart';
 import 'package:aithra/src/tools/tool_history.dart';
+import 'package:aithra/src/tools/engine_calls.dart';
 import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:aithra/src/tools/tool_run.dart';
@@ -26,6 +28,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'tool_fakes.dart';
 
 void main() {
+  test('an object is read out of what the model writes around it', () {
+    const wanted = {'text': 'Remind me to water the plants at 6'};
+    for (final raw in [
+      '{"text": "Remind me to water the plants at 6"}',
+      '{{"text": "Remind me to water the plants at 6"}}',
+      '```json\n{"text": "Remind me to water the plants at 6"}```',
+      'For {this}: {"text": "Remind me to water the plants at 6"} }',
+    ]) {
+      expect(jsonObjectIn(raw), wanted, reason: raw);
+    }
+    expect(jsonObjectIn('{"text": "a } b"}'), {'text': 'a } b'});
+    expect(jsonObjectIn('{"text": '), isNull);
+  });
+
+  test('arguments are read with or without the call around them', () {
+    const wanted = {'text': 'call Ana at 6:00'};
+    expect(argumentsIn('{"text": "call Ana at 6:00"}'), wanted);
+    expect(
+      argumentsIn(
+        '{"tool_name": "set_reminder", '
+        '"arguments": {"text": "call Ana at 6:00"}}',
+      ),
+      wanted,
+    );
+    expect(argumentsIn('No time was given.'), isNull);
+  });
+
   test('a call the engine could not parse keeps its tool name and tells '
       'the model to write it again', () {
     final call = unreadableCall('<|tool_call>call:phone_call{to:<|"|>}');
@@ -383,19 +412,24 @@ void main() {
       final text = expandRuns('On it.', [run], ToolMode.text);
       expect(text.map((t) => t.role), ['model', 'user']);
       expect(text[1].text, contains('tool_result'));
-      final off = expandRuns('On it.', [run], ToolMode.off);
-      expect(off.single.text, contains('Start a timer'));
-      expect(off.single.calls, isEmpty);
+      // The card already says it; the model is told so.
+      expect(run.modelResult, startsWith(run.told));
+      expect(run.modelResult, contains('card'));
     });
 
-    test('calls stored by Aithra 0.9, made without a hand-off, are told as '
-        'words', () async {
+    test('calls stored without a hand-off are told as calls, never as words '
+        'the model would copy', () async {
       final run = await runIt(ToolRunner(registry(), FakeEnv()), 'set_timer', {
         'duration': 'PT1M',
       });
-      final turns = expandRuns('On it.', [run], ToolMode.native);
-      expect(turns.single.calls, isEmpty);
-      expect(turns.single.text, contains('Start a timer'));
+      final turns = expandRuns('', [run], ToolMode.native);
+      expect(turns.first.text, isEmpty);
+      expect(turns.first.calls.single.name, phoneToolName);
+      expect(turns.first.calls.single.arguments['part'], 'timer');
+      expect(
+        turns.first.calls.single.arguments['request'],
+        startsWith('Start a timer'),
+      );
     });
   });
 
@@ -791,6 +825,58 @@ void main() {
         isFalse,
       );
       expect(parseCallResult('{}', app: app, known: const {}).ok, isFalse);
+    });
+  });
+
+  group('the note beside a message', () {
+    ToolRun run(String title, String summary, ToolRisk risk) => ToolRun(
+      name: title,
+      arguments: const {},
+      app: 'clock',
+      title: title,
+      verb: title,
+      summary: summary,
+      risk: risk,
+      state: RunState.done,
+    );
+    final alarm = run('Set an alarm', 'Tue 8 Dec, 06:45', ToolRisk.confirm);
+    final look = run('Alarms', '', ToolRisk.readOnly);
+    final now = DateTime(2026, 12, 7, 20);
+
+    for (final acting in [false, true]) {
+      String note(List<ToolRun> done) => PhoneOffer.beside(
+        now,
+        acting: acting,
+        repliedInWords: true,
+        mayHoldClaim: true,
+        done: done,
+      );
+
+      test('names what was really done, acting ${acting ? 'on' : 'off'}', () {
+        expect(note([look, alarm]), contains('Set an alarm: Tue 8 Dec, 06:45'));
+        expect(note([look, alarm]), isNot(contains('Alarms:')));
+        expect(note([look]), note(const []));
+      });
+    }
+
+    test('goes only where a claim may stand or, once acting is off, '
+        'something was done among other replies', () {
+      String note({
+        required bool acting,
+        bool inWords = true,
+        List<ToolRun> done = const [],
+      }) => PhoneOffer.beside(
+        now,
+        acting: acting,
+        repliedInWords: inWords,
+        mayHoldClaim: false,
+        done: done,
+      );
+      expect(note(acting: false), isEmpty);
+      expect(note(acting: false, done: [look]), isEmpty);
+      expect(note(acting: false, done: [alarm], inWords: false), isEmpty);
+      expect(note(acting: false, done: [alarm]), contains('06:45'));
+      expect(note(acting: true, done: [alarm]), note(acting: true));
     });
   });
 }

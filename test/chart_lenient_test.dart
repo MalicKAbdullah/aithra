@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:aithra/src/chat/chart_repair.dart';
 import 'package:aithra/src/chat/chart_spec.dart';
 import 'package:aithra/src/chat/expr.dart';
+import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -107,14 +108,46 @@ void main() {
       final text = ChartRepair.prompt(chart).single.text;
       expect(text, contains(bad));
       expect(text, contains(chart.reason));
-      expect(text, contains('"type" is bar, line, pie or scatter'));
+      expect(text, contains('"type" is bar (categories), column'));
     });
 
     test('accepts a corrected spec, bare or fenced, and nothing else', () {
-      expect(ChartRepair.corrected('chart', good), good);
-      expect(ChartRepair.corrected('chart', '```json\n$good\n```'), good);
-      expect(ChartRepair.corrected('chart', bad), isNull);
-      expect(ChartRepair.corrected('chart', 'Sorry, I cannot.'), isNull);
+      expect(ChartRepair.specIn(good), good);
+      expect(ChartRepair.specIn('```json\n$good\n```'), good);
+      expect(ChartRepair.check('chart', good), isNull);
+      expect(ChartRepair.check('chart', bad), isNotNull);
+      expect(ChartRepair.check('chart', 'Sorry, I cannot.'), isNotNull);
+    });
+  });
+
+  group('a chart written as a call', () {
+    test('is a fence in the reply, and no call', () {
+      final (:text, :calls) = ChartRepair.fenced('Here it is.', [
+        const RawCall('chart', {
+          'type': 'bar',
+          'labels': ['Q1', 'Q2'],
+          'series': [
+            {
+              'name': 'Sales',
+              'data': [3, 5],
+            },
+          ],
+        }),
+        const RawCall('remember', {
+          'facts': ['Sells tea'],
+        }),
+      ]);
+      expect(text, startsWith('Here it is.\n\n```chart\n{'));
+      expect(ChartRepair.broken(text), isEmpty);
+      expect(calls.single.name, 'remember');
+    });
+
+    test('that the engine could not read is told why, as any other', () {
+      final (:text, :calls) = ChartRepair.fenced('', [
+        unreadableCall('<|tool_call>call:chart{type:bar,data:[1'),
+      ]);
+      expect(calls, isEmpty);
+      expect(ChartRepair.broken(text).single.source, '{type:bar,data:[1');
     });
   });
 }

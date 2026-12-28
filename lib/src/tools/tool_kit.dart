@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../data/settings_store.dart';
+import '../memory/remember.dart';
 import '../platform/native.dart';
 import 'builtin_providers.dart';
 import 'external_provider.dart';
@@ -353,6 +354,7 @@ class ToolKit {
   /// A linked app's name when no installed app answers for it.
   String titleFor(String? appId) {
     if (appId == null) return 'Action';
+    if (appId == Remember.app) return 'Memory';
     if (appId.startsWith('ext:')) {
       final package = appId.substring(4);
       return _enabled[package]?.provider.label ??

@@ -51,7 +51,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../fake_replies.dart';
 
 const _dpr = 2.625;
 const _phys = Size(1080, 2400);
@@ -90,7 +93,7 @@ class MemStorage implements ISecureStorage {
   Future<Map<String, String>> readAll() async => Map.of(_v);
 }
 
-class FakeNative extends NativeBridge {
+class FakeNative extends NativeBridge with FakeReplies {
   FakeNative._(this._events)
     : super(channel: const MethodChannel('fake'), events: _events.stream);
   factory FakeNative() => FakeNative._(StreamController<Object?>.broadcast());
@@ -119,6 +122,7 @@ class FakeNative extends NativeBridge {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) async => {
     'contextSize': 4096,
     'loadMs': 3400.0,
@@ -126,6 +130,16 @@ class FakeNative extends NativeBridge {
     'peakOwnedMb': 2200.0,
     'cacheWrittenMb': 0.0,
   };
+
+  @override
+  Future<void> prepare({
+    required List<EngineTurn> turns,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required String? tools,
+    required bool reuse,
+  }) async {}
 
   @override
   Future<Map<String, Object?>> generate({
@@ -137,6 +151,7 @@ class FakeNative extends NativeBridge {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -258,6 +273,8 @@ class FakeNative extends NativeBridge {
   @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {}
   @override
+  Future<void> dbSetStats(int id, String stats) async {}
+  @override
   Future<void> dbTruncate(
     String convId,
     int fromSeq, {
@@ -293,8 +310,10 @@ class FakeNative extends NativeBridge {
   Future<List<Map<String, Object?>>> dbRecall(
     String modelPath,
     String query,
-    String? excludeConv,
-  ) async => [];
+    String convId, {
+    required int foldedUpto,
+    required bool others,
+  }) async => [];
 
   @override
   Future<int> dbIndexVectors(String modelPath, int limit) async => 0;
@@ -315,6 +334,9 @@ class FakeNative extends NativeBridge {
   ) async => (counts: null, overhead: null);
 
   @override
+  Future<List<Map<String, Object?>>> dbActions(String convId) async => [];
+
+  @override
   Future<void> dbSetTokens(Map<int, int> counts, String model) async {}
 
   @override
@@ -326,6 +348,7 @@ class FakeNative extends NativeBridge {
     'socManufacturer': 'Google',
     'socModel': 'Tensor G3',
     'totalRamMb': 7812,
+    'gpu': 'Mali-G715',
     'appVersion': '0.1.0',
     'appBuild': '1',
   };
@@ -673,7 +696,7 @@ const _dataAnswer =
 | 4 | 12 | 16 |
 
 ```chart
-{"type":"bar","title":"Weekly distance (km)","labels":["Week 1","Week 2","Week 3","Week 4"],"series":[{"name":"Last month","data":[8,10,11,12]},{"name":"This month","data":[10,12,14,16]}]}
+{"type":"column","title":"Weekly distance (km)","labels":["Week 1","Week 2","Week 3","Week 4"],"series":[{"name":"Last month","data":[8,10,11,12]},{"name":"This month","data":[10,12,14,16]}]}
 ```
 
 - [x] Long run on Sundays
@@ -822,6 +845,7 @@ void _seedChats(FakeNative n, Uint8List photo) {
         'ord': ord,
         'page': page,
         'name': 'ferry-timetable.pdf',
+        'inLibrary': false,
       },
   ];
   n.conversations.add(conv('data', 'Running this month', now - 20 * min));
@@ -931,6 +955,19 @@ Future<Harness> _build(
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('fake'),
     (_) async => null,
+  );
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    const MethodChannel('core_star'),
+    (_) async => Directory.systemTemp.path,
+  );
+  // Installed today, so the card that asks for a star stays away.
+  PackageInfo.setMockInitialValues(
+    appName: 'Aithra',
+    packageName: 'dev.abdullah.aithra',
+    version: '0.11.0',
+    buildNumber: '17',
+    buildSignature: '',
+    installTime: DateTime.now(),
   );
 
   final native = FakeNative();
@@ -1341,12 +1378,15 @@ void main() {
         _open(h, 'plot');
         await _settle(tester, 16);
         final graph = tester.getRect(
-          find
-              .descendant(
-                of: find.byType(ChartCard),
-                matching: find.byType(CustomPaint),
-              )
-              .last,
+          find.descendant(
+            of: find.byType(ChartCard),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is CustomPaint &&
+                  w.painter != null &&
+                  w.foregroundPainter != null,
+            ),
+          ),
         );
         await tester.tapAt(graph.center + Offset(graph.width * 0.18, 0));
         await _settle(tester);

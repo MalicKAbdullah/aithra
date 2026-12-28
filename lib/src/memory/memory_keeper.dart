@@ -109,26 +109,55 @@ class MemoryKeeper {
   // -- After a reply -------------------------------------------------------
 
   /// Lets the model judge the user's message [asked] and file what it
-  /// finds. Returns the change to the profile, or null when there is none
-  /// (nothing worth keeping, only a suggestion, or preempted).
-  Future<MemoryUpdate?> learn(BackgroundRun run, {required String asked}) =>
-      _serially(() async {
-        if (!_on || asked.trim().isEmpty) return null;
-        final raw = await run.generate(
-          MemoryGate.prompt(asked, contextTokens: _engine.contextSize!),
-        );
-        if (raw == null || !_on) return null;
-        final verdict = MemoryGate.parse(raw, asked);
-        if (verdict == null) return null;
-        switch (verdict.kind) {
-          case GateKind.stated:
-            return (await _file(run, verdict.quote, MemoryOrigin.stated)).$2;
-          case GateKind.asked:
-            return (await _file(run, verdict.quote, MemoryOrigin.asked)).$2;
-          case GateKind.implied:
-            return _suggest(run, verdict.quote);
-        }
-      });
+  /// finds. Returns the changes to the profile: none when nothing was worth
+  /// keeping or was only suggested, or when the user's next message came
+  /// first. What that cut short is taken up by the next call.
+  Future<List<MemoryUpdate>> learn(
+    BackgroundRun run, {
+    required String asked,
+  }) => _serially(() async {
+    if (!_on) {
+      _unjudged.clear();
+      return const [];
+    }
+    if (asked.trim().isNotEmpty) _unjudged.add(asked);
+    final updates = <MemoryUpdate>[];
+    while (_unjudged.isNotEmpty) {
+      final said = _unjudged.first;
+      final raw = await run.generate(
+        MemoryGate.prompt(said, contextTokens: _engine.contextSize!),
+      );
+      if (raw == null || !_on) return updates;
+      _unjudged.removeAt(0);
+      final noticed = MemoryGate.parse(raw, said);
+      final stated = [
+        for (final n in noticed)
+          if (n.kind == GateKind.stated)
+            PendingMemory(
+              id: MemoryStore.newId(),
+              text: n.quote,
+              origin: MemoryOrigin.stated,
+            ),
+      ];
+      // Stored before the model files them, so a fact it cannot file, or is
+      // stopped at, waits instead of being lost.
+      if (stated.isNotEmpty) await _memories.queue(stated);
+      for (final p in stated) {
+        final (outcome, update) = await _filePending(run, p);
+        if (outcome == _Filed.later) return updates;
+        if (update != null) updates.add(update);
+      }
+      for (final n in noticed) {
+        if (n.kind != GateKind.implied) continue;
+        final update = await _suggest(run, n.quote);
+        if (update != null) updates.add(update);
+      }
+    }
+    return updates;
+  });
+
+  /// Messages the model has not judged yet, oldest first.
+  final List<String> _unjudged = [];
 
   /// Files waiting memories, sorts old ones into the profile and embeds
   /// new lines for [forPrompt], until done or preempted.
@@ -149,7 +178,22 @@ class MemoryKeeper {
     }
   });
 
-  // -- "Remember this" -----------------------------------------------------
+  // -- What the user asks to remember --------------------------------------
+
+  /// Stores [facts], which the chat model was asked to remember, before it
+  /// answers. They wait to be filed into the profile, and are used in chats
+  /// meanwhile (see [forPrompt]). Returns those the profile already held.
+  Future<List<String>> keep(List<String> facts) async {
+    final known = [
+      for (final f in facts)
+        if (_memories.holds(f)) f,
+    ];
+    await _memories.queue([
+      for (final f in facts)
+        if (!known.contains(f)) PendingMemory(id: MemoryStore.newId(), text: f),
+    ]);
+    return known;
+  }
 
   /// Files [text], a message the user explicitly asked Aithra to remember,
   /// into the profile without asking the gate. It is saved first, so it is
@@ -165,7 +209,7 @@ class MemoryKeeper {
     }
     final p = PendingMemory(id: MemoryStore.newId(), text: text.trim());
     _claimed.add(p.id);
-    await _memories.queue(p);
+    await _memories.queue([p]);
     final run = _engine.backgroundRun();
     return _serially(() async {
       try {
@@ -188,7 +232,7 @@ class MemoryKeeper {
     BackgroundRun run,
     PendingMemory p,
   ) async {
-    final filed = await _file(run, p.text, MemoryOrigin.asked);
+    final filed = await _file(run, p.text, p.origin);
     switch (filed.$1) {
       case _Filed.updated || _Filed.unchanged:
         await _memories.settle(p.id);
@@ -351,7 +395,8 @@ class MemoryKeeper {
 
   /// The profile lines for a chat, in section order. [stable] goes in the
   /// system prompt: About and Preferences, which shape how Aithra talks and
-  /// not what it talks about. Every other line (work, interests, projects
+  /// not what it talks about, and what waits to be filed, as nothing tells
+  /// yet where it belongs. Every other line (work, interests, projects
   /// and memories not tidied yet) is [related], and only when it bears on
   /// [message] (the newest turns, so a follow-up keeps its subject): it
   /// rides with that message rather than in the system prompt, which stays
@@ -371,6 +416,7 @@ class MemoryKeeper {
     final stable = [
       for (final s in core)
         for (final i in _memories.section(s)) i.text,
+      for (final p in _memories.pending) p.text,
     ];
     final rest = [
       for (final s in ProfileSection.values)

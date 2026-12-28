@@ -66,13 +66,17 @@ class _ChatViewState extends State<ChatView> {
   @override
   void initState() {
     super.initState();
-    _session.addListener(_takeReveal);
+    _session
+      ..show()
+      ..addListener(_takeReveal)
+      ..addListener(_preparePhotos);
     _session.finding.addListener(_findToggled);
     _composer.text.text = _session.conversation?.draft ?? '';
     _composer.text.addListener(_onDraftChanged);
     _composer.summarise = _summarise;
     _composer.compare = _compare;
     _composer.docs.addListener(_prepareDocs);
+    _composer.images.addListener(_preparePhotos);
     _session.incoming.addListener(_takeIncoming);
     _takeIncoming();
     _scroll.addListener(() {
@@ -89,6 +93,7 @@ class _ChatViewState extends State<ChatView> {
     // reader's place in them is the newest end.
     if (_session.messages.isEmpty) {
       _session.loadMore().then((_) {
+        if (mounted) _preparePhotos();
         final offset = _session.conversation?.scroll ?? 0;
         if (offset > 0 && _scroll.hasClients) {
           _scroll.jumpTo(offset.clamp(0, _scroll.position.maxScrollExtent));
@@ -97,6 +102,16 @@ class _ChatViewState extends State<ChatView> {
       });
     } else {
       _takeReveal();
+    }
+  }
+
+  /// Has the model come with the part that reads photos while this chat
+  /// shows one or is about to be sent one.
+  void _preparePhotos() {
+    if (_composer.images.value.isEmpty && !_session.showsPhotos) {
+      _assistant.photoChats.remove(this);
+    } else if (_assistant.photoChats.add(this)) {
+      _assistant.warmUp();
     }
   }
 
@@ -185,6 +200,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   void _onDraftChanged() {
+    if (_composer.text.text.isNotEmpty) _session.onWriting();
     _draftTimer?.cancel();
     _draftTimer = Timer(
       const Duration(milliseconds: 600),
@@ -194,9 +210,12 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _assistant.photoChats.remove(this);
     _assistant.warm.removeListener(_prepareOpening);
     _quickActions.removeListener(_onQuickAction);
-    _session.removeListener(_takeReveal);
+    _session
+      ..removeListener(_takeReveal)
+      ..removeListener(_preparePhotos);
     _session.finding.removeListener(_findToggled);
     _reveal.dispose();
     _draftTimer?.cancel();
@@ -207,6 +226,7 @@ class _ChatViewState extends State<ChatView> {
     }
     _composer.dispose();
     _scroll.dispose();
+    _session.hide();
     super.dispose();
   }
 
@@ -411,19 +431,20 @@ class _ChatViewState extends State<ChatView> {
         if (_session.thoughts[m.id] case final thought?) _ThoughtsRow(thought),
         if (_session.sources[m.id] case final sources?)
           SourcesRow(sources: sources),
-        if (m.stats case final stats?) SpeedLine(stats),
-        if (m.content.isNotEmpty || identical(m, newest))
+        if (m.content.isNotEmpty || identical(m, newest)) ...[
+          if (m.stats case final stats?) SpeedLine(stats),
           ReplyActions(
             message: m,
             session: _session,
             canRegenerate: identical(m, newest),
             reader: context.services.readAloud,
           ),
+        ],
         if (_session.canContinue(m))
           _ContinueRow(onContinue: _session.continueReply),
-        if (_session.memoryUpdates[m.seq] case final update?)
+        if (_session.memoryUpdates[m.seq] case final updates?)
           _MemoryHint(
-            update: update,
+            updates: updates,
             onUndone: () =>
                 setState(() => _session.memoryUpdates.remove(m.seq)),
           ),
@@ -489,21 +510,18 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
           switch (_session.errorAction) {
-            ErrorAction.newChat => TextButton(
-              onPressed: context.services.sessions.startNew,
-              child: const Text('New chat'),
-            ),
             ErrorAction.openModels => TextButton(
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const ModelsScreen()),
               ),
               child: const Text('Open Models'),
             ),
-            ErrorAction.openMemories => TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const MemoriesScreen()),
-              ),
-              child: const Text('Memories'),
+            ErrorAction.actOnPhone => TextButton(
+              onPressed: () {
+                _assistant.settings.update((x) => x.actionsEnabled = true);
+                unawaited(_session.retry());
+              },
+              child: const Text('Turn on'),
             ),
             null => TextButton(
               onPressed: _session.retry,
@@ -630,9 +648,9 @@ class _ContinueRow extends StatelessWidget {
 /// profile; it fades in and never asks for anything. Tap to see what Aithra
 /// remembers, or Undo to put the section back as it was.
 class _MemoryHint extends StatelessWidget {
-  const _MemoryHint({required this.update, required this.onUndone});
+  const _MemoryHint({required this.updates, required this.onUndone});
 
-  final MemoryUpdate update;
+  final List<MemoryUpdate> updates;
   final VoidCallback onUndone;
 
   @override
@@ -670,10 +688,15 @@ class _MemoryHint extends StatelessWidget {
               ),
               ListenableBuilder(
                 listenable: memories,
-                builder: (context, _) => memories.canUndo(update)
+                builder: (context, _) => updates.any(memories.canUndo)
                     ? TextButton(
                         onPressed: () async {
-                          if (await memories.undo(update)) onUndone();
+                          // Newest first: an older change to the same
+                          // section can be undone once the newer one is.
+                          for (final u in updates.reversed) {
+                            await memories.undo(u);
+                          }
+                          onUndone();
                         },
                         style: TextButton.styleFrom(
                           minimumSize: const Size(48, 40),

@@ -96,7 +96,15 @@ class ActionCards extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       for (final (run, controls) in runs)
-        if (run.state != RunState.rejected || run.failure != null)
+        if (nothingCameOf(run))
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: Text(
+              'Nothing was done on your phone',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          )
+        else if (run.state != RunState.rejected || run.failure != null)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
             child: compact
@@ -108,6 +116,13 @@ class ActionCards extends StatelessWidget {
     ],
   );
 }
+
+/// Whether [run] is a request that led to no call. The model tells why in
+/// words, which can say that it was done, so the app says that it was not.
+bool nothingCameOf(ToolRun run) =>
+    run.state == RunState.rejected &&
+    run.failure == null &&
+    run.handoff != null;
 
 /// A read-only answer the model goes on to tell in words: one quiet line.
 bool isReadLine(ToolRun run) =>

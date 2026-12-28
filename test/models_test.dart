@@ -120,6 +120,7 @@ void main() {
         maxContextTokens: 4096,
         dynamicContext: true,
         thinks: false,
+        drafts: false,
         sampling: null,
       ),
     );

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.0
+
+- A faster model on phones whose GPU runs it exactly. New users get the right one for their phone. If you already use Aithra, it offers the switch in Models: it downloads the new file and then removes the old one.
+- Chats no longer end. When one gets long, Aithra keeps notes on its older part and goes on, with no need to start a new chat.
+- Say "remember that…" and Aithra stores it before it answers, so "I'll remember" means it was kept.
+- Charts are easier to read. Ask for a chart, steps, a cycle, a timeline or a yes/no diagram, and Aithra tries to draw it. Numbered lists have a clearer look.
+- "Thanks" gets a short, friendly answer, not an empty one.
+- When an alarm or reminder misses its time or its text, Aithra tries once more and keeps what it already had.
+- If an alarm, reminder or event can't be set, a card says so or asks for what is missing.
+- The model leaves your phone's memory when you leave Aithra, and loads again when you come back. A reply that is being written is finished first.
+- Aithra rarely says now that it set an alarm, a timer or a reminder when nothing was set. Trust the card: without one, nothing was set.
+- When you ask for something on the phone while **Act on your phone** is off, Aithra usually says that it is turned off.
+- Chats from earlier versions are covered too: when you write in one, Aithra checks its old replies once, on the phone, for things it said it did but did not do.
+- Fixed: in chats that already held phone actions, some requests ended in a program error while **Act on your phone** was off.
+
+If an earlier version told you that something was set and you saw no card for it, check your clock app and your reminders.
+
 ## 0.10.1
 
 - Photos are read sooner on phones where Aithra writes on the CPU: the GPU looks at the picture when it copies a picture of long numbers exactly and starts to answer sooner. Aithra checks this once, in the background, after the update.

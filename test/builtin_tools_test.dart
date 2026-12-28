@@ -64,6 +64,24 @@ void main() {
       expect(item['expires'], _ms(3, 14, 18, 30));
     });
 
+    test('a wait counts from now, or from the alarm the call names', () async {
+      for (final (args, hour, minute) in [
+        ({'in': 'PT20M'}, 9, 50),
+        ({'in': 'PT15M', 'which': '06:45'}, 7, 0),
+        ({'in': 'PT15M', 'time': '06:45'}, 7, 0),
+        ({'in': 'PT20M', 'time': '09:50'}, 9, 50),
+        ({'in': 'PT30M', 'which': '23:45'}, 0, 15),
+      ]) {
+        final env = FakeEnv();
+        await act(env, 'set_alarm', args);
+        expect(
+          (extras(env)['${_x}HOUR'], extras(env)['${_x}MINUTES']),
+          (hour, minute),
+          reason: '$args',
+        );
+      }
+    });
+
     test('update_alarm turns off the old one and sets the new', () async {
       final env = FakeEnv()
         ..replies = {
@@ -491,6 +509,20 @@ void main() {
       expect(set.$2['at'], _ms(3, 14, 11, 30));
       expect(run.outcome!.kind, OutcomeKind.completed);
       expect((run.outcome!.undo! as DeviceUndo).op, 'reminder.cancel');
+    });
+
+    test('set_reminder a while after something else', () async {
+      final env = FakeEnv()
+        ..replies = {
+          'reminder.set': const DeviceReply(true, 'ok', data: {'id': 'r1'}),
+        };
+      await act(env, 'set_reminder', {
+        'text': 'Leave',
+        'in': 'PT15M',
+        'after': '18:00',
+      });
+      final set = env.devices.firstWhere((d) => d.$1 == 'reminder.set');
+      expect(set.$2['at'], _ms(3, 14, 18, 15));
     });
 
     test('a time that has passed goes back to the model', () async {

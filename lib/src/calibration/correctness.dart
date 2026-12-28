@@ -1,4 +1,4 @@
-import 'context_cost.dart';
+import 'dart:convert';
 
 /// A question with one known answer, used to catch backends that run fast
 /// but produce wrong output (seen with some GPU drivers).
@@ -148,3 +148,20 @@ const String speedPassage =
 const String speedPrompt =
     '$speedPassage\n\nRepeat the passage above word for word, then continue '
     'the story in the same style.';
+
+/// A prompt of about [tokens] tokens at [tokensPerByte] (the highest ratio
+/// measured, so it is not longer): [passage] repeated.
+String probePrompt(
+  String passage, {
+  required int tokens,
+  required double tokensPerByte,
+}) =>
+    '$passage\n' *
+    probePassages(passage, tokens: tokens, tokensPerByte: tokensPerByte);
+
+/// How many lines of [passage] make about [tokens] tokens.
+int probePassages(
+  String passage, {
+  required int tokens,
+  required double tokensPerByte,
+}) => (tokens / tokensPerByte) ~/ utf8.encode('$passage\n').length;

@@ -119,13 +119,6 @@ void main() {
       expect(fitted.text, contains('characters left out'));
     });
 
-    test('with no room left the prompt cannot be fitted', () {
-      expect(
-        fitMessage(msg(0, 'hi', tokens: 1), room: 0, cost: (t) async => 1),
-        throwsA(isA<ReplyFailure>()),
-      );
-    });
-
     test('continuing a reply that filled the context keeps the question and '
         'the end of the reply', () async {
       // Context 8192, a quarter kept free, system 900, question 60: the
@@ -159,16 +152,20 @@ void main() {
       expect(plan.messages.length, 1);
     });
 
-    test('a continuation with no room for the question fails clearly', () {
+    test('a continuation always fits, however long the question was', () async {
       final messages = [
-        msg(0, 'q', tokens: 900, user: true),
-        msg(1, 'a' * 100, tokens: 100, user: false),
+        msg(0, 'q' * 900, tokens: 900, user: true),
+        msg(1, 'a' * 2000, tokens: 2000, user: false),
         msg(2, continuePrompt, tokens: 50, user: true),
       ];
-      expect(
-        fitContinuation(messages, room: 1000, cost: (t) async => t.length),
-        throwsA(isA<ReplyFailure>()),
+      final fitted = await fitContinuation(
+        messages,
+        room: 1000,
+        cost: (t) async => t.length,
       );
+      expect(fitted.fold(0, (n, m) => n + m.tokens), lessThanOrEqualTo(1000));
+      expect(fitted.first.text, startsWith('q'));
+      expect(fitted[1].text, endsWith('a'));
     });
 
     test(
@@ -199,35 +196,43 @@ void main() {
       },
     );
 
-    test('messages have what the opening and the reply leave them', () {
-      expect(historyRoom(fixed: 900, contextTokens: 4096), 1762);
-      expect(historyRoom(fixed: 2700, contextTokens: 4096), isNegative);
+    List<bool> turns(List<int> tokens) => [
+      for (var i = 0; i < tokens.length; i++) i.isEven,
+    ];
+
+    test('the newest exchanges that fit stay, never a reply without its '
+        'question', () {
+      int past(List<int> tokens, int keep) =>
+          messagesPast(tokens: tokens, fromUser: turns(tokens), keep: keep);
+      expect(past([10, 200, 10, 200, 10, 200], 630), 0);
+      expect(past([10, 200, 10, 200, 10, 200, 10, 201], 420), 6);
+      // The last exchange stays, however long it is.
+      expect(past([10, 200, 10, 5000], 500), 2);
+      expect(past([10, 5000], 500), 0);
+      expect(past([10, 200, 10, 200], -50), 2);
     });
 
-    test('a chat past its room folds down to half of it, whole exchanges', () {
-      int fold(List<int> tokens, int room) => messagesToFold(
+    test('a stretch to note ends with an exchange', () {
+      int? end(List<int> tokens, int from, int atLeast) => stretch(
         tokens: tokens,
-        fromUser: [for (var i = 0; i < tokens.length; i++) i.isEven],
-        room: room,
+        fromUser: turns(tokens),
+        from: from,
+        atLeast: atLeast,
       );
-      expect(fold([10, 200, 10, 200, 10, 200], 630), 0);
-      // 420 of 840 tokens may stay, a reply never without its question.
-      expect(fold([10, 200, 10, 200, 10, 200, 10, 201], 840), 6);
-      expect(fold([10, 200, 10, 200, 10, 200, 10, 200], 840), 0);
-      // The last exchange stays, however long it is.
-      expect(fold([10, 200, 10, 5000], 1000), 2);
-      expect(fold([10, 5000], 1000), 0);
-      expect(fold([10, 200, 10, 200], -50), 2);
+      expect(end([10, 200, 10, 200, 10, 200], 0, 205), 2);
+      expect(end([10, 200, 10, 200, 10, 200], 2, 211), 6);
+      expect(end([10, 200, 10, 200], 2, 500), isNull);
+      expect(end([600, 10, 10, 10], 0, 500), 2);
     });
 
     test('the built-in instructions stay short', () {
       // Every first message is read in full before a word appears, and past
       // about 2,000 tokens a 16-bit GPU misreads. This is what they took
-      // when only answering, 775 tokens in Gemma 4's tokenizer.
+      // when only answering, 845 tokens in Gemma 4's tokenizer.
       final system = buildSystemPrompt(
         SystemContext(now: DateTime(2026, 12, 8)),
       );
-      expect(system.length, lessThanOrEqualTo(3193));
+      expect(system.length, lessThanOrEqualTo(3560));
     });
 
     test('system prompt includes instructions, memories, summary', () {

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 
 import '../calibration/calibration.dart';
-import '../calibration/context_cost.dart';
 import '../calibration/photo_check.dart';
 import '../tools/modes.dart';
 import 'prompt_shortcut.dart';
@@ -15,6 +14,14 @@ class SettingsStore extends ChangeNotifier {
 
   bool onboarded = false;
   String? selectedModelId;
+
+  /// The model (by id) the user agreed to change to, until the change is done
+  /// (ModelSwitch).
+  String? switchingTo;
+
+  /// The model (by id) whose offer the user has opened, so the chat screen
+  /// stops pointing to it.
+  String? switchOfferSeen;
 
   /// Read each reply aloud as it is written.
   bool speakReplies = false;
@@ -97,9 +104,6 @@ class SettingsStore extends ChangeNotifier {
 
   final Map<String, Calibration> calibrations = {};
 
-  /// What context costs each model (by id) on this phone, measured.
-  final Map<String, ContextCost> contextCosts = {};
-
   /// Whether the GPU reads photos for each model (by id) on this phone.
   final Map<String, PhotoVerdict> photoVerdicts = {};
 
@@ -115,6 +119,8 @@ class SettingsStore extends ChangeNotifier {
     if (j == null) return;
     onboarded = j['onboarded'] as bool? ?? false;
     selectedModelId = j['selectedModel'] as String?;
+    switchingTo = j['switchingTo'] as String?;
+    switchOfferSeen = j['switchOfferSeen'] as String?;
     speakReplies = j['speakReplies'] as bool? ?? false;
     perfOverlay = j['perfOverlay'] as bool? ?? false;
     aboutUser = j['aboutUser'] as String? ?? '';
@@ -151,16 +157,6 @@ class SettingsStore extends ChangeNotifier {
       final cal = Calibration.fromJson(stored);
       calibrations[cal.modelId] = cal;
     }
-    for (final c in (j['contextCosts'] as List? ?? const [])) {
-      final stored = Map<String, Object?>.from(c as Map);
-      // A cost stored without its engine runtime version cannot be matched
-      // to the runtime that loads the model, so it is measured again.
-      if (!stored.containsKey('runtime')) continue;
-      // Nor can one whose sizes were never checked for correct output.
-      if (!stored.containsKey('checkedLimit')) continue;
-      final cost = ContextCost.fromJson(stored);
-      contextCosts[cost.modelId] = cost;
-    }
     for (final v in (j['photoVerdicts'] as List? ?? const [])) {
       final verdict = PhotoVerdict.fromJson(Map.from(v as Map));
       photoVerdicts[verdict.modelId] = verdict;
@@ -176,6 +172,8 @@ class SettingsStore extends ChangeNotifier {
     await _vault.write('settings', {
       'onboarded': onboarded,
       'selectedModel': selectedModelId,
+      'switchingTo': switchingTo,
+      'switchOfferSeen': switchOfferSeen,
       'speakReplies': speakReplies,
       'perfOverlay': perfOverlay,
       'aboutUser': aboutUser,
@@ -196,7 +194,6 @@ class SettingsStore extends ChangeNotifier {
       'ttsRate': ttsRate,
       'promptShortcuts': [for (final p in promptShortcuts) p.toJson()],
       'calibrations': [for (final c in calibrations.values) c.toJson()],
-      'contextCosts': [for (final c in contextCosts.values) c.toJson()],
       'photoVerdicts': [for (final v in photoVerdicts.values) v.toJson()],
       _tokensPerByteKey: tokensPerByte,
     });
@@ -212,11 +209,6 @@ class SettingsStore extends ChangeNotifier {
     return _save();
   }
 
-  Future<void> putContextCost(ContextCost c) {
-    contextCosts[c.modelId] = c;
-    return _save();
-  }
-
   Future<void> putPhotoVerdict(PhotoVerdict v) {
     photoVerdicts[v.modelId] = v;
     return _save();
@@ -224,11 +216,6 @@ class SettingsStore extends ChangeNotifier {
 
   Future<void> dropPhotoVerdict(String modelId) {
     photoVerdicts.remove(modelId);
-    return _save();
-  }
-
-  Future<void> dropContextCost(String modelId) {
-    contextCosts.remove(modelId);
     return _save();
   }
 

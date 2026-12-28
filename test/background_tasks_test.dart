@@ -33,13 +33,31 @@ class FakeEngine extends NativeBridge with FakeReplies {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
-  }) async => {
-    'contextSize': 4096,
-    'loadMs': 1.0,
-    'peakRssMb': 1.0,
-    'peakOwnedMb': 1.0,
-    'cacheWrittenMb': 0.0,
-  };
+    required bool drafts,
+  }) async {
+    if (away) throw PlatformException(code: 'away');
+    loads++;
+    return {
+      'contextSize': 4096,
+      'loadMs': 1.0,
+      'peakRssMb': 1.0,
+      'peakOwnedMb': 1.0,
+      'cacheWrittenMb': 0.0,
+    };
+  }
+
+  int loads = 0;
+
+  /// Whether native code knows that the user has left.
+  bool away = false;
+
+  /// Native code frees the model.
+  void freed() => _events.add({'type': 'engine', 'kind': 'unloaded'});
+
+  @override
+  Future<({List<int>? counts, int? overhead})> countTokens(
+    List<EngineTurn> turns,
+  ) async => (counts: const <int>[], overhead: 0);
 
   @override
   Future<Map<String, Object?>> generate({
@@ -51,6 +69,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -150,14 +169,100 @@ void main() {
       expect(await result, '{"add": []}');
     });
 
-    test('never load a model themselves', () async {
+    test('never load a model themselves, and run once one is loaded', () async {
       await engine.release();
-      expect(
-        await engine.backgroundRun().generate(const [], maxTokens: 8),
-        isNull,
-      );
+      final loads = native.loads;
+      final result = engine.backgroundRun().generate(const [], maxTokens: 8);
+      await pumpEventQueue();
       expect(native.started, isEmpty);
+      expect(native.loads, loads);
+      await engine.ensureLoaded(_spec, '/m', _cpu);
+      await pumpEventQueue();
+      native.finish();
+      expect(await result, '{"add": []}');
     });
+
+    test('what the user left behind runs with the model loaded for their '
+        'return', () async {
+      final run = engine.backgroundRun();
+      native.setVisible(false);
+      native.freed();
+      await pumpEventQueue();
+      final title = run.generate(const [], maxTokens: 8);
+      final counts = engine.countTokens(const []);
+      await pumpEventQueue();
+      expect(native.started, isEmpty);
+      native.setVisible(true);
+      await pumpEventQueue();
+      expect(native.started, isEmpty);
+      await engine.ensureLoaded(_spec, '/m', _cpu);
+      await pumpEventQueue();
+      native.finish();
+      expect(await title, '{"add": []}');
+      expect((await counts).counts, isEmpty);
+    });
+
+    test('nothing is loaded while the user is away', () async {
+      native.setVisible(false);
+      native.freed();
+      await pumpEventQueue();
+      final loads = native.loads;
+      final load = engine.ensureLoaded(_spec, '/m', _cpu);
+      await pumpEventQueue();
+      expect(native.loads, loads);
+      native.setVisible(true);
+      await load;
+      expect(native.loads, loads + 1);
+    });
+
+    test('a load refused because the user had just left is asked for again '
+        'when they return', () async {
+      await engine.release();
+      native.away = true;
+      final load = engine.ensureLoaded(_spec, '/m', _cpu);
+      native.setVisible(false);
+      await pumpEventQueue();
+      expect(engine.status, EngineStatus.idle);
+      native
+        ..away = false
+        ..setVisible(true);
+      expect(await load, isNotNull);
+    });
+
+    test(
+      'a job the user started goes on while they are away, until its Stop',
+      () async {
+        late final JobHold job;
+        job = engine.holdJob(onStop: () => job.end());
+        expect(native.jobs, hasLength(1));
+        final part = engine.backgroundRun(job: true).generate(const []);
+        final other = engine.backgroundRun().generate(const []);
+        await pumpEventQueue();
+        native.setVisible(false);
+        await pumpEventQueue();
+        expect(native.cancels, 0);
+        native.finish();
+        expect(await part, '{"add": []}');
+        await pumpEventQueue();
+        expect(native.started, hasLength(1), reason: 'housekeeping waits');
+
+        final next = engine.backgroundRun(job: true).generate(const []);
+        await pumpEventQueue();
+        expect(native.started, hasLength(2));
+        native.stopFromNotification();
+        await pumpEventQueue();
+        expect(native.jobs, isEmpty);
+        expect(native.cancels, 1);
+
+        native.setVisible(true);
+        await pumpEventQueue();
+        native.finish();
+        await pumpEventQueue();
+        native.finish();
+        expect(await other, isNotNull);
+        expect(await next, isNotNull);
+      },
+    );
 
     test('a running one is cancelled when the user sends', () async {
       final background = engine.backgroundRun().generate(

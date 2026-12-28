@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../platform/native.dart';
 import 'catalog.dart';
-import 'device_fit.dart';
 import 'download_state.dart';
 import 'import_candidate.dart';
 
@@ -186,15 +185,8 @@ class ModelManager extends ChangeNotifier {
   int? totalRamMb;
   int? availRamMb;
 
-  /// The model to offer first on this phone; null until [loadDevice] knows
-  /// its memory, and when no catalog model fits it.
-  ModelSpec? get recommended => switch ((totalRamMb, availRamMb)) {
-    (final total?, final free?) => recommendFor(
-      totalRamMb: total,
-      availRamMb: free,
-    ),
-    _ => null,
-  };
+  /// The phone's GPU, as its driver names it; null until [loadDevice].
+  String? gpu;
 
   /// Reads the phone's RAM and what is free now; with [again], also when it
   /// has been read before (free memory moves).
@@ -203,6 +195,7 @@ class ModelManager extends ChangeNotifier {
     final info = await _native.deviceInfo();
     totalRamMb = info['totalRamMb']! as int;
     availRamMb = info['availRamMb']! as int;
+    gpu = info['gpu']! as String;
     notifyListeners();
   }
 

@@ -107,6 +107,9 @@ Future<Resolution> resolvePhone(
       found.isEmpty
           ? 'No contact matches "$to". Ask the user for the number.'
           : '${found.first.name} has no phone number. Ask the user for it.',
+      card: found.isEmpty
+          ? 'No contact is called “$to”'
+          : '${found.first.name} has no phone number',
     );
   }
   // The contact named exactly so is the one meant, even if others

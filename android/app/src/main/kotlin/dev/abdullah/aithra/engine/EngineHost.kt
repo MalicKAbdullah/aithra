@@ -94,6 +94,7 @@ class EngineHost(private val context: Context) {
                     vision = args["vision"] as Boolean,
                     maxTokens = args["maxTokens"] as Int?,
                     contextSize = args["contextSize"] as Int,
+                    drafts = args["drafts"] as Boolean,
                     cacheDir = EngineCache.dir(context).path,
                     nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
                 )
@@ -128,7 +129,7 @@ class EngineHost(private val context: Context) {
         onThought: (String) -> Unit,
     ): Map<String, Any?> {
         try {
-            val current = engine ?: throw IllegalStateException("No model is loaded")
+            val current = engine ?: throw NoModel()
             synchronized(lock) {
                 running = requestId
                 current.resetCancel()
@@ -153,14 +154,14 @@ class EngineHost(private val context: Context) {
         }
     }
 
-    /** See [LlmEngine.prepareOpening]; nothing while no model is loaded. */
-    fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {
-        engine?.prepareOpening(system, sampling, tools)
+    /** See [LlmEngine.prepare]; nothing while no model is loaded. */
+    fun prepare(turns: List<ChatTurn>, sampling: Sampling, tools: String?, reuse: Boolean) {
+        engine?.prepare(turns, sampling, tools, reuse)
     }
 
     /** Per-turn token counts and prompt overhead; both null without a tokenizer. */
     fun countTokens(turns: List<ChatTurn>): Map<String, Any?> {
-        val current = engine ?: throw IllegalStateException("No model is loaded")
+        val current = engine ?: throw NoModel()
         return mapOf(
             "counts" to current.countTurns(turns)?.toList(),
             "overhead" to current.promptOverhead,
@@ -176,12 +177,7 @@ class EngineHost(private val context: Context) {
         Events.send(mapOf("type" to "engine", "kind" to "unloaded"))
     }
 
-    /**
-     * Frees the model once the replies already queued have run; housekeeping
-     * stops now. For when the app's UI is gone for good (swiped from
-     * recents): nothing will use the model again in this process, and a
-     * reopened app loads it afresh.
-     */
+    /** Frees the model after a load or a reply already queued; housekeeping stops now. */
     fun releaseWhenIdle() {
         synchronized(lock) { cancelBackground() }
         submit({ unload() }) {}
@@ -193,6 +189,9 @@ class EngineHost(private val context: Context) {
         if (running in background) engine?.cancel()
     }
 }
+
+/** A request that came after the model was freed. */
+class NoModel : IllegalStateException("No model is loaded")
 
 /**
  * Samples this process's resident set size until stopped and keeps the

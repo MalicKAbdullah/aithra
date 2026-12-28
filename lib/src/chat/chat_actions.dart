@@ -37,10 +37,11 @@ class ChatActions {
 
   /// Stores [proposed] with reply [msgId] and runs those that run on their
   /// own (Auto, read-only), in order; the rest wait on cards.
-  /// [already] is what earlier replies to the same message did.
+  /// [already] is what earlier replies to the same message did. Without a
+  /// [registry] none of them is an action on the phone.
   Future<void> begin(
     int msgId,
-    ToolRegistry registry,
+    ToolRegistry? registry,
     List<ToolRun> proposed, {
     required List<ToolRun> already,
   }) async {
@@ -49,6 +50,7 @@ class ChatActions {
       for (final r in proposed) jsonEncode(r.toJson()),
     ]);
     _changed();
+    if (registry == null) return;
     final runner = ToolRunner(registry, _tools!.env);
     for (final (i, r) in proposed.indexed) {
       if (runner.runsOnItsOwn(r, already)) {

@@ -16,23 +16,24 @@ import androidx.lifecycle.Lifecycle
 import dev.abdullah.aithra.engine.ChatTurn
 import dev.abdullah.aithra.engine.CpuFeatures
 import dev.abdullah.aithra.engine.Embedder
-import dev.abdullah.aithra.engine.TurnImage
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.GenerateRequest
+import dev.abdullah.aithra.engine.NoModel
 import dev.abdullah.aithra.engine.ProcessMemory
 import dev.abdullah.aithra.engine.Sampling
 import dev.abdullah.aithra.engine.ToolCallData
 import dev.abdullah.aithra.engine.ToolResultData
+import dev.abdullah.aithra.engine.TurnImage
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 
 /**
  * The `aithra/native` method channel and `aithra/events` stream of one
@@ -78,6 +79,11 @@ class NativeChannels(
     private var pendingFolder: MethodChannel.Result? = null
     private var pendingPermission: MethodChannel.Result? = null
     private var captureFile: File? = null
+
+    /** Whether something the user was sent to for an answer is open. */
+    val picking
+        get() = listOf(pendingImage, pendingModel, pendingDocument, pendingFolder, pendingPermission, pendingToolPermission, pendingNote)
+            .any { it != null }
 
     private val pickImage: ActivityResultLauncher<PickVisualMediaRequest> =
         activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { deliverImage(it) }
@@ -268,7 +274,7 @@ class NativeChannels(
     private fun <T> reply(result: MethodChannel.Result, code: String, outcome: Result<T>) = activity.runOnUiThread {
         outcome.fold(
             { result.success(if (it is Unit) null else it) },
-            { result.error(code, it.message ?: it.javaClass.simpleName, null) },
+            { result.error(if (it is NoModel) "unloaded" else code, it.message ?: it.javaClass.simpleName, null) },
         )
     }
 
@@ -294,29 +300,37 @@ class NativeChannels(
     }
 
     @Suppress("UNCHECKED_CAST")
+    private fun chatTurns(call: MethodCall) = call.argument<List<Map<String, Any?>>>("turns")!!.map {
+        ChatTurn(
+            role = it["role"] as String,
+            text = it["text"] as String,
+            images = (it["images"] as List<ByteArray>).map(TurnImage::of) +
+                (it["imageIds"] as List<String>).map { id -> TurnImage.stored(id) { db.image(it, thumb = false) } },
+            context = it["context"] as String,
+            toolCalls = (it["toolCalls"] as List<Map<String, Any?>>).map { c ->
+                ToolCallData(c["name"] as String, c["arguments"] as Map<String, Any?>)
+            },
+            toolResults = (it["toolResults"] as List<Map<String, Any?>>).map { r ->
+                val error = r["error"] as String?
+                ToolResultData(r["name"] as String, error ?: r["result"] as String, error != null)
+            },
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
     private fun onCall(call: MethodCall, result: MethodChannel.Result) {
         if (extra(call, result)) return
         when (call.method) {
-            "engine.load" -> onEngine(result) { engineHost.load(call.arguments as Map<String, Any?>) }
+            // Dart asks before it knows that the user has just left.
+            "engine.load" -> if (app.replies.attended) {
+                onEngine(result) { engineHost.load(call.arguments as Map<String, Any?>) }
+            } else {
+                result.error("away", "Nobody is with Aithra", null)
+            }
             "engine.generate" -> {
                 val requestId = call.argument<Int>("requestId")!!
                 val id = nativeId(requestId)
-                val turns = (call.argument<List<Map<String, Any?>>>("turns")!!).map {
-                    ChatTurn(
-                        role = it["role"] as String,
-                        text = it["text"] as String,
-                        images = (it["images"] as List<ByteArray>).map(TurnImage::of) +
-                            (it["imageIds"] as List<String>).map { id -> TurnImage.stored(id) { db.image(it, thumb = false) } },
-                        context = it["context"] as String,
-                        toolCalls = (it["toolCalls"] as List<Map<String, Any?>>).map { c ->
-                            ToolCallData(c["name"] as String, c["arguments"] as Map<String, Any?>)
-                        },
-                        toolResults = (it["toolResults"] as List<Map<String, Any?>>).map { r ->
-                            val error = r["error"] as String?
-                            ToolResultData(r["name"] as String, error ?: r["result"] as String, error != null)
-                        },
-                    )
-                }
+                val turns = chatTurns(call)
                 val request = GenerateRequest(
                     turns = turns,
                     maxTokens = call.argument<Int>("maxTokens"),
@@ -328,9 +342,9 @@ class NativeChannels(
                     thinking = call.argument<Boolean>("thinking") == true,
                     ignoreEos = call.argument<Boolean>("ignoreEos")!!,
                     keepContext = call.argument<Boolean>("keepContext")!!,
+                    reuse = call.argument<Boolean>("reuse") != false,
                     holdOpening = call.argument<Boolean>("holdOpening") == true,
                     tools = call.argument<String>("tools"),
-                    pieces = call.argument<List<String>>("pieces").orEmpty(),
                 )
                 engineHost.enqueue(id, call.argument<Boolean>("background") == true)
                 onEngine(result) {
@@ -353,15 +367,16 @@ class NativeChannels(
                 }
                 onEngine(result) { engineHost.countTokens(turns) }
             }
-            "engine.prepareOpening" -> onEngine(result) {
-                engineHost.prepareOpening(
-                    ChatTurn(role = "system", text = call.argument<String>("system")!!, images = emptyList()),
+            "engine.prepare" -> onEngine(result) {
+                engineHost.prepare(
+                    chatTurns(call),
                     Sampling(
                         temperature = call.argument<Double>("temperature")!!.toFloat(),
                         topK = call.argument<Int>("topK")!!,
                         topP = call.argument<Double>("topP")!!.toFloat(),
                     ),
                     call.argument<String>("tools"),
+                    call.argument<Boolean>("reuse")!!,
                 )
                 null
             }
@@ -440,10 +455,18 @@ class NativeChannels(
                 }
             }
 
-            "app.visible" -> result.success(app.replies.visible)
+            "app.visible" -> result.success(app.replies.present)
             "app.replying" -> result.success(app.replies.replying)
             "reply.begin" -> {
                 app.replies.begin(nativeId(call.argument<Int>("id")!!))
+                result.success(null)
+            }
+            "job.begin" -> {
+                app.replies.beginJob(nativeId(call.argument<Int>("id")!!))
+                result.success(null)
+            }
+            "job.end" -> {
+                app.replies.endJob(nativeId(call.argument<Int>("id")!!))
                 result.success(null)
             }
             "reply.end" -> {
@@ -494,6 +517,9 @@ class NativeChannels(
             "db.updateMessage" -> onDb(result) {
                 db.updateMessage(call.argument<Number>("id")!!.toLong(), call.argument<String>("content")!!, call.argument<String>("stats"))
             }
+            "db.setStats" -> onDb(result) {
+                db.setStats(call.argument<Number>("id")!!.toLong(), call.argument<String>("stats")!!)
+            }
             "db.setTokens" -> onDb(result) {
                 val counts = (call.argument<Map<String, Int>>("counts")!!).mapKeys { it.key.toLong() }
                 db.setTokens(counts, call.argument<String>("model")!!)
@@ -537,7 +563,9 @@ class NativeChannels(
                     embedder,
                     call.argument<String>("modelPath")!!,
                     call.argument<String>("query")!!,
-                    call.argument<String>("excludeConv"),
+                    call.argument<String>("convId")!!,
+                    call.argument<Int>("foldedUpto")!!,
+                    call.argument<Boolean>("others")!!,
                 )
             }
             "db.searchMessages" -> onEmbed(result) {
@@ -698,8 +726,6 @@ class NativeChannels(
 
             "device.info" -> onIo(result) { DeviceInfo.collect(activity) }
             "device.runsLlama" -> result.success(CpuFeatures.runsLlama)
-            "memory.budget" -> onIo(result) { ProcessMemory.budget(activity) }
-            "memory.lastLowMemoryKill" -> onIo(result) { ProcessMemory.lastLowMemoryKill(activity) }
             "process.closedCleanly" -> onIo(result) { ProcessMemory.closedCleanly(activity, call.argument<Number>("since")!!.toLong()) }
 
             "crash.read" -> result.success(CrashLog.read(activity))

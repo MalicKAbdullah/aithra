@@ -34,13 +34,16 @@ String renderSignatureCall(String name, Object? arguments) =>
 
 /// A tool call as written in a model reply.
 class RawCall {
-  const RawCall(this.name, this.arguments, {this.error});
+  const RawCall(this.name, this.arguments, {this.error, this.written});
 
   final String name;
   final Object? arguments;
 
   /// Why the block could not be read as a call.
   final String? error;
+
+  /// The arguments as the model wrote them, when they could not be read.
+  final String? written;
 }
 
 /// A call the engine could not parse, [written] as the model wrote it
@@ -55,6 +58,7 @@ RawCall unreadableCall(String written) {
   return RawCall(
     name,
     null,
+    written: open < 0 ? '' : written.substring(open),
     error:
         'This call could not be read: $written\n'
         'Call the tool again, with every string argument a complete quoted '

@@ -19,16 +19,25 @@ class SetAlarm extends Tool {
   @override
   Map<String, Object?> get inputSchema => objectSchema({
     'time': timeProp('When it rings; leave out if the user gave no time.'),
-    'in': durationProp('Or: how long from now.'),
-    'label': stringProp('What it is for, if they said.'),
+    // The name update_alarm has for an alarm that is there.
+    ...waitProps('which'),
+    'label': stringProp(
+      'What it is for, like pasta, if they said; never the time.',
+    ),
     ...alarmDays,
   });
 
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
-    if (args['time'] != null) return settleRing(args, env.now());
+    final after = waitAfter(args, env.now(), other: args['which']);
+    if (after == null && args['time'] != null) {
+      return settleRing(args, env.now());
+    }
     if (args['in'] == null) {
-      return const Unresolved('No time was given. Ask for what time.');
+      return const Unresolved(
+        'No time was given. Ask for what time.',
+        card: 'For what time?',
+      );
     }
     final wait = lengthOf(args['in']);
     if (wait.inHours >= 24) {
@@ -38,8 +47,8 @@ class SetAlarm extends Tool {
     }
     return settleRing({
       for (final MapEntry(:key, :value) in args.entries)
-        if (key != 'in') key: value,
-      'time': clock(env.now().add(wait)),
+        if (key != 'in' && key != 'which') key: value,
+      'time': clock(after ?? env.now().add(wait)),
     }, env.now());
   }
 

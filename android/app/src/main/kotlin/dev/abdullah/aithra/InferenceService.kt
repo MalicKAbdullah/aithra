@@ -17,8 +17,8 @@ import android.util.Log
 
 /**
  * The foreground service that keeps the process running while the user is
- * away from Aithra and a reply they asked for is still being written (see
- * [Replies]). It shows "Aithra is replying…" with a Stop action.
+ * away from Aithra and a reply or summary they asked for is still being
+ * written (see [Replies]). It says which, with a Stop action.
  */
 class InferenceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -31,7 +31,7 @@ class InferenceService : Service() {
             if (state != State.RUNNING) stopSelf(startId)
             return START_NOT_STICKY
         }
-        startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(ID, notification(intent!!.getBooleanExtra(EXTRA_REPLYING, true)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         state = State.RUNNING
         if (stopWhenStarted) stop(this)
         return START_NOT_STICKY
@@ -42,7 +42,7 @@ class InferenceService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    private fun notification(replying: Boolean): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Reply in progress", NotificationManager.IMPORTANCE_LOW),
@@ -55,7 +55,7 @@ class InferenceService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Aithra is replying…")
+            .setContentTitle(if (replying) "Aithra is replying…" else "Aithra is summarizing…")
             .setContentIntent(ReplyNotifications.openApp(this))
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .setOngoing(true)
@@ -68,6 +68,7 @@ class InferenceService : Service() {
         private const val TAG = "aithra.replies"
         private const val CHANNEL = "inference"
         private const val ID = 1
+        private const val EXTRA_REPLYING = "replying"
         private const val ACTION_STOP = "dev.abdullah.aithra.STOP_GENERATION"
 
         // Main thread, like every call into this object.
@@ -77,11 +78,13 @@ class InferenceService : Service() {
         // the app, so a stop that comes first waits for onStartCommand.
         private var stopWhenStarted = false
 
-        fun start(context: Context) {
+        fun start(context: Context, replying: Boolean) {
             stopWhenStarted = false
             if (state != State.STOPPED) return
             try {
-                context.startForegroundService(Intent(context, InferenceService::class.java))
+                context.startForegroundService(
+                    Intent(context, InferenceService::class.java).putExtra(EXTRA_REPLYING, replying),
+                )
                 state = State.STARTING
                 Log.i(TAG, "foreground service started")
             } catch (e: ForegroundServiceStartNotAllowedException) {

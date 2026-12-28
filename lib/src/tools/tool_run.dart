@@ -47,6 +47,7 @@ class ToolRun {
     this.status,
     this.choices = const [],
     this.handoff,
+    this.card,
   });
 
   /// A stored run. One stored while it was running did not finish: Aithra
@@ -138,6 +139,10 @@ class ToolRun {
   /// with the same one answer the same request.
   final Handoff? handoff;
 
+  /// For a refused call: [Unresolved.card]. Not stored: a card shows the
+  /// [failure] made of it ([ToolRunner.notDone]).
+  final String? card;
+
   Map<String, Object?> toJson() => {
     'name': name,
     'arguments': arguments,
@@ -211,12 +216,35 @@ class ToolRun {
     verb: tool.verb(args),
   );
 
+  /// What the chat model handed over for this call. A call stored by a
+  /// version without hand-overs is told as the one it would have made. The
+  /// request holds no date or time of the call: the model copies its form,
+  /// and would then settle a day the user did not say.
+  Handoff get handedOver =>
+      handoff ??
+      Handoff(
+        [
+              for (final a in builtInAreas)
+                if (a.providers.contains(app) &&
+                    (a.only?.contains(name) ?? true))
+                  a.id,
+            ].firstOrNull ??
+            title,
+        title,
+      );
+
   bool get resolved => state != RunState.pending && state != RunState.running;
 
   /// What the model reads as this call's result.
-  String get modelResult => switch (state) {
-    // The user sees no card for a call that was not understood, so the
-    // model tells them.
+  String get modelResult => state == RunState.done && risk != ToolRisk.readOnly
+      ? '$told\nThe user sees this on a card, so do not repeat it. Go on '
+            'with what else they asked for, or write nothing.'
+      : told;
+
+  /// What came of this call, in words.
+  String get told => switch (state) {
+    // The user sees no more than that nothing was done, so the model tells
+    // them why.
     RunState.rejected when failure == null =>
       '$result Nothing was done. Tell the user, or ask them for what is '
           'missing.',
@@ -267,8 +295,8 @@ class ToolRunner {
       case ToolValid(:final tool, :final args):
         final Map<String, Object?> settled;
         switch (await tool.resolve(env, args)) {
-          case Unresolved(:final error, failure: null):
-            return _rejected(name, arguments, error, handoff);
+          case Unresolved(:final error, :final card, failure: null):
+            return _rejected(name, arguments, error, handoff, card: card);
           case Unresolved(:final error, :final failure):
             return ToolRun(
               name: name,
@@ -336,6 +364,27 @@ class ToolRunner {
       !runs.any((r) => r.refusedForGood) &&
       runs.any((r) => !already.any((a) => a.name == r.name));
 
+  /// [run], refused and not put right, as it ends. A tool that changes
+  /// something ends on a card that says it was not done, and the model adds
+  /// no words: told that a reminder was refused, Gemma 4 says it is set.
+  ToolRun notDone(ToolRun run) {
+    final tool = registry.byName(run.name);
+    if (tool == null || tool.risk == ToolRisk.readOnly) return run;
+    return ToolRun(
+      name: run.name,
+      arguments: run.arguments,
+      app: run.app,
+      title: tool.title,
+      verb: tool.title,
+      summary: run.handoff!.request,
+      risk: tool.risk,
+      state: RunState.rejected,
+      result: '${run.result!} Nothing was done.',
+      failure: Failure(run.card ?? 'Not done: some of it was unclear'),
+      handoff: run.handoff,
+    );
+  }
+
   /// What came of [handoff] when no call was made for it: [why], for the
   /// chat model.
   ToolRun refused(Handoff handoff, String why) =>
@@ -377,8 +426,9 @@ class ToolRunner {
     String name,
     Object? arguments,
     String error,
-    Handoff? handoff,
-  ) => ToolRun(
+    Handoff? handoff, {
+    String? card,
+  }) => ToolRun(
     name: name,
     arguments: arguments,
     app: registry.providerOf(name)?.id,
@@ -389,6 +439,7 @@ class ToolRunner {
     state: RunState.rejected,
     result: error,
     handoff: handoff,
+    card: card,
   );
 
   /// Runs proposal [run]: on its own, or on the user's tap ([tapped]).

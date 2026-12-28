@@ -1,27 +1,19 @@
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 
 import '../../chat/chart_spec.dart';
-import '../../services.dart';
 import '../aithra_type.dart';
-import 'markdown_view.dart';
-
-extension on List<Color> {
-  /// The colour for series [i]; past the end of the palette it repeats, and
-  /// the legend and tooltips carry the identity.
-  Color cycle(int i) => this[i % length];
-}
+import 'chart_marks.dart';
+import 'visual_view.dart';
+import 'visual_card.dart';
 
 /// A ```plot or ```chart fence: drawn once it has closed, a "Drawing…"
-/// placeholder while it streams, and the fence's source with a caption
-/// when the spec cannot be drawn.
+/// placeholder while the reply is written, and a line saying so when the spec
+/// cannot be drawn.
 class ChartBlock extends StatelessWidget {
   const ChartBlock({
     required this.language,
@@ -54,13 +46,18 @@ class ChartBlock extends StatelessWidget {
     if (!closed) return const _Drawing();
     return switch (_parse(language, source)) {
       final ChartSpec spec => ChartCard(spec: spec),
-      final FormatException e => _Undrawable(
-        language: language,
-        source: source,
-        reason: e.message,
-      ),
+      FormatException() =>
+        LiveReply.of(context) ? const _Drawing() : _undrawable(),
       _ => throw StateError('_parse returns a spec or its error'),
     };
+  }
+
+  /// The numbers a chart holds, where it cannot be drawn and was not
+  /// repaired.
+  Widget _undrawable() {
+    if (language != 'chart') return const _Undrawable();
+    final (title, held) = DataChart.numbersIn(source);
+    return held.isEmpty ? const _Undrawable() : ListedLines(held, title: title);
   }
 }
 
@@ -96,45 +93,22 @@ class _Drawing extends StatelessWidget {
   }
 }
 
+/// Stands in for a chart the model could not write correctly. Its code says
+/// nothing to the reader.
 class _Undrawable extends StatelessWidget {
-  const _Undrawable({
-    required this.language,
-    required this.source,
-    required this.reason,
-  });
-
-  final String language;
-  final String source;
-  final String reason;
+  const _Undrawable();
 
   @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       children: [
-        CodeBlock(language: language, code: source),
-        Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.xs + 2),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.info_outline_rounded,
-                  size: 14,
-                  color: c.textTertiary,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  "Couldn't draw this · $reason",
-                  style: AithraType.caption.copyWith(color: c.textTertiary),
-                ),
-              ),
-            ],
+        Icon(Icons.info_outline_rounded, size: 14, color: c.textTertiary),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'This chart could not be drawn. Ask for it again, or for a table.',
+            style: AithraType.caption.copyWith(color: c.textTertiary),
           ),
         ),
       ],
@@ -142,28 +116,100 @@ class _Undrawable extends StatelessWidget {
   }
 }
 
-/// A drawn chart in a card: a header with its title and actions, the chart
-/// at 16:10 and, for several series, a legend. Tapping or dragging over the
-/// chart reads values off it.
-class ChartCard extends StatefulWidget {
+/// Says whether a reply is still being written: a chart in it that cannot be
+/// drawn is then about to be written again. It stays in the tree once the reply
+/// is finished, which keeps the text already laid out.
+class LiveReply extends InheritedWidget {
+  const LiveReply({required this.live, required super.child, super.key});
+
+  final bool live;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LiveReply>()?.live ?? false;
+
+  @override
+  bool updateShouldNotify(LiveReply old) => live != old.live;
+}
+
+/// A drawn chart in its card. Categories are rows and parts of a whole one
+/// split bar; everything on two axes is painted, and tapping or dragging over
+/// it reads values off.
+class ChartCard extends StatelessWidget {
   const ChartCard({required this.spec, super.key});
 
   final ChartSpec spec;
 
   @override
-  State<ChartCard> createState() => _ChartCardState();
+  Widget build(BuildContext context) {
+    final spec = this.spec;
+    final title = spec.title.isNotEmpty
+        ? spec.title
+        : spec is PlotSpec
+        ? 'Plot'
+        : 'Chart';
+    final (content, copy, description, drawing) = switch (spec) {
+      PlotSpec(:final sources) => (
+        title,
+        [
+          for (final s in sources) 'y = $s',
+          'x from ${spec.xMin} to ${spec.xMax}',
+        ].join('\n'),
+        'Graph of ${sources.join(', ')}',
+        _Cartesian(spec),
+      ),
+      DataChart(:final labels, :final series) => (
+        [spec.title, ...labels, for (final s in series) s.name].join(' '),
+        spec.tsv(),
+        spec.description,
+        switch (spec.type) {
+          ChartType.pie => SplitBar(chart: spec),
+          ChartType.bar => BarRows(chart: spec),
+          // Columns side by side are told apart by colour alone, so with
+          // more series than colours they are rows, which name each bar.
+          ChartType.column
+              when series.length > VisualColors.light.series.length =>
+            BarRows(chart: spec),
+          _ => _Cartesian(spec),
+        },
+      ),
+    };
+    return ContentDirection(
+      content: content,
+      child: VisualCard(
+        name: title,
+        title: title,
+        subtitle: spec is DataChart ? spec.subtitle : '',
+        copyText: copy,
+        copyLabel: 'Copy data',
+        copied: 'Data copied',
+        child: Semantics(
+          container: true,
+          label: description,
+          child: ExcludeSemantics(child: drawing),
+        ),
+      ),
+    );
+  }
 }
 
-class _ChartCardState extends State<ChartCard> {
-  final _boundary = GlobalKey();
+/// A chart on two axes, with its key and the value under the reader's finger.
+class _Cartesian extends StatefulWidget {
+  const _Cartesian(this.spec);
 
+  final ChartSpec spec;
+
+  @override
+  State<_Cartesian> createState() => _CartesianState();
+}
+
+class _CartesianState extends State<_Cartesian> {
   /// Where the reader is pointing, in chart coordinates.
   final _probe = ValueNotifier<Offset?>(null);
 
   _Chart? _chart;
 
   @override
-  void didUpdateWidget(ChartCard old) {
+  void didUpdateWidget(_Cartesian old) {
     super.didUpdateWidget(old);
     if (!identical(old.spec, widget.spec)) {
       _chart = null;
@@ -177,61 +223,21 @@ class _ChartCardState extends State<ChartCard> {
     super.dispose();
   }
 
-  _Chart _chartFor(Size size, SuiteColors c, TextScaler scaler) {
+  _Chart _chartFor(
+    double width,
+    VisualColors c,
+    TextScaler scaler,
+    TextDirection direction,
+  ) {
     final chart = _chart;
     if (chart != null &&
-        chart.size == size &&
+        chart.width == width &&
         identical(chart.colors, c) &&
-        chart.scaler == scaler) {
+        chart.scaler == scaler &&
+        chart.direction == direction) {
       return chart;
     }
-    return _chart = _Chart.build(widget.spec, size, c, scaler);
-  }
-
-  String get _name {
-    final spec = widget.spec;
-    if (spec.title.isNotEmpty) return spec.title;
-    return spec is PlotSpec ? 'Plot' : 'Chart';
-  }
-
-  Future<Uint8List> _png() async {
-    final boundary =
-        _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 3);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return data!.buffer.asUint8List();
-  }
-
-  Future<void> _copyData() async {
-    final spec = widget.spec;
-    final text = switch (spec) {
-      PlotSpec() => [
-        for (final s in spec.sources) 'y = $s',
-        'x from ${spec.xMin} to ${spec.xMax}',
-      ].join('\n'),
-      DataChart() => spec.tsv(),
-    };
-    await Clipboard.setData(ClipboardData(text: text));
-    await HapticFeedback.selectionClick();
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Data copied')));
-  }
-
-  Future<void> _export({required bool save}) async {
-    final native = context.services.native;
-    final messenger = ScaffoldMessenger.of(context);
-    final png = await _png();
-    if (save) {
-      await native.saveImage(png, _name);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Saved to Pictures/Aithra')),
-      );
-    } else {
-      await native.shareImage(png, _name);
-    }
+    return _chart = _Chart(widget.spec, width, c, scaler, direction);
   }
 
   void _point(Offset local) => _probe.value = local;
@@ -246,180 +252,43 @@ class _ChartCardState extends State<ChartCard> {
 
   @override
   Widget build(BuildContext context) {
-    final c = SuiteColors.of(context);
+    final c = VisualColors.of(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final bg = dark
-        ? Color.alphaBlend(const Color(0x0AFFFFFF), c.surface)
-        : c.surface;
-    final spec = widget.spec;
-    Widget action(IconData icon, String tip, VoidCallback onTap) => IconButton(
-      visualDensity: VisualDensity.compact,
-      tooltip: tip,
-      iconSize: 17,
-      icon: Icon(icon),
-      onPressed: onTap,
-    );
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        border: Border.all(color: c.hairline),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
-            child: Padding(
-              padding: const EdgeInsets.only(left: AppSpacing.smd),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: AithraType.labelStrong.copyWith(
-                        color: c.textPrimary,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                  ),
-                  action(Icons.content_copy_rounded, 'Copy data', _copyData),
-                  action(
-                    Icons.ios_share_rounded,
-                    'Share image',
-                    () => _export(save: false),
-                  ),
-                  action(
-                    Icons.download_rounded,
-                    'Save image',
-                    () => _export(save: true),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          RepaintBoundary(
-            key: _boundary,
-            child: ColoredBox(
-              color: bg,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm,
-                  AppSpacing.xs,
-                  AppSpacing.smd,
-                  AppSpacing.smd,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AspectRatio(
-                      aspectRatio: 16 / 10,
-                      child: LayoutBuilder(
-                        builder: (context, box) {
-                          final chart = _chartFor(box.biggest, c, scaler);
-                          return GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTapDown: (d) => _tap(d.localPosition),
-                            onHorizontalDragStart: (d) =>
-                                _point(d.localPosition),
-                            onHorizontalDragUpdate: (d) =>
-                                _point(d.localPosition),
-                            child: Semantics(
-                              label: chart.description,
-                              child: CustomPaint(
-                                painter: _ChartPainter(chart, bg),
-                                foregroundPainter: _ProbePainter(
-                                  chart,
-                                  _probe,
-                                  bg,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    if (_legend(spec) case final entries?)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.sm,
-                          left: AppSpacing.xs,
-                        ),
-                        child: Wrap(
-                          spacing: AppSpacing.md,
-                          runSpacing: AppSpacing.xs,
-                          children: [
-                            for (final (i, e) in entries.indexed)
-                              _LegendEntry(color: c.chart.cycle(i), label: e),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Legend labels when identity needs one: every pie slice, and two or
-  /// more series or curves.
-  static List<String>? _legend(ChartSpec spec) => switch (spec) {
-    PlotSpec(:final sources) when sources.length > 1 => [
-      for (final s in sources) 'y = $s',
-    ],
-    DataChart(type: ChartType.pie) => _PieSlice.of(spec).map((s) {
-      return '${s.label} · ${_percent(s.share)}';
-    }).toList(),
-    DataChart(:final series) when series.length > 1 => [
-      for (final (i, s) in series.indexed)
-        s.name.isEmpty ? 'Series ${i + 1}' : s.name,
-    ],
-    _ => null,
-  };
-}
-
-String _percent(double share) {
-  final p = share * 100;
-  return p < 10 && p != p.roundToDouble()
-      ? '${p.toStringAsFixed(1)}%'
-      : '${p.round()}%';
-}
-
-class _LegendEntry extends StatelessWidget {
-  const _LegendEntry({required this.color, required this.label});
-
-  final Color color;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = SuiteColors.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    final direction = Directionality.of(context);
+    final entries = switch (widget.spec) {
+      PlotSpec(:final sources) when sources.length > 1 => [
+        for (final (i, s) in sources.indexed) (c.seriesAt(i), 'y = $s'),
+      ],
+      final DataChart d when d.series.length > 1 => [
+        for (var i = 0; i < d.series.length; i++)
+          (c.seriesAt(i), seriesName(d, i)),
+      ],
+      _ => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(3),
-          ),
+        LayoutBuilder(
+          builder: (context, box) {
+            final chart = _chartFor(box.maxWidth, c, scaler, direction);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => _tap(d.localPosition),
+              onHorizontalDragStart: (d) => _point(d.localPosition),
+              onHorizontalDragUpdate: (d) => _point(d.localPosition),
+              child: CustomPaint(
+                size: chart.size,
+                painter: _ChartPainter(chart),
+                foregroundPainter: _ProbePainter(chart, _probe),
+              ),
+            );
+          },
         ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            label,
-            style: AithraType.caption.copyWith(color: c.textSecondary),
+        if (entries != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.smd),
+            child: Legend(entries: entries),
           ),
-        ),
       ],
     );
   }
@@ -427,50 +296,24 @@ class _LegendEntry extends StatelessWidget {
 
 // -- Geometry -----------------------------------------------------------------
 
-class _PieSlice {
-  const _PieSlice(this.label, this.value, this.share);
-  final String label;
-  final double value;
-  final double share;
-
-  /// One slice per label, at most as many as there are series colours: the
-  /// smallest fold into "Other".
-  static List<_PieSlice> of(DataChart chart) {
-    final values = chart.series.single.values;
-    final entries = [
-      for (var i = 0; i < chart.labels.length; i++)
-        (chart.labels[i], values[i].$2),
-    ];
-    const max = 6;
-    if (entries.length > max) {
-      entries.sort((a, b) => b.$2.compareTo(a.$2));
-      final rest = entries.sublist(max - 1).fold(0.0, (s, e) => s + e.$2);
-      entries
-        ..removeRange(max - 1, entries.length)
-        ..add(('Other', rest));
-    }
-    final total = entries.fold(0.0, (s, e) => s + e.$2);
-    return [for (final (l, v) in entries) _PieSlice(l, v, v / total)];
-  }
-}
-
-/// Everything about one chart at one size: axes, scales, sampled curves.
-/// Built once per size and theme and shared by the chart and the probe.
+/// Everything about one chart at one width: size, axes, scales, labels,
+/// sampled curves. Built once per width and theme and shared by the chart and
+/// the probe.
 class _Chart {
-  _Chart._(this.spec, this.size, this.colors, this.scaler);
+  _Chart(this.spec, this.width, this.colors, this.scaler, this.direction) {
+    _layout();
+  }
 
-  factory _Chart.build(
-    ChartSpec spec,
-    Size size,
-    SuiteColors colors,
-    TextScaler scaler,
-  ) => _Chart._(spec, size, colors, scaler).._layout();
+  /// The height of the plotting area of a line or column chart.
+  static const _plotHeight = 132.0;
 
   final ChartSpec spec;
-  final Size size;
-  final SuiteColors colors;
+  final double width;
+  final VisualColors colors;
   final TextScaler scaler;
+  final TextDirection direction;
 
+  late Size size;
   late Rect plot;
   double xMin = 0, xMax = 1, yMin = 0, yMax = 1;
   List<double> xTicks = const [];
@@ -478,57 +321,82 @@ class _Chart {
   List<double> yTicks = const [];
   double yStep = 1;
 
+  /// How many categories each x label stands for, and the width it wraps in.
+  int every = 1;
+  double labelWidth = 0;
+
+  /// A column chart whose values all fit over their columns needs no y axis.
+  bool valuesOnColumns = false;
+
   /// Curve samples for a plot: one x per device pixel column, and per
   /// function its y values (NaN where it is undefined).
   Float64List xs = Float64List(0);
   List<Float64List> ys = const [];
   bool empty = false;
 
-  List<_PieSlice> slices = const [];
+  /// The marked points of a single line, each with the place of its value.
+  List<({Offset at, String label, Rect box})> ends = const [];
 
-  TextStyle get tickStyle => AithraType.caption.copyWith(
-    color: colors.textTertiary,
-    fontSize: 11,
-    fontFeatures: const [FontFeature.tabularFigures()],
-  );
+  /// The extra room under the plot for a value that stands below its point.
+  double drop = 0;
 
-  bool get categorical =>
-      spec is DataChart &&
-      ((spec as DataChart).type == ChartType.bar ||
-          (spec as DataChart).type == ChartType.line);
+  bool get mirrored => direction == TextDirection.rtl;
 
-  String get description => switch (spec) {
-    PlotSpec(:final sources) => 'Graph of ${sources.join(', ')}',
-    DataChart(:final type, :final title) =>
-      '${type.name} chart${title.isEmpty ? '' : ': $title'}',
+  TextStyle get tickStyle => visualText(11, colors.dim, height: 1.3);
+  TextStyle get valueStyle =>
+      visualText(13, colors.ink, weight: FontWeight.w600, height: 1.3);
+
+  ChartType? get type => switch (spec) {
+    final DataChart d => d.type,
+    PlotSpec() => null,
   };
 
-  double sx(double x) => plot.left + (x - xMin) / (xMax - xMin) * plot.width;
-  double sy(double y) => plot.bottom - (y - yMin) / (yMax - yMin) * plot.height;
-  double dataX(double px) =>
-      xMin + (px - plot.left) / plot.width * (xMax - xMin);
+  bool get categorical => type == ChartType.line || type == ChartType.column;
 
-  TextPainter text(String s, TextStyle style, {double? maxWidth}) =>
-      TextPainter(
-        text: TextSpan(text: s, style: style),
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-        maxLines: 1,
-        ellipsis: '…',
-      )..layout(maxWidth: maxWidth ?? double.infinity);
+  double sx(double x) {
+    final f = (x - xMin) / (xMax - xMin);
+    return plot.left + (mirrored ? 1 - f : f) * plot.width;
+  }
+
+  double sy(double y) => plot.bottom - (y - yMin) / (yMax - yMin) * plot.height;
+
+  double dataX(double px) {
+    final f = (px - plot.left) / plot.width;
+    return xMin + (mirrored ? 1 - f : f) * (xMax - xMin);
+  }
+
+  /// Text laid out for painting. Numbers read left to right in any chart.
+  TextPainter text(
+    String s,
+    TextStyle style, {
+    double maxWidth = double.infinity,
+    bool number = false,
+  }) => TextPainter(
+    text: TextSpan(text: s, style: style),
+    textDirection: number ? TextDirection.ltr : direction,
+    textAlign: TextAlign.center,
+    textScaler: scaler,
+  )..layout(maxWidth: maxWidth);
+
+  Size _measure(String s, TextStyle style) {
+    final p = text(s, style, number: true);
+    final size = p.size;
+    p.dispose();
+    return size;
+  }
 
   void _layout() {
     final spec = this.spec;
-    if (spec is DataChart && spec.type == ChartType.pie) {
-      slices = _PieSlice.of(spec);
-      plot = Offset.zero & size;
-      return;
-    }
+    final lineHeight = _measure('0', tickStyle).height;
+    final valueHeight = _measure('0', valueStyle).height;
+    var top = lineHeight / 2;
+    var height = _plotHeight;
     switch (spec) {
       case PlotSpec():
         xMin = spec.xMin;
         xMax = spec.xMax;
-        _sample(spec, (size.width * 2).round().clamp(64, 1200));
+        height = width * 10 / 16;
+        _sample(spec, (width * 2).round().clamp(64, 1200));
       case DataChart(type: ChartType.scatter):
         final points = [for (final s in spec.series) ...s.values];
         final (x0, x1) = _padded(points.map((p) => p.$1));
@@ -537,60 +405,207 @@ class _Chart {
         xMax = x1;
         yMin = y0;
         yMax = y1;
+        height = width * 10 / 16;
       case DataChart():
-        xMin = -0.5;
-        xMax = spec.labels.length - 0.5;
         final values = [
           for (final s in spec.series) ...s.values.map((v) => v.$2),
         ];
-        final lo = math.min(0.0, values.reduce(math.min));
-        final hi = math.max(0.0, values.reduce(math.max));
-        yMin = lo;
-        yMax = hi == lo ? lo + 1 : hi;
-        if (spec.type == ChartType.line) {
+        final n = spec.labels.length;
+        final line = spec.type == ChartType.line;
+        // A line runs from edge to edge; columns sit in the middle of slots.
+        final edge = line && n > 1 ? 0.0 : 0.5;
+        xMin = -edge;
+        xMax = n - 1 + edge;
+        yMin = math.min(0.0, values.reduce(math.min));
+        yMax = math.max(0.0, values.reduce(math.max));
+        if (yMax == yMin) yMax = yMin + 1;
+        if (line && spec.series.length > 1) {
           final (y0, y1) = _padded(values);
           yMin = y0;
           yMax = y1;
         }
+        // Room over the highest point for its value.
+        if (line) top = valueHeight + 2;
+        if (!line && spec.series.length == 1) {
+          final slot = width / n;
+          valuesOnColumns = values.every(
+            (v) => _measure(spec.value(v), valueStyle).width <= slot - 4,
+          );
+          if (valuesOnColumns) {
+            top = valueHeight + 4;
+            if (yMin < 0) height -= valueHeight + 4;
+          }
+        }
     }
-    final tick = text('0', tickStyle);
-    final lineHeight = tick.height;
-    tick.dispose();
-    // Ticks first, so the y labels' widest entry sets the left margin.
-    final y = niceTicks(
+    final graph = spec is PlotSpec || type == ChartType.scatter;
+    final ticks = niceTicks(
       yMin,
       yMax,
-      count: (size.height / (lineHeight * 3.2)).floor().clamp(2, 6),
+      count: graph ? (height / (lineHeight * 3.2)).floor().clamp(2, 6) : 3,
     );
-    yStep = y.step;
-    yTicks = y.ticks;
-    if (spec is DataChart && spec.type == ChartType.bar) {
-      // Bars rise from zero and end at a tick, so the top is labelled.
-      yMax = math.max(yMax, yTicks.last + (yTicks.last < yMax ? yStep : 0));
-      yTicks = niceTicks(yMin, yMax, count: yTicks.length).ticks;
+    yStep = ticks.step;
+    yTicks = ticks.ticks;
+    // The axis of a data chart ends at the round steps that hold its lowest
+    // and highest values, so no mark passes the last gridline. A graphed
+    // function has no such ends: its range is chosen around its poles.
+    if (spec is! PlotSpec && !valuesOnColumns) {
+      if (yTicks.first > yMin) yTicks = [yTicks.first - yStep, ...yTicks];
+      if (yTicks.last < yMax) yTicks = [...yTicks, yTicks.last + yStep];
+      yMin = yTicks.first;
+      yMax = yTicks.last;
     }
-    var labelWidth = 0.0;
-    for (final t in yTicks) {
-      final p = text(tickLabel(t, yStep), tickStyle);
-      labelWidth = math.max(labelWidth, p.width);
-      p.dispose();
+
+    var left = 0.0, right = 4.0;
+    if (!valuesOnColumns) {
+      for (final t in yTicks) {
+        left = math.max(left, _measure(axisValue(t), tickStyle).width);
+      }
+      left += 8;
     }
-    plot = Rect.fromLTRB(
-      labelWidth + 8,
-      lineHeight / 2,
-      size.width - 4,
-      size.height - lineHeight - 6,
-    );
-    if (!categorical) {
+    if (type == ChartType.line) {
+      // The first and last labels are centred on the plot's edges.
+      final labels = (spec as DataChart).labels;
+      final last = spec.series.first.values.last.$2;
+      left = math.max(left, _wordWidth(labels.first) / 2);
+      right = math.max(
+        right,
+        math.max(
+              _wordWidth(labels.last),
+              spec.series.length == 1
+                  ? _measure(spec.value(last), valueStyle).width
+                  : 0.0,
+            ) /
+            2,
+      );
+    }
+    final plotWidth = math.max(1.0, width - left - right);
+
+    var xLabels = lineHeight;
+    if (categorical) {
+      final labels = (spec as DataChart).labels;
+      final slot = plotWidth / math.max(1.0, xMax - xMin);
+      var word = 0.0;
+      for (final l in labels) {
+        word = math.max(word, _wordWidth(l));
+      }
+      // Every label when its longest word fits a slot, else every k-th.
+      every = math.max(1, ((word + 6) / slot).ceil());
+      labelWidth = math.max(word, slot * every - 4);
+      for (var i = 0; i < labels.length; i += every) {
+        final p = text(labels[i], tickStyle, maxWidth: labelWidth);
+        xLabels = math.max(xLabels, p.height);
+        p.dispose();
+      }
+    } else {
       final x = niceTicks(
         xMin,
         xMax,
-        count: (plot.width / 64).floor().clamp(2, 8),
+        count: (plotWidth / 64).floor().clamp(2, 8),
       );
       xStep = x.step;
       xTicks = x.ticks;
     }
+
+    // In a right-to-left chart the y axis is on the right.
+    plot = Rect.fromLTWH(mirrored ? right : left, top, plotWidth, height);
+    final under = valuesOnColumns && yMin < 0 ? valueHeight + 4 : 0.0;
+    if (spec case DataChart(type: ChartType.line, series: [final series])) {
+      _placeEnds(spec, series);
+    }
+    size = Size(width, plot.bottom + under + drop + 8 + xLabels);
   }
+
+  List<Offset> points(Series series) => [
+    for (final (i, v) in series.values.indexed)
+      Offset(sx(i.toDouble()), sy(v.$2)),
+  ];
+
+  /// Puts the values of the highest and the last point where neither the line
+  /// nor the other value is: above the point, below it, or else above all of
+  /// the line that runs through that width.
+  void _placeEnds(DataChart spec, Series series) {
+    final line = points(series);
+    var high = 0;
+    for (final (i, v) in series.values.indexed) {
+      if (v.$2 > series.values[high].$2) high = i;
+    }
+    final placed = <({Offset at, String label, Rect box})>[];
+    for (final i in {high, line.length - 1}) {
+      final at = line[i];
+      final label = spec.value(series.values[i].$2);
+      final size = _measure(label, valueStyle);
+      final double x = (at.dx - size.width / 2).clamp(
+        0.0,
+        math.max(0.0, width - size.width),
+      );
+      bool clear(Rect box) {
+        final reach = _reach(line, box.left - 2, box.right + 2);
+        return (reach == null ||
+                reach.$1 > box.bottom + 2 ||
+                reach.$2 < box.top - 2) &&
+            !placed.any((e) => e.box.overlaps(box));
+      }
+
+      final above = Offset(x, at.dy - size.height - 5) & size;
+      final below = Offset(x, at.dy + 6) & size;
+      var box = clear(above) ? above : below;
+      if (!clear(box)) {
+        double floor = _reach(line, x - 2, x + size.width + 2)!.$1 - 5;
+        for (final e in placed) {
+          if (e.box.left < x + size.width && e.box.right > x) {
+            floor = math.min(floor, e.box.top - 1);
+          }
+        }
+        box = Offset(x, floor - size.height) & size;
+      }
+      placed.add((at: at, label: label, box: box));
+    }
+    // A value lifted past the top moves the plot down; one under the plot
+    // moves the category names down.
+    final rise = math.max(0.0, -placed.map((e) => e.box.top).reduce(math.min));
+    plot = plot.shift(Offset(0, rise));
+    ends = [
+      for (final e in placed)
+        (
+          at: e.at.translate(0, rise),
+          label: e.label,
+          box: e.box.shift(Offset(0, rise)),
+        ),
+    ];
+    drop = math.max(
+      0.0,
+      ends.map((e) => e.box.bottom).reduce(math.max) - plot.bottom - 4,
+    );
+  }
+
+  /// The highest and lowest the line through [points] runs between [left] and
+  /// [right], as canvas y, or null where it does not go there.
+  static (double, double)? _reach(
+    List<Offset> points,
+    double left,
+    double right,
+  ) {
+    var top = double.infinity, bottom = double.negativeInfinity;
+    for (var i = 1; i < points.length; i++) {
+      var a = points[i - 1], b = points[i];
+      if (a.dx > b.dx) (a, b) = (b, a);
+      final from = math.max(left, a.dx), to = math.min(right, b.dx);
+      if (from > to) continue;
+      for (final x in [from, to]) {
+        final y = a.dy + (b.dy - a.dy) * (x - a.dx) / (b.dx - a.dx);
+        top = math.min(top, y);
+        bottom = math.max(bottom, y);
+      }
+    }
+    return top > bottom ? null : (top, bottom);
+  }
+
+  double _wordWidth(String s) =>
+      textWidth(s, tickStyle, scaler, longestWord: true);
+
+  String axisValue(double t) => spec is PlotSpec
+      ? tickLabel(t, yStep)
+      : groupThousands(tickLabel(t, yStep));
 
   /// [values]' range with a little air above and below; one value gets a
   /// unit of room each side.
@@ -647,36 +662,37 @@ class _Chart {
 // -- Painting -----------------------------------------------------------------
 
 class _ChartPainter extends CustomPainter {
-  _ChartPainter(this.chart, this.background);
+  _ChartPainter(this.chart);
 
   final _Chart chart;
-  final Color background;
 
   @override
   void paint(Canvas canvas, Size size) {
     final spec = chart.spec;
-    if (spec is DataChart && spec.type == ChartType.pie) {
-      _pie(canvas);
-      return;
-    }
     _axes(canvas);
     canvas.save();
     canvas.clipRect(chart.plot.inflate(1));
     switch (spec) {
       case PlotSpec():
         _curves(canvas);
-      case DataChart(type: ChartType.bar):
-        _bars(canvas, spec);
       case DataChart(type: ChartType.line):
         _lines(canvas, spec);
+      case DataChart(type: ChartType.column):
+        _columns(canvas, spec);
       case DataChart():
         _scatter(canvas, spec);
     }
     canvas.restore();
+    // Marks and values may stand past the plot's edges, so they go unclipped.
+    if (spec case DataChart(type: ChartType.line)) _ends(canvas, spec);
+    if (spec case DataChart() when chart.valuesOnColumns) {
+      _columnValues(canvas, spec);
+    }
     if (chart.empty) {
       final p = chart.text(
         'Nothing to draw in this range',
-        AithraType.bodySmall.copyWith(color: chart.colors.textTertiary),
+        visualText(13, chart.colors.dim),
+        maxWidth: chart.plot.width,
       );
       p.paint(canvas, chart.plot.center - Offset(p.width / 2, p.height / 2));
       p.dispose();
@@ -687,40 +703,53 @@ class _ChartPainter extends CustomPainter {
     final c = chart.colors;
     final plot = chart.plot;
     final grid = Paint()
-      ..color = c.hairline
+      ..color = c.hair
       ..strokeWidth = 1;
     final axis = Paint()
-      ..color = c.border
+      ..color = c.grey
       ..strokeWidth = 1;
-    for (final t in chart.yTicks) {
+    final graph = chart.spec is PlotSpec || chart.type == ChartType.scatter;
+    for (final t in chart.valuesOnColumns ? const [0.0] : chart.yTicks) {
       final y = chart.sy(t).roundToDouble() + 0.5;
       canvas.drawLine(
         Offset(plot.left, y),
         Offset(plot.right, y),
-        t == 0 ? axis : grid,
+        graph && t == 0 ? axis : grid,
       );
-      final p = chart.text(tickLabel(t, chart.yStep), chart.tickStyle);
-      p.paint(canvas, Offset(plot.left - 6 - p.width, y - p.height / 2));
+      if (chart.valuesOnColumns) continue;
+      final p = chart.text(chart.axisValue(t), chart.tickStyle, number: true);
+      p.paint(
+        canvas,
+        Offset(
+          chart.mirrored ? plot.right + 8 : plot.left - 8 - p.width,
+          y - p.height / 2,
+        ),
+      );
       p.dispose();
     }
-    final labelTop = plot.bottom + 4;
+    final under = chart.valuesOnColumns && chart.yMin < 0
+        ? chart.size.height - plot.bottom
+        : 0.0;
+    var labelTop = plot.bottom + chart.drop + 8;
+    if (under > 0) {
+      final p = chart.text('0', chart.valueStyle, number: true);
+      labelTop += p.height + 4;
+      p.dispose();
+    }
     final spec = chart.spec;
     if (chart.categorical) {
       final labels = (spec as DataChart).labels;
-      final slot = plot.width / labels.length;
-      // Every label when they fit, otherwise every k-th.
-      var widest = 0.0;
-      for (final l in labels) {
-        final p = chart.text(l, chart.tickStyle);
-        widest = math.max(widest, p.width);
-        p.dispose();
-      }
-      final every = math.max(1, ((widest + 6) / slot).ceil());
-      final maxWidth = slot * every - 4;
-      for (var i = 0; i < labels.length; i += every) {
-        final p = chart.text(labels[i], chart.tickStyle, maxWidth: maxWidth);
-        final x = chart.sx(i.toDouble());
-        p.paint(canvas, Offset(x - p.width / 2, labelTop));
+      for (var i = 0; i < labels.length; i += chart.every) {
+        final p = chart.text(
+          labels[i],
+          chart.tickStyle,
+          maxWidth: chart.labelWidth,
+        );
+        final x = chart.sx(i.toDouble()) - p.width / 2;
+        p.paint(
+          canvas,
+          Offset(x.clamp(0.0, chart.size.width - p.width), labelTop),
+        );
         p.dispose();
       }
       return;
@@ -732,7 +761,11 @@ class _ChartPainter extends CustomPainter {
         Offset(x, plot.bottom),
         t == 0 ? axis : grid,
       );
-      final p = chart.text(tickLabel(t, chart.xStep), chart.tickStyle);
+      final p = chart.text(
+        tickLabel(t, chart.xStep),
+        chart.tickStyle,
+        number: true,
+      );
       final left = (x - p.width / 2).clamp(0.0, chart.size.width - p.width);
       p.paint(canvas, Offset(left, labelTop));
       p.dispose();
@@ -775,17 +808,34 @@ class _ChartPainter extends CustomPainter {
         }
         prev = py;
       }
-      canvas.drawPath(path, _stroke(chart.colors.chart.cycle(i)));
+      _series(canvas, path, i);
     }
   }
 
-  void _bars(Canvas canvas, DataChart spec) {
+  /// Draws series [i] as a line, dashed once the colours repeat.
+  void _series(Canvas canvas, Path path, int i) {
+    final paint = _stroke(chart.colors.seriesAt(i));
+    if (i < chart.colors.series.length) {
+      canvas.drawPath(path, paint);
+      return;
+    }
+    final dash = 3.0 * (i ~/ chart.colors.series.length) + 3;
+    for (final m in path.computeMetrics()) {
+      for (var at = 0.0; at < m.length; at += dash + 4) {
+        canvas.drawPath(m.extractPath(at, at + dash), paint);
+      }
+    }
+  }
+
+  /// The largest value of a single series stands out from the rest.
+  void _columns(Canvas canvas, DataChart spec) {
     final n = spec.series.length;
     final slot = chart.plot.width / spec.labels.length;
     final group = slot * (n == 1 ? 0.62 : 0.78);
     const gap = 2.0;
     final width = math.max(1.0, (group - gap * (n - 1)) / n);
     final zero = chart.sy(0);
+    final largest = spec.series.first.values.map((v) => v.$2).reduce(math.max);
     for (var i = 0; i < spec.labels.length; i++) {
       final left = chart.sx(i.toDouble()) - group / 2;
       for (var s = 0; s < n; s++) {
@@ -799,35 +849,85 @@ class _ChartPainter extends CustomPainter {
           x + width,
           math.max(y, zero),
         );
+        final c = chart.colors;
         // Rounded at the data end only; the baseline end stays square.
         canvas.drawRRect(
           v >= 0
               ? RRect.fromRectAndCorners(rect, topLeft: r, topRight: r)
               : RRect.fromRectAndCorners(rect, bottomLeft: r, bottomRight: r),
-          Paint()..color = chart.colors.chart.cycle(s),
+          Paint()
+            ..color = n > 1
+                ? c.seriesAt(s)
+                : v == largest
+                ? c.accent
+                : c.soft,
         );
       }
     }
   }
 
+  void _columnValues(Canvas canvas, DataChart spec) {
+    for (final (i, v) in spec.series.first.values.indexed) {
+      final p = chart.text(spec.value(v.$2), chart.valueStyle, number: true);
+      final tip = chart.sy(v.$2);
+      p.paint(
+        canvas,
+        Offset(
+          chart.sx(i.toDouble()) - p.width / 2,
+          v.$2 < 0 ? tip + 2 : tip - p.height - 2,
+        ),
+      );
+      p.dispose();
+    }
+  }
+
   void _lines(Canvas canvas, DataChart spec) {
-    final markers = spec.labels.length <= 24;
     for (final (s, series) in spec.series.indexed) {
-      final color = chart.colors.chart.cycle(s);
-      final path = Path();
-      for (final (i, v) in series.values.indexed) {
-        final p = Offset(chart.sx(i.toDouble()), chart.sy(v.$2));
-        i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
-      }
-      canvas.drawPath(path, _stroke(color));
-      if (!markers) continue;
-      for (final (i, v) in series.values.indexed) {
-        _dot(
-          canvas,
-          Offset(chart.sx(i.toDouble()), chart.sy(v.$2)),
-          color,
-          3.5,
+      final points = chart.points(series);
+      final path = Path()..addPolygon(points, false);
+      if (spec.series.length == 1) {
+        final zero = chart.sy(0);
+        canvas.drawPath(
+          Path()..addPolygon([
+            Offset(points.first.dx, zero),
+            ...points,
+            Offset(points.last.dx, zero),
+          ], true),
+          Paint()..color = chart.colors.seriesAt(0).withValues(alpha: 0.1),
         );
+      }
+      _series(canvas, path, s);
+    }
+  }
+
+  /// A dot on the last point of each line, and for a single line one on the
+  /// highest too, each with its value.
+  void _ends(Canvas canvas, DataChart spec) {
+    if (spec.series.length > 1) {
+      for (final (i, series) in spec.series.indexed) {
+        _dot(canvas, chart.points(series).last, chart.colors.seriesAt(i), 4);
+      }
+      return;
+    }
+    // A ring in the card's colour keeps a value clear of the gridlines.
+    final ring = TextStyle(
+      fontFamily: chart.valueStyle.fontFamily,
+      fontSize: chart.valueStyle.fontSize,
+      fontWeight: chart.valueStyle.fontWeight,
+      height: chart.valueStyle.height,
+      leadingDistribution: chart.valueStyle.leadingDistribution,
+      foreground: Paint()
+        ..color = chart.colors.card
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 5,
+    );
+    for (final (:at, :label, :box) in chart.ends) {
+      _dot(canvas, at, chart.colors.seriesAt(0), 4);
+      for (final style in [ring, chart.valueStyle]) {
+        final p = chart.text(label, style, number: true);
+        p.paint(canvas, box.topLeft);
+        p.dispose();
       }
     }
   }
@@ -838,7 +938,7 @@ class _ChartPainter extends CustomPainter {
         _dot(
           canvas,
           Offset(chart.sx(p.$1), chart.sy(p.$2)),
-          chart.colors.chart.cycle(s),
+          chart.colors.seriesAt(s),
           4,
         );
       }
@@ -849,58 +949,21 @@ class _ChartPainter extends CustomPainter {
   /// apart.
   void _dot(Canvas canvas, Offset at, Color color, double radius) {
     canvas
-      ..drawCircle(at, radius + 1.5, Paint()..color = background)
+      ..drawCircle(at, radius + 2, Paint()..color = chart.colors.card)
       ..drawCircle(at, radius, Paint()..color = color);
   }
 
-  void _pie(Canvas canvas) {
-    final size = chart.size;
-    final radius = math.min(size.width, size.height) / 2 - 4;
-    final center = size.center(Offset.zero);
-    final rect = Rect.fromCircle(center: center, radius: radius);
-    var start = -math.pi / 2;
-    final gap = Paint()
-      ..color = background
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-    for (final (i, s) in chart.slices.indexed) {
-      final sweep = s.share * 2 * math.pi;
-      canvas.drawArc(
-        rect,
-        start,
-        sweep,
-        true,
-        Paint()..color = chart.colors.chart.cycle(i),
-      );
-      start += sweep;
-    }
-    if (chart.slices.length > 1) {
-      start = -math.pi / 2;
-      for (final s in chart.slices) {
-        canvas.drawLine(
-          center,
-          center + Offset(math.cos(start), math.sin(start)) * radius,
-          gap,
-        );
-        start += s.share * 2 * math.pi;
-      }
-    }
-  }
-
   @override
-  bool shouldRepaint(_ChartPainter old) =>
-      !identical(old.chart, chart) || old.background != background;
+  bool shouldRepaint(_ChartPainter old) => !identical(old.chart, chart);
 }
 
 /// The value read-out under the reader's finger: a crosshair and a label
 /// listing each series at that point.
 class _ProbePainter extends CustomPainter {
-  _ProbePainter(this.chart, this.probe, this.background)
-    : super(repaint: probe);
+  _ProbePainter(this.chart, this.probe) : super(repaint: probe);
 
   final _Chart chart;
   final ValueNotifier<Offset?> probe;
-  final Color background;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -911,7 +974,7 @@ class _ProbePainter extends CustomPainter {
     final rows = <(Color?, String)>[];
     Offset? anchor;
     final line = Paint()
-      ..color = c.textTertiary
+      ..color = c.dim
       ..strokeWidth = 1;
     switch (spec) {
       case PlotSpec():
@@ -925,30 +988,12 @@ class _ProbePainter extends CustomPainter {
         rows.add((null, 'x = ${_value(x)}'));
         for (final (i, f) in spec.functions.indexed) {
           final y = f(x);
-          rows.add((c.chart.cycle(i), '${spec.sources[i]} = ${_value(y)}'));
+          rows.add((c.seriesAt(i), '${spec.sources[i]} = ${_value(y)}'));
           if (y.isFinite && y >= chart.yMin && y <= chart.yMax) {
-            _ring(canvas, Offset(at.dx, chart.sy(y)), c.chart.cycle(i));
+            _ring(canvas, Offset(at.dx, chart.sy(y)), c.seriesAt(i));
           }
         }
         anchor = Offset(at.dx, chart.plot.top);
-      case DataChart(type: ChartType.pie):
-        final center = size.center(Offset.zero);
-        final d = at - center;
-        if (d.distance > math.min(size.width, size.height) / 2) return;
-        var angle = math.atan2(d.dy, d.dx) + math.pi / 2;
-        if (angle < 0) angle += 2 * math.pi;
-        var acc = 0.0;
-        for (final (i, s) in chart.slices.indexed) {
-          acc += s.share * 2 * math.pi;
-          if (angle <= acc) {
-            rows.add((
-              c.chart.cycle(i),
-              '${s.label}: ${_value(s.value)} · ${_percent(s.share)}',
-            ));
-            break;
-          }
-        }
-        anchor = at;
       case DataChart(type: ChartType.scatter):
         (Series, (double, double), int)? best;
         var bestD = 28.0;
@@ -964,9 +1009,9 @@ class _ProbePainter extends CustomPainter {
         if (best == null) return;
         final (s, p, i) = best;
         final point = Offset(chart.sx(p.$1), chart.sy(p.$2));
-        _ring(canvas, point, c.chart.cycle(i));
+        _ring(canvas, point, c.seriesAt(i));
         rows.add((
-          c.chart.cycle(i),
+          c.seriesAt(i),
           '${s.name.isEmpty ? '' : '${s.name}: '}(${_value(p.$1)}, ${_value(p.$2)})',
         ));
         anchor = point;
@@ -982,11 +1027,12 @@ class _ProbePainter extends CustomPainter {
         for (final (k, s) in series.indexed) {
           final v = s.values[i].$2;
           rows.add((
-            c.chart.cycle(k),
-            '${s.name.isEmpty ? '' : '${s.name}: '}${_value(v)}',
+            c.seriesAt(k),
+            '${s.name.isEmpty ? '' : '${s.name}: '}'
+                '${leftToRight(spec.value(v))}',
           ));
           if (spec.type == ChartType.line) {
-            _ring(canvas, Offset(x, chart.sy(v)), c.chart.cycle(k));
+            _ring(canvas, Offset(x, chart.sy(v)), c.seriesAt(k));
           }
         }
         anchor = Offset(x, chart.plot.top);
@@ -996,7 +1042,7 @@ class _ProbePainter extends CustomPainter {
 
   void _ring(Canvas canvas, Offset at, Color color) {
     canvas
-      ..drawCircle(at, 5.5, Paint()..color = background)
+      ..drawCircle(at, 5.5, Paint()..color = chart.colors.card)
       ..drawCircle(
         at,
         4.5,
@@ -1014,10 +1060,7 @@ class _ProbePainter extends CustomPainter {
     List<(Color?, String)> rows,
   ) {
     final c = chart.colors;
-    final style = AithraType.caption.copyWith(
-      color: c.textPrimary,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final style = visualText(12, c.ink, height: 1.33);
     final painters = [
       for (final r in rows) chart.text(r.$2, style, maxWidth: size.width * 0.7),
     ];
@@ -1041,11 +1084,11 @@ class _ProbePainter extends CustomPainter {
       const Radius.circular(8),
     );
     canvas
-      ..drawRRect(box, Paint()..color = c.surface)
+      ..drawRRect(box, Paint()..color = c.card)
       ..drawRRect(
         box,
         Paint()
-          ..color = c.border
+          ..color = c.hair
           ..style = PaintingStyle.stroke,
       );
     var y = top + pad;
@@ -1084,6 +1127,5 @@ class _ProbePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ProbePainter old) =>
-      !identical(old.chart, chart) || old.background != background;
+  bool shouldRepaint(_ProbePainter old) => !identical(old.chart, chart);
 }

@@ -64,12 +64,25 @@ class SessionActions extends StatelessWidget {
         ),
       );
     }
-    final own = runs[at];
+    final own = shownRuns(runs, at);
     if (own.isEmpty) return const SizedBox.shrink();
     return ActionCards(
-      runs: [for (final (i, r) in own.indexed) (r, _controls(message, i))],
+      runs: [for (final (i, r) in own) (r, _controls(message, i))],
       host: host,
       compact: compact,
     );
   }
+}
+
+/// The runs of reply [at] in [chain] to show, each with its place in the
+/// reply. That a request came to nothing is left out once a later reply to
+/// the same message did call something: its card tells how that went.
+List<(int, ToolRun)> shownRuns(List<List<ToolRun>> chain, int at) {
+  final calledLater = chain
+      .skip(at + 1)
+      .any((runs) => runs.any((r) => !nothingCameOf(r)));
+  return [
+    for (final (i, r) in chain[at].indexed)
+      if (!calledLater || !nothingCameOf(r)) (i, r),
+  ];
 }

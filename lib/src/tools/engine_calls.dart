@@ -1,4 +1,5 @@
 import '../engine/engine_service.dart';
+import '../model_output.dart';
 import '../platform/native.dart';
 import 'action_writer.dart';
 import 'tool.dart';
@@ -15,6 +16,7 @@ WriteCalls engineCalls(
   required void Function(Generation generation) onStart,
 }) => (prompt) async {
   final declarations = [for (final t in prompt.tools) t.declaration()];
+  final inFull = prompt.inFull;
   final generation = engine.generate(
     [
       EngineTurn(
@@ -24,8 +26,10 @@ WriteCalls engineCalls(
             : '${prompt.system}\n${toolInstructions(declarations)}',
       ),
       for (final t in prompt.turns) ..._turns(t, native: native),
+      if (inFull != null) const EngineTurn('user', _inFull),
     ],
     temperature: 0,
+    maxTokens: prompt.room,
     holdOpening: true,
     tools: native ? declarationsJson(prompt.tools) : null,
   );
@@ -35,6 +39,11 @@ WriteCalls engineCalls(
   await generation.done;
   await sub.cancel();
   if (generation.cancelled) return null;
+  if (inFull != null) {
+    if (argumentsIn(text.toString()) case final arguments?) {
+      return WrittenCalls([RawCall(inFull.name, arguments)], '');
+    }
+  }
   if (!native) {
     final parsed = parseToolReply(text.toString());
     return WrittenCalls(parsed.calls, parsed.text);
@@ -45,6 +54,17 @@ WriteCalls engineCalls(
     for (final c in generation.unreadableCalls) unreadableCall(c),
   ], text.toString());
 };
+
+/// The arguments the model wrote as JSON in [raw]; null when there are none.
+/// Asked for them alone, it can write the whole call around them.
+Map<String, Object?>? argumentsIn(String raw) => switch (jsonObjectIn(raw)) {
+  {'arguments': final Map<String, Object?> inside} => inside,
+  final written => written,
+};
+
+const String _inFull =
+    'Write the arguments of that call as JSON, every one of them. Take each '
+    'from what the user said, and write null for what they did not say.';
 
 List<EngineTurn> _turns(CallTurn turn, {required bool native}) =>
     switch (turn) {

@@ -3,6 +3,7 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../assistant.dart';
 import '../../chat/chat_session.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
@@ -241,7 +242,8 @@ class _ChatMenu extends StatelessWidget {
   }
 }
 
-/// What stands between the user and a reply: no model, a download, or tuning.
+/// What stands between the user and a reply: no model, a download, or tuning;
+/// otherwise a newer file of the model, until its offer has been opened.
 class _StatusBanner extends StatelessWidget {
   const _StatusBanner();
 
@@ -249,7 +251,7 @@ class _StatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.services;
     return ListenableBuilder(
-      listenable: Listenable.merge([s.models, s.assistant]),
+      listenable: Listenable.merge([s.models, s.assistant, s.modelSwitch]),
       builder: (context, _) {
         if (!s.models.loaded) return const SizedBox.shrink();
         final tuning = s.assistant.calibrating;
@@ -279,12 +281,24 @@ class _StatusBanner extends StatelessWidget {
           return banner(
             'Tuning for your phone',
             tuning.givesWay
-                ? 'Testing ${tuning.label}. You can chat meanwhile.'
-                : 'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes.',
+                ? 'Testing ${tuning.label}. You can chat meanwhile. ${CalibrationStatus.ifLeft}'
+                : 'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes. ${CalibrationStatus.ifLeft}',
+          );
+        }
+        if (s.modelSwitch.unseen) {
+          return banner(
+            s.modelSwitch.repairs
+                ? '${s.modelSwitch.to!.name} needs another file here'
+                : 'A faster ${s.modelSwitch.to!.name} is ready',
+            s.modelSwitch.repairs
+                ? 'The one you have does not run on this phone.'
+                : 'It takes the place of the one you have.',
+            onTap: openModels,
+            action: 'See',
           );
         }
         if (s.assistant.activeModel != null) return const SizedBox.shrink();
-        final suggested = s.models.recommended;
+        final suggested = s.assistant.recommended;
         if (suggested == null) return const SizedBox.shrink();
         final download = s.models.availability(suggested);
         if (download is Downloading) {

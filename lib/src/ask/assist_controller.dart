@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../chat/chart_repair.dart';
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
 import '../chat/context_builder.dart';
 import '../engine/engine_service.dart';
+import '../engine/run_metrics.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
 import '../prompt_dates.dart';
@@ -77,13 +79,16 @@ class AssistController extends ChangeNotifier {
   String? error;
   bool busy = false;
 
+  /// What is being prepared on the phone, in words (see ChatSession.doing).
+  String? doing;
+
   final List<EngineTurn> _history = [];
 
   /// Whether the first turn, which carries the screen's text, has been cut
   /// to the model's context.
   bool _firstFitted = false;
   AssistReply? _awaiting;
-  ToolMode _mode = ToolMode.off;
+  ToolMode _mode = ToolMode.native;
   PhoneOffer? _phone;
 
   /// What the declared tool costs in the prompt, beside the system message.
@@ -186,10 +191,7 @@ class AssistController extends ChangeNotifier {
         final contextSize = engine.contextSize!;
         if (_usedTokens case final used?
             when used + replyHeadroom(contextSize) > contextSize) {
-          throw const ReplyFailure(
-            'This conversation has filled the sheet. Continue it in Aithra.',
-            ErrorAction.newChat,
-          );
+          _makeRoom();
         }
         final setup = await _setup(spec, contextSize);
         if (_stopRequested) return;
@@ -201,7 +203,7 @@ class AssistController extends ChangeNotifier {
         final g = _generation = engine.generate(
           [EngineTurn('system', setup.system), ..._history],
           keepContext: true,
-          tools: _mode == ToolMode.native ? _phone!.declarations : null,
+          tools: _mode == ToolMode.native ? _phone?.declarations : null,
         );
         final raw = StringBuffer();
         var shown = 0;
@@ -220,23 +222,29 @@ class AssistController extends ChangeNotifier {
           if (!_stopRequested) error = 'Android needed memory back. Try again.';
           return;
         }
-        final List<RawCall> calls;
-        final String text;
+        final List<RawCall> called;
+        final String said;
         if (_mode == ToolMode.text) {
           final parsed = parseToolReply(raw.toString());
-          calls = parsed.calls;
-          text = parsed.text;
+          called = parsed.calls;
+          said = parsed.text;
         } else {
-          calls = [
+          called = [
             for (final c in g.toolCalls)
               RawCall(c['name']! as String, c['arguments']),
             for (final c in g.unreadableCalls) unreadableCall(c),
           ];
-          text = answer.full.trim();
+          said = answer.full.trim();
         }
-        final runner = calls.isEmpty
+        final (:text, :calls) = ChartRepair.fenced(said, called);
+        final phone = _phone;
+        if (phone == null && calls.isNotEmpty && text.isEmpty) {
+          error = 'Acting on your phone is turned off in Settings.';
+          return;
+        }
+        final runner = phone == null || calls.isEmpty
             ? null
-            : ToolRunner(_phone!.registry, base.tools.env);
+            : ToolRunner(phone.registry, base.tools.env);
         // What earlier replies to the same question did.
         final chain = [
           for (final e in entries.skip(
@@ -256,7 +264,7 @@ class AssistController extends ChangeNotifier {
                     ),
                   ),
                   runner,
-                  _phone!,
+                  phone!,
                   calls,
                   now: base.tools.env.now(),
                   said: entries.whereType<AssistQuestion>().last.text,
@@ -266,9 +274,14 @@ class AssistController extends ChangeNotifier {
                         for (final r in e.runs)
                           if (r.state == RunState.done) r,
                   ],
+                  onStart: (handoff) {
+                    doing = handoff.request;
+                    notifyListeners();
+                  },
                 ),
                 chain,
               );
+        doing = null;
         final reply = AssistReply(text, runs);
         if (text.isNotEmpty || runs.isNotEmpty) entries.add(reply);
         answer.reset();
@@ -295,11 +308,24 @@ class AssistController extends ChangeNotifier {
     } on ReplyFailure catch (e) {
       error = e.message;
     } finally {
+      doing = null;
       busy = false;
       hold.end();
       _generation = null;
       notifyListeners();
     }
+  }
+
+  /// Drops the older half of the exchanges between the first question, which
+  /// carries the screen, and the newest.
+  void _makeRoom() {
+    final asked = [
+      for (final (i, t) in _history.indexed)
+        if (i > 0 && t.role == 'user') i,
+    ];
+    if (asked.length < 2) return;
+    _history.removeRange(asked.first, asked[asked.length ~/ 2]);
+    _usedTokens = null;
   }
 
   /// The first turn, its screen text shortened to what the context leaves
@@ -359,17 +385,15 @@ class AssistController extends ChangeNotifier {
     );
     final phone = _phone = await base.tools.phone();
     final native = spec.runtime == Runtime.litertlm;
-    _mode = phone == null
-        ? ToolMode.off
-        : native
-        ? ToolMode.native
-        : ToolMode.text;
-    _declarationTokens = _mode == ToolMode.native
-        ? await cost(phone!.declarations)
+    _mode = native ? ToolMode.native : ToolMode.text;
+    _declarationTokens = native && phone != null
+        ? await cost(phone.declarations)
         : 0;
     return (
       system: buildSystemPrompt(
-        draft.withTier(tier).withPhone(phonePrompt(phone, _mode)),
+        draft
+            .withTier(tier)
+            .withPhone(toolsPrompt(phone, _mode, remember: false)),
       ),
     );
   }
@@ -478,7 +502,7 @@ class AssistController extends ChangeNotifier {
             role: 'model',
             content: text,
             images: const [],
-            stats: null,
+            stats: jsonEncode(RunMetrics.unmeasured.toJson()),
             now: at++,
           );
           if (runs.isNotEmpty) {

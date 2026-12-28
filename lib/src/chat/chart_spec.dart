@@ -82,7 +82,10 @@ class PlotSpec extends ChartSpec {
   final double? yMax;
 }
 
-enum ChartType { bar, line, pie, scatter }
+/// [bar] is rows, one per category; [column] is upright, for labels that run
+/// in order such as months. The data cannot say which its labels are, so the
+/// model does.
+enum ChartType { bar, column, line, pie, scatter }
 
 class Series {
   const Series(this.name, this.values);
@@ -99,14 +102,19 @@ class DataChart extends ChartSpec {
     required this.type,
     required this.labels,
     required this.series,
+    this.subtitle = '',
+    this.unit = '',
   });
 
-  factory DataChart._from(Map<String, Object?> json) {
+  factory DataChart._from(Map<String, Object?> written) {
+    final json = _paired(written);
     final type = ChartType.values
         .where((t) => t.name == json['type'])
         .firstOrNull;
     if (type == null) {
-      throw const FormatException('"type" must be bar, line, pie or scatter');
+      throw const FormatException(
+        '"type" must be bar, column, line, pie or scatter',
+      );
     }
     final rawLabels = json['labels'] ?? const <Object?>[];
     if (rawLabels is! List<Object?>) {
@@ -162,14 +170,125 @@ class DataChart extends ChartSpec {
     return DataChart(
       title: _string(json['title']),
       type: type,
+      subtitle: _string(json['subtitle']),
+      unit: _string(json['unit']),
       labels: labels,
       series: series,
     );
   }
 
+  /// A chart written as `"data": [{"label": …, "value": …}]`, in the form
+  /// with labels and series.
+  static Map<String, Object?> _paired(Map<String, Object?> json) {
+    final data = json['data'];
+    if (json['series'] != null ||
+        data is! List<Object?> ||
+        !data.every(
+          (d) =>
+              d is Map<String, Object?> &&
+              d.containsKey('label') &&
+              d.containsKey('value'),
+        )) {
+      return json;
+    }
+    final points = data.cast<Map<String, Object?>>();
+    return {
+      ...json,
+      'labels': [for (final p in points) p['label']],
+      'series': [
+        {
+          'data': [for (final p in points) p['value']],
+        },
+      ],
+    };
+  }
+
+  /// The title and the numbers, a line each, of a chart that cannot be drawn;
+  /// no lines when it holds none or is not JSON.
+  static (String, List<String>) numbersIn(String source) {
+    final Object? json;
+    try {
+      json = parseJson5(source);
+    } on FormatException {
+      return ('', const []);
+    }
+    final lines = <String>[];
+    void read(String name, Object? v, List<Object?>? labels) {
+      switch (v) {
+        case num():
+          lines.add(name.isEmpty ? '$v' : '$name: $v');
+        case List<Object?>() when v.every((e) => e is num):
+          if (labels != null && labels.length == v.length) {
+            for (final (i, n) in v.indexed) {
+              lines.add('${labels[i]}: $n');
+            }
+          } else if (v.isNotEmpty) {
+            lines.add('$name: ${v.join(', ')}');
+          }
+        case List<Object?>():
+          for (final e in v) {
+            read(name, e, labels);
+          }
+        case Map<String, Object?>():
+          final words = [
+            for (final e in v.values)
+              if (e is String) e,
+          ];
+          final numbers = [
+            for (final e in v.values)
+              if (e is num) e,
+          ];
+          if (words.isNotEmpty && numbers.isNotEmpty) {
+            lines.add('${words.join(' ')}: ${numbers.join(', ')}');
+            return;
+          }
+          final own = v['labels'];
+          for (final e in v.entries) {
+            read(e.key, e.value, own is List<Object?> ? own : labels);
+          }
+      }
+    }
+
+    read('', json, null);
+    return (json is Map<String, Object?> ? _string(json['title']) : '', lines);
+  }
+
   final ChartType type;
+  final String subtitle;
+
+  /// What the values are counted in, such as "$" or "h"; may be empty.
+  final String unit;
   final List<String> labels;
   final List<Series> series;
+
+  /// [v] with its unit, as a reader writes it: a currency sign goes before
+  /// the number, a percent sign right after it and any other unit after a
+  /// space.
+  String value(double v) {
+    final negative = v < 0;
+    final digits = groupThousands(_num(v.abs()));
+    final s = unit.isEmpty
+        ? digits
+        : _currency.hasMatch(unit)
+        ? '$unit$digits'
+        : unit == '%'
+        ? '$digits%'
+        : '$digits $unit';
+    return negative ? '−$s' : s;
+  }
+
+  /// The chart in words, for a screen reader.
+  String get description => [
+    '${type == ChartType.pie ? 'Split bar' : '${type.name} chart'}'
+        '${title.isEmpty ? '' : ': $title'}',
+    if (subtitle.isNotEmpty) subtitle,
+    if (type == ChartType.scatter)
+      for (final s in series)
+        '${s.name} ${s.values.map((p) => '(${_num(p.$1)}, ${value(p.$2)})').join(' ')}'
+    else
+      for (var i = 0; i < labels.length; i++)
+        '${labels[i]} ${[for (final s in series) '${series.length > 1 ? '${s.name} ' : ''}${value(s.values[i].$2)}'].join(', ')}',
+  ].join('. ');
 
   /// The data as tab-separated values, which spreadsheets paste as cells.
   String tsv() {
@@ -186,6 +305,22 @@ class DataChart extends ChartSpec {
         [labels[i], for (final s in series) _num(s.values[i].$2)].join('\t'),
     ].join('\n');
   }
+}
+
+final _currency = RegExp(r'^\p{Sc}+$', unicode: true);
+
+/// [number] with its thousands separated by commas.
+String groupThousands(String number) {
+  if (number.startsWith('−')) return '−${groupThousands(number.substring(1))}';
+  final dot = number.indexOf('.');
+  final whole = dot < 0 ? number : number.substring(0, dot);
+  if (number.contains('e') || whole.length < 4) return number;
+  final b = StringBuffer();
+  for (var i = 0; i < whole.length; i++) {
+    if (i > 0 && (whole.length - i) % 3 == 0) b.write(',');
+    b.write(whole[i]);
+  }
+  return '$b${dot < 0 ? '' : number.substring(dot)}';
 }
 
 String _num(double v) =>

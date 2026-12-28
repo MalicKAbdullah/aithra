@@ -135,7 +135,7 @@ void main() {
     expect(spoken, contains('read aloud'));
     expect(spoken, contains('No lists, Markdown'));
     expect(written, isNot(contains('No lists, Markdown')));
-    expect(written, contains('Lead with the answer'));
+    expect(written, contains('start with the answer'));
     expect(
       buildSystemPrompt(
         SystemContext(

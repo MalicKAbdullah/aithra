@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'phone.dart';
+import 'recall.dart';
 
 /// Where the model, its runtime and the results are, from the environment
 /// eval/run.sh sets.
@@ -90,6 +91,9 @@ class HostEngine {
   final void Function(int, String) _onToken;
   final Map<int, Completer<Map<String, Object?>>> _waiting = {};
   int _next = 1;
+
+  /// How many requests were made so far.
+  int get asked => _next - 1;
 
   /// Names the case being run in the trace.
   String tag = '';
@@ -220,7 +224,7 @@ class HostNative {
       'engine.load' => _load(a),
       'engine.unload' => engine.ask('unload', const {}),
       'engine.generate' => _generate(a),
-      'engine.prepareOpening' => engine.ask('prepare', a),
+      'engine.prepare' => engine.ask('prepare', _withImages(a)),
       // LiteRT-LM has no tokenizer on Android, and the app must cope there.
       'engine.countTokens' => {'counts': null, 'overhead': null},
       'engine.cancel' => null,
@@ -228,13 +232,14 @@ class HostNative {
       'app.replying' => false,
       'device.info' => {
         'totalRamMb': 7680,
+        'gpu': 'Mali-G715',
         'availRamMb': 3500,
         'runtimeVersions': {'litertlm': 'host', 'llamacpp': 'host'},
       },
-      'memory.lastLowMemoryKill' => null,
       'storage.info' => {'freeBytes': 1 << 34},
       'file.list' => _files(),
       'embed.texts' => _embed(a),
+      'db.recall' => _recall(a),
       'db.vectorStatus' => {'indexed': 0, 'total': 0},
       'db.indexVectors' => 0,
       'db.conversations' => [
@@ -245,6 +250,7 @@ class HostNative {
       'db.createConversation' => _create(a),
       'db.addMessage' => _add(a),
       'db.updateMessage' => _update(a),
+      'db.setStats' => _setStats(a),
       'db.messages' => [
         for (final m in messages[a['convId']]!.reversed)
           if ((m['seq']! as int) < (a['beforeSeq']! as int)) m,
@@ -287,8 +293,8 @@ class HostNative {
       ),
       'tool.apps' => evalApps,
       'tool.permission' || 'tool.granted' => true,
-      // Everything else reports nothing: no provider apps, no citations, no
-      // recall, no scanned pages.
+      // Everything else reports nothing: no provider apps, no citations,
+      // no scanned pages.
       'tool.providers' ||
       'tool.providerPackages' ||
       'doc.citations' ||
@@ -296,7 +302,6 @@ class HostNative {
       'doc.unreadPages' ||
       'doc.unprepared' ||
       'doc.pendingSummaries' ||
-      'db.recall' ||
       'db.recentActions' ||
       'download.query' => const <Object?>[],
       _ => null,
@@ -317,27 +322,54 @@ class HostNative {
   }
 
   Future<Map<String, Object?>> _generate(Map<String, Object?> a) =>
-      engine.ask('generate', {
-        ...a,
-        'turns': [
-          for (final t in a['turns']! as List)
-            {
-              ...Map<String, Object?>.from(t as Map),
-              'images': [
-                for (final bytes in t['images'] as List? ?? const [])
-                  base64Encode(bytes as Uint8List),
-                for (final id in t['imageIds'] as List? ?? const [])
-                  base64Encode(images[id]!),
-              ],
-            },
-        ],
-      });
+      engine.ask('generate', _withImages(a));
 
-  Future<List<Float32List>> _embed(Map<String, Object?> a) async {
+  /// [a] with each turn's pictures as the model process reads them.
+  Map<String, Object?> _withImages(Map<String, Object?> a) => {
+    ...a,
+    'turns': [
+      for (final t in a['turns']! as List)
+        {
+          ...Map<String, Object?>.from(t as Map),
+          'images': [
+            for (final bytes in t['images'] as List? ?? const [])
+              base64Encode(bytes as Uint8List),
+            for (final id in t['imageIds'] as List? ?? const [])
+              base64Encode(images[id]!),
+          ],
+        },
+    ],
+  };
+
+  late final HostRecall recall = HostRecall(_vectors);
+
+  Future<List<Map<String, Object?>>> _recall(Map<String, Object?> a) {
+    final conv = a['convId']! as String;
+    final mine = {for (final m in messages[conv]!) m['id']};
+    return recall.recall(
+      a['query']! as String,
+      all: [
+        for (final MapEntry(:key, :value) in messages.entries)
+          for (final m in value) {...m, 'convId': key},
+      ],
+      candidate: (m) => mine.contains(m['id'])
+          ? (m['seq']! as int) < (a['foldedUpto']! as int)
+          : a['others']! as bool,
+    );
+  }
+
+  Future<List<Float32List>> _embed(Map<String, Object?> a) => _vectors([
+    for (final t in a['texts']! as List) t as String,
+  ], query: a['query']! as bool);
+
+  Future<List<Float32List>> _vectors(
+    List<String> texts, {
+    required bool query,
+  }) async {
     final r = await engine.ask('embed', {
       'path': config.embedder,
-      'texts': a['texts'],
-      'query': a['query'],
+      'texts': texts,
+      'query': query,
     });
     return [
       for (final v in r['vectors']! as List)
@@ -350,11 +382,12 @@ class HostNative {
   List<Map<String, Object?>> _files() => [
     {
       'path': config.model,
-      'name': 'gemma-4-E2B-it.litertlm',
+      'name': modelName,
       'size': modelBytes,
       'info': {
         'maxContextTokens': config.context,
         'dynamicContext': true,
+        'drafts': false,
         'kvTokens': 32003,
         'kvBytesPerToken': 6 * 1024,
         'thinks': true,
@@ -369,8 +402,10 @@ class HostNative {
       },
   ];
 
-  /// The size the catalog expects of the chat model, whatever file is run.
+  /// The size and name the catalog expects of the chat model, whatever file
+  /// is run.
   int modelBytes = 0;
+  String modelName = '';
 
   Map<String, Object?> _row(String id) {
     final list = messages[id]!;
@@ -426,6 +461,13 @@ class HostNative {
       'versionCount': 1,
     });
     return {'id': id, 'seq': seq, 'version': 0, 'versionCount': 1};
+  }
+
+  Object? _setStats(Map<String, Object?> a) {
+    for (final m in messages.values.expand((l) => l)) {
+      if (m['id'] == a['id']) m['stats'] = a['stats'];
+    }
+    return null;
   }
 
   Object? _update(Map<String, Object?> a) {

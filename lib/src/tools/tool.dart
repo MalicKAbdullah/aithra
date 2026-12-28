@@ -441,8 +441,12 @@ class Resolved extends Resolution {
 
 /// The call cannot run; [error] tells the model why.
 class Unresolved extends Resolution {
-  const Unresolved(this.error, {this.failure});
+  const Unresolved(this.error, {this.card, this.failure});
   final String error;
+
+  /// What the card says when the call cannot be put right, such as the
+  /// question for what is missing.
+  final String? card;
 
   /// Set when the phone cannot do what was asked, however the call is
   /// written. A card then tells the user, and the model neither tries again
@@ -644,6 +648,39 @@ Map<String, Object?> durationProp(String description) => {
   'format': 'duration',
   'description': '$description ISO 8601, like PT10M or PT1H30M.',
 };
+
+/// A moment said as a wait: from now, or from the time of something else
+/// ("15 minutes after that one"). The model names both and never adds them.
+/// [other] is the field for that something else.
+Map<String, Map<String, Object?>> waitProps(String other) => {
+  'in': durationProp('Or: how long from now, or after "$other".'),
+  other: timeProp(
+    'With "in", for "15 minutes later than that one": the time of that one. '
+    'Leave out when it counts from now.',
+  ),
+};
+
+/// The moment a wait counted from something else ends; null when the call has
+/// none, or its wait counts from now. A `time` beside a wait is the time it
+/// counts from too, as [other] is, unless the wait already ends then.
+DateTime? waitAfter(
+  Map<String, Object?> args,
+  DateTime now, {
+  required Object? other,
+}) {
+  if (args['in'] == null) return null;
+  final wait = lengthOf(args['in']);
+  final time = args['time'];
+  if (other == null &&
+      (time == null || wait.inHours >= 24 || time == clock(now.add(wait)))) {
+    return null;
+  }
+  final base = momentOf(isoDay(now), other ?? time);
+  final next = base.isAfter(now)
+      ? base
+      : DateTime(now.year, now.month, now.day + 1, base.hour, base.minute);
+  return next.add(wait);
+}
 
 /// The length of a validated `duration` argument.
 Duration lengthOf(Object? v) =>

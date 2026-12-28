@@ -39,7 +39,7 @@ enum Prompt { gate, rewrite, suggest, tidy }
 
 Prompt kindOf(List<EngineTurn> turns) {
   final system = turns.first.text;
-  if (system.contains('should remember in future')) return Prompt.gate;
+  if (system.contains('should know in future')) return Prompt.gate;
   if (system.contains('You keep a short profile')) return Prompt.rewrite;
   if (system.contains("Write what the user's words suggest")) {
     return Prompt.suggest;
@@ -78,6 +78,7 @@ class FakeModel extends NativeBridge with FakeReplies {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) async => {
     'contextSize': 4096,
     'loadMs': 1.0,
@@ -85,6 +86,16 @@ class FakeModel extends NativeBridge with FakeReplies {
     'peakOwnedMb': 1.0,
     'cacheWrittenMb': 0.0,
   };
+
+  @override
+  Future<void> prepare({
+    required List<EngineTurn> turns,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required String? tools,
+    required bool reuse,
+  }) async {}
 
   @override
   Future<Map<String, Object?>> generate({
@@ -96,6 +107,7 @@ class FakeModel extends NativeBridge with FakeReplies {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -196,7 +208,7 @@ class Harness {
     return Harness._(model, vault, engine, memories, keeper);
   }
 
-  Future<MemoryUpdate?> learn(String message) =>
+  Future<List<MemoryUpdate>> learn(String message) =>
       keeper.learn(engine.backgroundRun(), asked: message);
 
   Future<void> catchUp() => keeper.catchUp(engine.backgroundRun());
@@ -207,8 +219,11 @@ class Harness {
 
   /// Answers the gate with [kind] quoting [quote].
   void gate(String kind, [String quote = '']) =>
-      model.answers[Prompt.gate] = (_) =>
-          jsonEncode({'keep': kind, 'quote': quote});
+      model.answers[Prompt.gate] = (_) => jsonEncode({
+        'facts': [
+          if (kind != 'none') {'kind': kind, 'quote': quote},
+        ],
+      });
 
   void rewrite(String section, List<String> items) =>
       model.answers[Prompt.rewrite] = (_) =>
@@ -242,32 +257,51 @@ void main() {
 
     test('reads the kind and the quote', () {
       final v = MemoryGate.parse(
-        'Sure! {"keep": "stated", "quote": "I work as a nurse in Leeds."}',
+        'Sure! {"facts": [{"kind": "stated", '
+        '"quote": "I work as a nurse in Leeds."}]}',
         message,
-      )!;
+      ).single;
       expect(v.kind, GateKind.stated);
       expect(v.quote, 'I work as a nurse in Leeds.');
       expect(
-        MemoryGate.parse('{"keep": "asked", "quote": "nurse"}', message)!.kind,
-        GateKind.asked,
+        MemoryGate.parse(
+          '{"facts": [{"kind": "implied", "quote": "a parent"}]}',
+          message,
+        ).single.kind,
+        GateKind.implied,
       );
+    });
+
+    test('reads every fact of a message once, and leaves out a bad one', () {
+      final facts = MemoryGate.parse(
+        jsonEncode({
+          'facts': [
+            {'kind': 'stated', 'quote': 'I work as a nurse'},
+            {'kind': 'stated', 'quote': 'Owns a Rolex'},
+            {'kind': 'implied', 'quote': 'a parent'},
+            {'kind': 'stated', 'quote': 'I work as a nurse'},
+          ],
+        }),
+        message,
+      );
+      expect(facts.map((f) => f.quote), ['I work as a nurse', 'a parent']);
     });
 
     test('"none" and malformed answers keep nothing', () {
       for (final raw in [
-        '{"keep": "none"}',
-        '{"keep": "none", "quote": "I work as a nurse"}',
+        '{"facts": []}',
         '',
         'The user is a nurse.',
-        '{"keep": "stated", "quote": "I work as a nu',
-        '["stated", "I work as a nurse"]',
-        '{"keep": "maybe", "quote": "I work as a nurse"}',
-        '{"keep": "stated"}',
-        '{"keep": "stated", "quote": 7}',
-        '{"keep": "stated", "quote": "  "}',
-        '{"keep": ["stated"], "quote": "I work as a nurse"}',
+        '{"facts": [{"kind": "stated", "quote": "I work as a nu',
+        '[{"kind": "stated", "quote": "I work as a nurse"}]',
+        '{"facts": {"kind": "stated", "quote": "I work as a nurse"}}',
+        '{"facts": ["I work as a nurse"]}',
+        '{"facts": [{"kind": "maybe", "quote": "I work as a nurse"}]}',
+        '{"facts": [{"kind": "stated"}]}',
+        '{"facts": [{"kind": "stated", "quote": 7}]}',
+        '{"facts": [{"kind": "stated", "quote": "  "}]}',
       ]) {
-        expect(MemoryGate.parse(raw, message), isNull, reason: raw);
+        expect(MemoryGate.parse(raw, message), isEmpty, reason: raw);
       }
     });
 
@@ -280,10 +314,14 @@ void main() {
       ]) {
         expect(
           MemoryGate.parse(
-            jsonEncode({'keep': 'stated', 'quote': quote}),
+            jsonEncode({
+              'facts': [
+                {'kind': 'stated', 'quote': quote},
+              ],
+            }),
             message,
           ),
-          isNull,
+          isEmpty,
           reason: quote,
         );
       }
@@ -291,10 +329,10 @@ void main() {
 
     test('a quote copied across a line break still counts', () {
       final v = MemoryGate.parse(
-        '{"keep": "stated", "quote": "in Leeds. What shifts"}',
+        '{"facts": [{"kind": "stated", "quote": "in Leeds. What shifts"}]}',
         message,
-      );
-      expect(v?.quote, 'in Leeds. What shifts');
+      ).single;
+      expect(v.quote, 'in Leeds. What shifts');
     });
 
     test('the prompt holds only the user\'s message', () {
@@ -364,20 +402,13 @@ void main() {
       );
     });
 
-    test('adds at most one line', () {
+    test('words that hold two facts add two lines', () {
       expect(
         parse({
           'section': 'work',
           'items': ['Nurse', 'Works nights'],
-        }),
-        isNull,
-      );
-      expect(
-        parse({
-          'section': 'work',
-          'items': ['Nurse'],
         })?.items,
-        ['Nurse'],
+        ['Nurse', 'Works nights'],
       );
     });
 
@@ -407,24 +438,6 @@ void main() {
         isNull,
       );
       expect(parse({'section': 'about', 'items': <String>[]}), isNull);
-    });
-
-    test('a section may grow as long as it adds one line at a time', () {
-      final many = [for (var i = 0; i < 12; i++) 'Line $i'];
-      expect(
-        parse({
-          'section': 'interests',
-          'items': [...many, 'Line 12'],
-        }, profile(interests: many)),
-        isNotNull,
-      );
-      expect(
-        parse({
-          'section': 'interests',
-          'items': [...many, 'Line 12', 'Line 13'],
-        }, profile(interests: many)),
-        isNull,
-      );
     });
 
     test('the prompt shows the whole profile and the words', () {
@@ -573,14 +586,14 @@ void main() {
         h.memories.section(ProfileSection.about).single.origin,
         MemoryOrigin.stated,
       );
-      expect(await h.memories.undo(update!), isTrue);
+      expect(await h.memories.undo(update.single), isTrue);
       expect(h.texts(ProfileSection.about), ['Lives in Oslo']);
     });
 
     test('a question about the user ends at the gate', () async {
       final h = await Harness.start();
       h.gate('none');
-      expect(await h.learn('What watch am I wearing?'), isNull);
+      expect(await h.learn('What watch am I wearing?'), isEmpty);
       expect(h.model.kinds, [Prompt.gate]);
       expect(h.memories.count, 0);
     });
@@ -588,7 +601,7 @@ void main() {
     test('a quote the user never wrote ends at the gate', () async {
       final h = await Harness.start();
       h.gate('stated', 'Owns a Rolex');
-      expect(await h.learn('What watch am I wearing?'), isNull);
+      expect(await h.learn('What watch am I wearing?'), isEmpty);
       expect(h.model.kinds, [Prompt.gate]);
     });
 
@@ -602,11 +615,9 @@ void main() {
         '{"section": "about", "items": ["Name is Sam", "Lives in Ber',
         '{"section": "about", "items": ["Name is Alex", "Lives in Bergen", '
             '"Has a dog"]}',
-        '{"section": "about", "items": ["Name is Sam", "Lives in Bergen", '
-            '"Has a cat", "Likes tea", "Likes jam"]}',
       ]) {
         h.model.answers[Prompt.rewrite] = (_) => answer;
-        expect(await h.learn('I live in Bergen now'), isNull);
+        expect(await h.learn('I live in Bergen now'), isEmpty);
         expect(h.texts(ProfileSection.about), [
           'Name is Sam',
           'Lives in Oslo',
@@ -626,7 +637,7 @@ void main() {
             unawaited(h.memories.add(ProfileSection.preferences, 'Likes tea'));
           }
         };
-        expect(await h.learn('I am vegan'), isNull);
+        expect(await h.learn('I am vegan'), isEmpty);
         expect(h.texts(ProfileSection.preferences), ['Likes tea']);
       });
     });
@@ -639,11 +650,43 @@ void main() {
           ..gate('stated', 'I am vegan')
           ..rewrite('preferences', ['Is vegan']);
         h.model.whileGenerating = (_) => h.engine.preemptBackground();
-        expect(await h.learn('I am vegan'), isNull);
+        expect(await h.learn('I am vegan'), isEmpty);
         expect(h.model.kinds, [Prompt.gate]);
         expect(h.memories.count, 0);
+
+        // The next reply's housekeeping takes it up.
+        h.model.whileGenerating = null;
+        expect(await h.learn(''), hasLength(1));
+        expect(h.texts(ProfileSection.preferences), ['Is vegan']);
       },
     );
+
+    test('two facts in one message are filed one after the other', () async {
+      final h = await Harness.start();
+      h.model.answers[Prompt.gate] = (_) => jsonEncode({
+        'facts': [
+          {'kind': 'stated', 'quote': 'I am a nurse'},
+          {'kind': 'stated', 'quote': 'I live in Bergen'},
+        ],
+      });
+      h.model.answers[Prompt.rewrite] = (turns) =>
+          turns.last.text.contains('I am a nurse')
+          ? '{"section": "work", "items": ["Is a nurse"]}'
+          : '{"section": "about", "items": ["Lives in Bergen"]}';
+      expect(await h.learn('I am a nurse and I live in Bergen'), hasLength(2));
+      expect(h.texts(ProfileSection.work), ['Is a nurse']);
+      expect(h.texts(ProfileSection.about), ['Lives in Bergen']);
+    });
+
+    test('a stated fact the model cannot file waits for the user', () async {
+      final h = await Harness.start();
+      h
+        ..gate('stated', 'I am vegan')
+        ..model.answers[Prompt.rewrite] = (_) => '{"section": "nowhere"}';
+      expect(await h.learn('I am vegan'), isEmpty);
+      expect(h.memories.pending.single.text, 'I am vegan');
+      expect(h.memories.pending.single.origin, MemoryOrigin.stated);
+    });
 
     test('memory turned off learns nothing', () async {
       final h = await Harness.start();
@@ -658,7 +701,7 @@ void main() {
       );
       expect(
         await keeper.learn(h.engine.backgroundRun(), asked: 'I am vegan'),
-        isNull,
+        isEmpty,
       );
       expect(h.model.prompts, isEmpty);
       expect(() => keeper.rememberExplicit('I am vegan'), throwsStateError);
@@ -674,13 +717,13 @@ void main() {
         ..rewrite('interests', ['Enjoys fell walking']);
       h.model.answers[Prompt.suggest] = (_) =>
           '{"section": "interests", "text": "Enjoys fell walking"}';
-      expect(await h.learn('Another weekend of fell walking!'), isNull);
+      expect(await h.learn('Another weekend of fell walking!'), isEmpty);
       expect(h.memories.suggested.single.text, 'Enjoys fell walking');
       expect(h.memories.count, 0);
       expect((await h.keeper.forPrompt('hello')).stable, isEmpty);
 
       final update = await h.learn('More fell walking this Sunday');
-      expect(update, isNotNull);
+      expect(update, isNotEmpty);
       expect(h.memories.suggested, isEmpty);
       expect(h.texts(ProfileSection.interests), ['Enjoys fell walking']);
       expect(
@@ -706,11 +749,11 @@ void main() {
         ..rewrite('interests', ['Likes hill walking']);
       h.model.answers[Prompt.suggest] = (_) =>
           jsonEncode({'section': 'interests', 'text': note});
-      expect(await h.learn('Off for a walk'), isNull);
+      expect(await h.learn('Off for a walk'), isEmpty);
       expect(h.memories.suggested.map((s) => s.text), ['Enjoys hiking']);
 
       note = 'Likes hill walking';
-      expect(await h.learn('Off for a walk'), isNotNull);
+      expect(await h.learn('Off for a walk'), isNotEmpty);
       expect(h.memories.suggested, isEmpty);
       expect(h.texts(ProfileSection.interests), ['Likes hill walking']);
     });
@@ -724,6 +767,36 @@ void main() {
       expect(h.texts(ProfileSection.interests), ['Plays chess']);
       expect(h.memories.suggested, isEmpty);
       expect(h.texts(ProfileSection.work), isEmpty);
+    });
+  });
+
+  group('what the user asks to remember', () {
+    test('is stored at once, each fact once, and known in chats before it is '
+        'filed', () async {
+      final h = await Harness.start();
+      await h.memories.add(ProfileSection.about, 'Lives in Oslo');
+      expect(await h.keeper.keep(['Allergic to peanuts', 'lives in  Oslo']), [
+        'lives in  Oslo',
+      ]);
+      expect(await h.keeper.keep(['allergic to peanuts']), [
+        'allergic to peanuts',
+      ]);
+      expect(h.model.prompts, isEmpty);
+      expect((await h.keeper.forPrompt('hi')).stable, [
+        'Lives in Oslo',
+        'Allergic to peanuts',
+      ]);
+      final reloaded = MemoryStore(h.vault);
+      await reloaded.load();
+      expect(reloaded.pending.single.text, 'Allergic to peanuts');
+
+      h.rewrite('about', ['Lives in Oslo', 'Allergic to peanuts']);
+      await h.catchUp();
+      expect(h.memories.pending, isEmpty);
+      expect(
+        h.memories.section(ProfileSection.about).last.origin,
+        MemoryOrigin.asked,
+      );
     });
   });
 
@@ -1104,14 +1177,19 @@ void main() {
       );
       for (final e in exchanges) {
         final message = e['message']! as String;
-        if (e['label'] == 'none') continue;
+        // What the user asks to have remembered is the chat model's call.
+        if (e['label'] == 'none' || e['label'] == 'asked') continue;
         final quote = e['quote']! as String;
         expect(
           MemoryGate.parse(
-            jsonEncode({'keep': e['label'], 'quote': quote}),
+            jsonEncode({
+              'facts': [
+                {'kind': e['label'], 'quote': quote},
+              ],
+            }),
             message,
           ),
-          isNotNull,
+          isNotEmpty,
           reason: message,
         );
       }
@@ -1123,6 +1201,7 @@ void main() {
         final h = await Harness.start();
         final message = e['message']! as String;
         final label = e['label']! as String;
+        if (label == 'asked') continue;
         h
           ..gate(label, (e['quote'] as String?) ?? '')
           ..rewrite('about', ['A fact'])

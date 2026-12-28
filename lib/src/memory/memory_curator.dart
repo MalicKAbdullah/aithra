@@ -51,9 +51,6 @@ enum GateKind {
   /// The user stated a lasting fact about themselves.
   stated,
 
-  /// The user asked Aithra to remember something.
-  asked,
-
   /// The message hints at a lasting fact without saying it.
   implied,
 }
@@ -69,28 +66,27 @@ class GateVerdict {
 /// The first, cheap step after every message: does the user's message,
 /// alone, say anything about the user worth keeping? Most messages do not,
 /// and then nothing else runs. The model never sees the reply, so nothing
-/// the assistant said or saw in an image can become a memory.
+/// the assistant said or saw in an image can become a memory. What the user
+/// asks to have remembered is not its business (see Remember).
 abstract final class MemoryGate {
   static const String _instruction =
       'You decide whether a message a user sent to their assistant says '
-      'something about the user that the assistant should remember in '
-      'future, unrelated chats.\n'
-      'Answer "stated" when the user states a lasting fact about themselves: '
-      'their name, family, where they live, their job or studies, lasting '
-      'interests, how they want answers, or projects that run for weeks.\n'
-      'Answer "asked" when the user asks the assistant to remember '
-      'something.\n'
-      'Answer "implied" when the message strongly suggests such a lasting '
-      'fact without stating it.\n'
-      'Answer "none" for everything else, which is most messages: questions '
-      'and requests, even questions about the user themselves such as what '
-      'they are wearing or what they asked before; one-off tasks; plans for '
-      'today; passing moods; general knowledge; other people; and health, '
-      'money or beliefs unless the user asks to remember them.\n'
-      'For any answer but "none", copy into "quote" the few words of the '
-      'message that carry the fact, exactly as written.\n'
-      'Reply with JSON only: {"keep": "none"} or '
-      '{"keep": "stated|asked|implied", "quote": "..."}';
+      'something about the user that the assistant should know in future, '
+      'unrelated chats.\n'
+      'A fact is "stated" when the user says a lasting thing about '
+      'themselves: their name, family, where they live, their job or studies, '
+      'lasting interests, how they want answers, or projects that run for '
+      'weeks.\n'
+      'A fact is "implied" when the message strongly suggests such a lasting '
+      'thing without saying it.\n'
+      'Most messages hold no such fact: questions and requests, even '
+      'questions about the user themselves such as what they are wearing or '
+      'what they asked before; one-off tasks; plans for today; passing moods; '
+      'general knowledge; other people; and health, money or beliefs.\n'
+      'For each fact copy into "quote" the few words of the message that say '
+      'it, exactly as written.\n'
+      'Reply with JSON only: {"facts": []} or '
+      '{"facts": [{"kind": "stated|implied", "quote": "..."}]}';
 
   static List<EngineTurn> prompt(
     String message, {
@@ -103,23 +99,28 @@ abstract final class MemoryGate {
     ),
   ];
 
-  /// The verdict in [raw], or null for "none" and for anything malformed.
-  /// The quote must appear in [message] word for word: a quote the model
-  /// made up, or took from anywhere else, is not the user's words.
-  static GateVerdict? parse(String raw, String message) {
-    final json = jsonObjectIn(raw);
-    if (json == null) return null;
-    final kind = switch (json['keep']) {
-      'stated' => GateKind.stated,
-      'asked' => GateKind.asked,
-      'implied' => GateKind.implied,
-      _ => null,
-    };
-    final quote = json['quote'];
-    if (kind == null || quote is! String) return null;
-    final q = _squash(quote);
-    if (q.isEmpty || !_squash(message).contains(q)) return null;
-    return GateVerdict(kind, q);
+  /// The facts in [raw]; none when it is malformed. A fact whose quote is
+  /// not in [message] word for word is left out: a quote the model made up,
+  /// or took from anywhere else, is not the user's words.
+  static List<GateVerdict> parse(String raw, String message) {
+    final facts = jsonObjectIn(raw)?['facts'];
+    if (facts is! List) return const [];
+    final said = _squash(message);
+    final out = <String, GateVerdict>{};
+    for (final f in facts) {
+      if (f is! Map) continue;
+      final kind = switch (f['kind']) {
+        'stated' => GateKind.stated,
+        'implied' => GateKind.implied,
+        _ => null,
+      };
+      final quote = f['quote'];
+      if (kind == null || quote is! String) continue;
+      final q = _squash(quote);
+      if (q.isEmpty || !said.contains(q)) continue;
+      out[q] ??= GateVerdict(kind, q);
+    }
+    return [...out.values];
   }
 }
 
@@ -172,11 +173,9 @@ abstract final class ProfileRewriter {
   }
 
   /// The rewrite in [raw] if it passes every guard against [profile]: a
-  /// known section; every line a short single line, none repeated; at most
-  /// one line more than before and no more than the cap (unless the user
-  /// already had more); and at most [MemoryPolicy.maxChanged] existing
-  /// lines changed or dropped, so one message can never rewrite who the
-  /// user is.
+  /// known section; every line a short single line, none repeated; and at
+  /// most [MemoryPolicy.maxChanged] existing lines changed or dropped, so one
+  /// message can never rewrite who the user is.
   static SectionRewrite? parse(String raw, ProfileText profile) {
     final json = jsonObjectIn(raw);
     if (json == null) return null;
@@ -191,7 +190,6 @@ abstract final class ProfileRewriter {
     }
     if (!_distinct(items)) return null;
     final old = profile[section]!;
-    if (items.length > old.length + 1) return null;
     final changed = old.where((t) => !items.contains(t)).length;
     if (changed > MemoryPolicy.maxChanged) return null;
     return SectionRewrite(section, items);

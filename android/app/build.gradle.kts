@@ -21,9 +21,9 @@ if (keystorePropertiesFile.exists()) {
 val appAbi = providers.gradleProperty("aithraAbi").orElse("arm64-v8a").get()
 
 // The engine runtimes, named once: the dependency and the llama.cpp source
-// use them, and the app reports them so a context measured on one runtime
-// version is measured again on another.
-val liteRtLmVersion = "0.20.1"
+// use them, and the app reports them so what was checked on one runtime
+// version is checked again on another.
+val liteRtLmVersion = "0.21.0"
 val llamaCppTag = "b11935"
 
 android {

@@ -135,4 +135,15 @@ class ConversationCacheTest {
         assertTrue(state.closed)
         assertNull(cache.take(listOf(sys(), user("Hi"), model("Hello!")), 0.7f))
     }
+
+    @Test
+    fun onlyExactlyTheProcessedTurnsAreHeld() {
+        val (cache, state) = afterFirstReply()
+        val history = listOf(sys(), user("Hi"), model("Hello!"))
+        assertTrue(cache.holds(history, 0.7f))
+        assertFalse(cache.holds(history + user("More"), 0.7f))
+        assertFalse(cache.holds(history, 0.2f))
+        assertFalse(cache.holds(listOf(ChatTurn("system", "You are Aithra. Notes.", emptyList())) + history.drop(1), 0.7f))
+        assertFalse(state.closed)
+    }
 }

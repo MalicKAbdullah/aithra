@@ -1,9 +1,14 @@
 package dev.abdullah.aithra
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import dev.abdullah.aithra.engine.Embedder
 import dev.abdullah.aithra.engine.EngineCache
 import dev.abdullah.aithra.engine.EngineHost
@@ -37,18 +42,22 @@ class AithraApplication : Application() {
     lateinit var embedder: Embedder
         private set
 
-    /** Activities showing Flutter (the app, the Ask sheet). Main thread. */
-    var surfaces = 0
+    private val main = Handler(Looper.getMainLooper())
 
-    /** The replies the user waits for, and whether Aithra is on screen. Main thread. */
+    /** The work the user waits for, and whether they are with Aithra. Main thread. */
     val replies = Replies(object : Replies.Host {
-        override fun startService() = InferenceService.start(this@AithraApplication)
+        override fun startService(replying: Boolean) = InferenceService.start(this@AithraApplication, replying)
         override fun stopService() = InferenceService.stop(this@AithraApplication)
         override fun postReady(note: Replies.ReadyNote) = ReplyNotifications.post(this@AithraApplication, note)
-        override fun visibilityChanged(visible: Boolean) =
-            Events.send(mapOf("type" to "visibility", "visible" to visible))
+        override fun presenceChanged(present: Boolean) =
+            Events.send(mapOf("type" to "visibility", "visible" to present))
         override fun replyingChanged(replying: Boolean) =
             Events.send(mapOf("type" to "replying", "replying" to replying))
+        override fun freeModels() {
+            Log.i(MEMORY_TAG, "models freed: nobody is with Aithra")
+            engineHost.releaseWhenIdle()
+            embedder.releaseNow()
+        }
     })
 
     /** Aithra activities between onStart and onStop. */
@@ -72,7 +81,12 @@ class AithraApplication : Application() {
 
         override fun onActivityStopped(activity: Activity) {
             // A configuration change stops one instance and starts the next.
-            if (--started == 0 && !activity.isChangingConfigurations) replies.hidden()
+            if (--started > 0 || activity.isChangingConfigurations) return
+            // A picker opens in the task of the activity that asked for it,
+            // so that task stays visible until the user leaves the picker.
+            pickerTask = activity.taskId
+            replies.hidden(forPicker = (activity as? MainActivity)?.picking == true && taskVisible(activity.taskId))
+            if (replies.behindPicker) main.postDelayed(watchPicker, WATCH_MS)
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -81,6 +95,34 @@ class AithraApplication : Application() {
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
         override fun onActivityDestroyed(activity: Activity) = Unit
     }
+
+    private var pickerTask = 0
+
+    /**
+     * Android tells an app nothing when a picker over it is left for the
+     * home screen, but answers at any time whether a task is visible.
+     */
+    private val watchPicker = object : Runnable {
+        override fun run() {
+            checkPicker()
+            if (replies.behindPicker) main.postDelayed(this, WATCH_MS)
+        }
+    }
+
+    private fun checkPicker() {
+        if (replies.behindPicker && !taskVisible(pickerTask)) {
+            main.removeCallbacks(watchPicker)
+            replies.leftPicker()
+        }
+    }
+
+    /**
+     * Whether the user sees [task]. Android 12 cannot say, so there a
+     * covered Aithra counts as left.
+     */
+    private fun taskVisible(task: Int): Boolean =
+        Build.VERSION.SDK_INT >= 32 &&
+            getSystemService(ActivityManager::class.java).appTasks.any { it.taskInfo.taskId == task && it.taskInfo.isVisible }
 
     /**
      * The app and the Ask sheet run in engines of one group: a second
@@ -93,19 +135,10 @@ class AithraApplication : Application() {
         if (cache.get(ENGINE_GROUP) == null) cache.put(ENGINE_GROUP, FlutterEngineGroup(this))
     }
 
-    /**
-     * Frees the models once the last Flutter activity has finished for
-     * good: nothing will use them again in this process, and a reopened
-     * app loads them afresh. A generation already queued finishes first.
-     */
-    fun releaseIfNoSurface() {
-        if (surfaces > 0) return
-        engineHost.releaseWhenIdle()
-        embedder.releaseNow()
-    }
-
     companion object {
         const val ENGINE_GROUP = "aithra"
+        private const val WATCH_MS = 1_000L
+        private const val MEMORY_TAG = "aithra.memory"
     }
 
     override fun onCreate() {
@@ -126,13 +159,19 @@ class AithraApplication : Application() {
         }
     }
 
-    /** Frees the model's memory when Android asks; Dart reloads it on next use. */
+    /**
+     * The models are gone when nobody is with Aithra (see [Replies]), so
+     * what is left to give back is one held behind a picker or for a reply
+     * being written, and only when the phone is short of memory: Android
+     * would end the process next. The chats are stored as they are written.
+     */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        Log.i(MEMORY_TAG, "trim level=$level low=${memory.lowMemory} availMb=${memory.availMem / 1_048_576}")
+        checkPicker()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && memory.lowMemory) {
             engineHost.release()
-            // A model held for the composer would otherwise stay loaded
-            // while the app is in the background.
             embedder.releaseNow()
         }
     }

@@ -18,8 +18,10 @@ class MainActivity : FlutterFragmentActivity() {
 
     private val channels = NativeChannels(this)
 
+    /** Whether a picker, the camera or a permission question the user was sent to is open. */
+    val picking get() = channels.picking
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        app.surfaces++
         // A screen restored after Android killed the process looks the
         // engine group up while super.onCreate restores its Flutter
         // fragment, so the group has to exist before that.
@@ -61,13 +63,6 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         channels.destroy()
-        app.surfaces--
-        // Swiped from recents (or otherwise finished): the Flutter engine,
-        // and with it the timer that frees the model after a while in the
-        // background, ends with this activity, while the process can live
-        // on with the model loaded, under a lingering foreground service or
-        // on an Android that keeps it cached.
-        if (isFinishing && !isChangingConfigurations) app.releaseIfNoSurface()
         super.onDestroy()
     }
 }

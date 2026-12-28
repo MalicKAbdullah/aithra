@@ -17,6 +17,7 @@ import 'package:aithra/src/memory/memory_keeper.dart';
 import 'package:aithra/src/memory/memory_store.dart';
 import 'package:aithra/src/memory/profile.dart';
 import 'package:aithra/src/memory/recall_index.dart';
+import 'package:aithra/src/memory/remember.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/platform/native.dart';
@@ -166,6 +167,13 @@ class FakeNative extends NativeBridge with FakeReplies {
   }
 
   @override
+  Future<void> dbSetStats(int id, String stats) async {
+    for (final m in messages.values.expand((l) => l)) {
+      if (m['id'] == id) m['stats'] = stats;
+    }
+  }
+
+  @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {
     for (final list in messages.values) {
       for (final m in list) {
@@ -230,6 +238,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) async => {
     'contextSize': loadedContext,
     'loadMs': 1.0,
@@ -237,6 +246,19 @@ class FakeNative extends NativeBridge with FakeReplies {
     'peakOwnedMb': 1.0,
     'cacheWrittenMb': 0.0,
   };
+
+  /// What the engine was given ahead of a reply.
+  final List<List<EngineTurn>> prepared = [];
+
+  @override
+  Future<void> prepare({
+    required List<EngineTurn> turns,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required String? tools,
+    required bool reuse,
+  }) async => prepared.add(turns);
 
   @override
   Future<Map<String, Object?>> generate({
@@ -248,6 +270,7 @@ class FakeNative extends NativeBridge with FakeReplies {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -670,6 +693,51 @@ void main() {
       expect(h.sessions.replying(aId), isFalse);
     });
 
+    test('a blank reply is asked for once more, and a second one is an error '
+        'and not silence', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      unawaited(a.send('Hello', const []));
+      await h.settle();
+      h.native.finish('');
+      await h.settle();
+      expect(a.error, isNull);
+      h.native.finish('Hi there.');
+      await h.settle();
+      expect(a.error, isNull);
+      expect(a.messages.first.content, 'Hi there.');
+
+      unawaited(a.send('And now?', const []));
+      await h.settle();
+      h.native.finish(' ');
+      await h.settle();
+      h.native.finish('');
+      await h.settle();
+      expect(h.native.replies, isEmpty);
+      expect(a.busy, isFalse);
+      expect(a.error, contains('Try again'));
+    });
+
+    test('a chat outlasts the screen that shows it, which fades out after '
+        'another is opened', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current..show();
+      unawaited(a.send('Explain tides', const []));
+      await h.settle();
+      h.native.finish('The moon pulls the sea.');
+      await h.settle();
+
+      h.sessions.startNew();
+      await h.settle();
+      void listener() {}
+      a
+        ..addListener(listener)
+        ..removeListener(listener)
+        ..hide();
+      await h.settle();
+      expect(() => a.addListener(listener), throwsFlutterError);
+    });
+
     test('coming back to a chat that is still replying shows the same '
         'session, still streaming', () async {
       final h = await Harness.start();
@@ -775,10 +843,11 @@ void main() {
   });
 
   group('profile memory', () {
-    const stated = '{"keep": "stated", "quote": "I just moved to Bergen"}';
+    const stated =
+        '{"facts": [{"kind": "stated", "quote": "I just moved to Bergen"}]}';
 
     bool isGate(List<EngineTurn> t) =>
-        t.first.text.contains('should remember in future');
+        t.first.text.contains('should know in future');
     bool isRewrite(List<EngineTurn> t) =>
         t.first.text.contains('You keep a short profile');
 
@@ -799,13 +868,13 @@ void main() {
         'Lives in Bergen',
       ]);
       final update = a.memoryUpdates[a.messages.first.seq]!;
-      expect(await h.memories.undo(update), isTrue);
+      expect(await h.memories.undo(update.single), isTrue);
       expect(h.memories.count, 0);
     });
 
     test('the gate reads only the user\'s message, never the reply', () async {
       final h = await Harness.start();
-      h.native.backgroundReply = (_) => '{"keep": "none"}';
+      h.native.backgroundReply = (_) => '{"facts": []}';
       unawaited(h.sessions.current.send('What watch am I wearing?', const []));
       await h.settle();
       h.native.finish('It looks like a Casio F-91W.');
@@ -881,6 +950,62 @@ void main() {
       );
       expect(h.native.keptContext, [true, true]);
     });
+
+    test('a chat of 70 messages goes on by itself: older ones become notes, '
+        'and the engine holds what the next message follows', () async {
+      final h = await Harness.start(loadedContext: 4096);
+      h.native.backgroundReply = (turns) => RegExp(
+        r'code\d+',
+      ).allMatches(turns.last.text).map((m) => m[0]).join(' ');
+      final a = h.sessions.current;
+      String filler(int i) => 'word$i ' * 45;
+      for (var i = 0; i < 35; i++) {
+        final sent = a.send('Note code$i. ${filler(i)}', const []);
+        await h.settle();
+        expect(a.error, isNull, reason: 'message ${2 * i}');
+        final turns = h.native.replies.single.$2;
+        // Everything said so far is there, in notes or word for word.
+        final prompt = turns.map((t) => t.text).join(' ').split(RegExp(r'\W+'));
+        for (var c = 0; c <= i; c++) {
+          expect(prompt, contains('code$c'), reason: 'message ${2 * i}');
+        }
+        // The question follows exactly what the engine was given ahead.
+        if (i > 0) {
+          expect(
+            [for (final t in turns.take(turns.length - 1)) t.text],
+            [for (final t in h.native.prepared.last) t.text],
+          );
+        }
+        h.native.finish('Noted. ${filler(i)}');
+        await sent;
+        await h.settle();
+      }
+      final info = await h.info(a.conversation!.id);
+      expect(info.summarizedUpto, greaterThan(0));
+      expect(h.contents(a.conversation!.id), hasLength(70));
+    });
+  });
+
+  test('a call made while acting is off says so and offers to turn it '
+      'on', () async {
+    final h = await Harness.start();
+    final a = h.sessions.current;
+    final sent = a.send('Set an alarm for 7:15', const []);
+    await h.settle();
+    h.native.finish(
+      '',
+      toolCalls: const [
+        {
+          'name': 'use_phone',
+          'arguments': {'part': 'alarm', 'request': 'Set an alarm for 7:15'},
+        },
+      ],
+    );
+    await sent;
+    await h.settle();
+    expect(a.error, 'Acting on your phone is turned off.');
+    expect(a.errorAction, ErrorAction.actOnPhone);
+    expect(h.contents(a.conversation!.id), ['Set an alarm for 7:15']);
   });
 
   group('photos', () {
@@ -1032,6 +1157,145 @@ void main() {
     });
   });
 
+  test('replies of this version bring no warning, and what was done is told '
+      'once acting is off', () async {
+    final h = await Harness.start(tools: true, loadedContext: 32000);
+    final a = h.sessions.current;
+    h.native.written = [
+      {
+        'name': 'calculate',
+        'arguments': {'expression': '6*7'},
+      },
+    ];
+    final doing = <String>{};
+    a.addListener(() => doing.add(a.doing ?? ''));
+    unawaited(a.send('What is 6 times 7?', const []));
+    await h.settle();
+    h.native.finish(
+      '',
+      toolCalls: const [
+        {
+          'name': phoneToolName,
+          'arguments': {'part': 'calculator', 'request': '6 times 7'},
+        },
+      ],
+    );
+    await h.settle();
+    // While the call was written, the screen could say what for.
+    expect(doing, {'', '6 times 7'});
+    expect(a.doing, isNull);
+    h.native.finish('It is 42.');
+    await h.settle();
+
+    Future<List<EngineTurn>> ask(String text) async {
+      unawaited(a.send(text, const []));
+      await h.settle();
+      return h.native.replies.single.$2;
+    }
+
+    await ask('Thanks');
+    h.native.finish("You're welcome.");
+    await h.settle();
+    var turns = await ask('And 6 times 8?');
+    expect(turns.last.context, isNot(contains(PhoneOffer.reminder(const []))));
+    h.native.finish('48.');
+    await h.settle();
+
+    h.settings.update((x) => x.actionsEnabled = false);
+    turns = await ask('Set an alarm for 9');
+    expect(turns.last.context, isEmpty);
+    expect(turns.first.text, contains(PhoneOffer.offNote));
+    expect(turns.first.text, contains('42'));
+    expect(
+      [for (final t in turns.skip(1)) t.text],
+      [
+        'Thanks',
+        "You're welcome.",
+        'And 6 times 8?',
+        '48.',
+        'Set an alarm for 9',
+      ],
+    );
+  });
+
+  group('a chat stored by a version that did not say whether it can act', () {
+    Future<Harness> opened(String verdict, {String? stats}) async {
+      final h = await Harness.start(tools: true, loadedContext: 32000);
+      h.native.backgroundReply = (_) => verdict;
+      await h.native.dbCreateConversation('old', 'Old chat', 1);
+      for (final (role, text) in [
+        ('user', 'Set an alarm for 6:45'),
+        ('model', 'Alarm set for 6:45.'),
+      ]) {
+        await h.native.dbAddMessage(
+          convId: 'old',
+          role: role,
+          content: text,
+          images: const [],
+          stats: role == 'model' ? stats : null,
+          now: 1,
+        );
+      }
+      h.settings.update((x) => x.actionsEnabled = false);
+      h.sessions.open(await h.info('old'));
+      await h.sessions.current.loadMore();
+      return h;
+    }
+
+    Future<String> noteOn(Harness h) async {
+      unawaited(h.sessions.current.send('Set an alarm for 8', const []));
+      await h.settle();
+      return h.native.replies.single.$2.last.context;
+    }
+
+    for (final (claims, matcher) in [
+      (true, contains(PhoneOffer.offReminder(const []))),
+      (false, isEmpty),
+    ]) {
+      test('is warned only where the model finds a claim: $claims', () async {
+        final h = await opened('{"did": $claims}');
+        await h.assistant.prepare();
+        await h.settle();
+        expect(h.native.background, isEmpty, reason: 'only read so far');
+        h.sessions.current.onWriting();
+        await h.settle();
+        final judged = h.native.background.length;
+        expect(judged, 1);
+        expect(h.native.messages['old']!.last['stats'], contains('$claims'));
+        expect(await noteOn(h), matcher);
+        expect(h.native.background, hasLength(judged));
+      });
+    }
+
+    test('is judged once the model is ready, if a message was begun '
+        'before', () async {
+      final h = await opened('{"did": false}');
+      h.sessions.current.onWriting();
+      await h.settle();
+      expect(h.native.background, isEmpty);
+      await h.assistant.prepare();
+      await h.settle();
+      expect(h.native.background, hasLength(1));
+    });
+
+    test('keeps its lack of a verdict when its reply is continued', () async {
+      final h = await opened('{"did": false}', stats: '{"contextFull": true}');
+      final a = h.sessions.current;
+      unawaited(a.continueReply());
+      await h.settle();
+      h.native.backgroundGate = Completer();
+      h.native.finish(' It rings once.', decodeTokens: 4);
+      await h.settle();
+      expect(a.messages.first.stats!.claimsAction, isNull);
+    });
+
+    test('is warned until the model has judged it', () async {
+      final h = await opened('{"did": false}');
+      h.native.backgroundGate = Completer();
+      expect(await noteOn(h), contains(PhoneOffer.offReminder(const [])));
+    });
+  });
+
   test('a model that hands over again what it was told the outcome of is '
       'not run again', () async {
     final h = await Harness.start(tools: true, loadedContext: 32000);
@@ -1129,6 +1393,51 @@ void main() {
     await tester.runAsync(() async {
       h.native.finish('Hi.');
       await h.settle();
+    });
+  });
+
+  group('asked to remember', () {
+    const call = {
+      'name': 'remember',
+      'arguments': {
+        'facts': ['Is learning Spanish', 'Sister Sara visits every 2nd Friday'],
+      },
+    };
+
+    test('the facts are stored before the reply that confirms them, with '
+        'acting off', () async {
+      final h = await Harness.start();
+      final a = h.sessions.current;
+      final sent = a.send('Remember my Spanish and my sister', const []);
+      await h.settle();
+      expect(h.native.declaredTools.last, contains('"remember"'));
+      expect(h.native.declaredTools.last, isNot(contains(phoneToolName)));
+      h.native.finish('', toolCalls: const [call]);
+      await h.settle();
+      expect(h.memories.pending.map((p) => p.text), [
+        'Is learning Spanish',
+        'Sister Sara visits every 2nd Friday',
+      ]);
+      final told = h.native.replies.single.$2;
+      expect(told.map((t) => t.role), ['system', 'user', 'model', 'tool']);
+      expect('${told.last.toolResults}', contains('Kept'));
+      h.native.finish('I will remember both.');
+      await sent;
+      expect(a.error, isNull);
+      expect(a.actions.values.single.single.outcome!.headline, 'Remembered');
+    });
+
+    test('a chat that skips memory does not offer it', () async {
+      final h = await Harness.start();
+      h.settings.update((x) => x.memoryEnabled = false);
+      final a = h.sessions.current;
+      unawaited(a.send('Remember my Spanish', const []));
+      await h.settle();
+      expect(h.native.declaredTools.last, isNull);
+      expect(
+        h.native.replies.single.$2.first.text,
+        isNot(contains(Remember.note)),
+      );
     });
   });
 
@@ -1391,6 +1700,7 @@ void main() {
         'Write a long story',
         'Once upon a time, the end.',
       ]);
+      expect(a.messages.first.stats!.claimsAction, isFalse);
       expect(a.messages.first.content, 'Once upon a time, the end.');
       expect(a.canContinue(a.messages.first), isFalse);
     });
@@ -1477,70 +1787,56 @@ void main() {
         '{"type":"bar","labels":["A","B"],"series":[{"data":["1,200","45%"]}]}';
     const good =
         '{"type":"bar","labels":["A","B"],"series":[{"data":[1200,45]}]}';
-    bool isRepair(List<EngineTurn> t) =>
-        t.first.text.contains('could not be drawn');
 
-    test('the model fixes a chart that cannot be drawn and the stored '
-        'reply is updated', () async {
+    /// What is on screen and stored after the reply wrote [written] and the
+    /// model answered each request to fix a chart with the next of [fixes].
+    Future<(Harness, List<String>)> chart(
+      String written,
+      List<String> fixes,
+    ) async {
       final h = await Harness.start();
-      h.native.backgroundReply = (turns) =>
-          isRepair(turns) ? good : '{"title": "Sales"}';
       final a = h.sessions.current;
+      final asked = <String>[];
+      final left = [...fixes];
+      h.native.backgroundReply = (turns) {
+        if (!turns.first.text.contains('could not be drawn')) {
+          return '{"title": "Sales"}';
+        }
+        // The reply is still being written while a chart is fixed.
+        expect(a.phase, ReplyPhase.streaming);
+        expect(h.contents(a.conversation!.id), ['Chart sales']);
+        asked.add(turns.single.text);
+        return left.removeAt(0);
+      };
       unawaited(a.send('Chart sales', const []));
       await h.settle();
-      h.native.finish('Here:\n```chart\n$bad\n```');
+      h.native.finish(written);
       await h.settle();
-      final request = h.native.background.where(isRepair).single;
-      expect(request.single.text, contains(bad));
-      expect(request.single.text, contains('not a number'));
-      final convId = a.conversation!.id;
-      expect(h.contents(convId).last, 'Here:\n```chart\n$good\n```');
-      expect(a.messages.first.content, h.contents(convId).last);
+      expect(left, isEmpty);
+      expect(a.busy, isFalse);
+      return (h, asked);
+    }
+
+    test('a chart that cannot be drawn is written again before the reply '
+        'ends, told why', () async {
+      final (h, asked) = await chart('Here:\n```chart\n$bad\n```', [good]);
+      expect(asked.single, contains(bad));
+      expect(asked.single, contains('not a number'));
+      final id = h.sessions.current.conversation!.id;
+      expect(h.contents(id).last, 'Here:\n```chart\n$good\n```');
     });
 
-    test(
-      'a repair that still cannot be drawn leaves the reply as written',
-      () async {
-        final h = await Harness.start();
-        h.native.backgroundReply = (turns) =>
-            isRepair(turns) ? bad : '{"title": "Sales"}';
-        final a = h.sessions.current;
-        unawaited(a.send('Chart sales', const []));
-        await h.settle();
-        final reply = 'Here:\n```chart\n$bad\n```';
-        h.native.finish(reply);
-        await h.settle();
-        expect(h.native.background.where(isRepair), hasLength(1));
-        expect(h.contents(a.conversation!.id).last, reply);
-      },
-    );
+    test('a second wrong answer is corrected too; one given before ends '
+        'it', () async {
+      const worse = '{"type":"donut"}';
+      final (h, asked) = await chart('```chart\n$bad\n```', [worse, good]);
+      expect(asked.last, contains(worse));
+      final id = h.sessions.current.conversation!.id;
+      expect(h.contents(id).last, '```chart\n$good\n```');
 
-    test('a repair that finishes while the next reply is running leaves '
-        'the message alone', () async {
-      final h = await Harness.start();
-      h.native.backgroundReply = (turns) =>
-          isRepair(turns) ? good : '{"title": "Sales"}';
-      h.native.backgroundGate = Completer<void>();
-      final a = h.sessions.current;
-      unawaited(a.send('Chart sales', const []));
-      await h.settle();
-      final reply = 'Here:\n```chart\n$bad\n```';
-      h.native.finish(reply);
-      await h.settle();
-      expect(h.native.background.where(isRepair), hasLength(1));
-      // The user writes again while the repair is still being generated.
-      unawaited(a.send('Thanks', const []));
-      await h.settle();
-      expect(a.busy, isTrue);
-      h.native.backgroundGate!.complete();
-      await h.settle();
-      expect(a.busy, isTrue);
-      final convId = a.conversation!.id;
-      expect(h.contents(convId), contains(reply));
-      expect(a.messages.any((m) => m.content.contains(good)), isFalse);
-      h.native.finish('You are welcome.');
-      await h.settle();
-      expect(h.contents(convId), contains(reply));
+      final (h2, _) = await chart('```chart\n$bad\n```', [worse, bad]);
+      final id2 = h2.sessions.current.conversation!.id;
+      expect(h2.contents(id2).last, '```chart\n$bad\n```');
     });
 
     test('a reply with drawable charts asks nothing', () async {
@@ -1550,7 +1846,12 @@ void main() {
       await h.settle();
       h.native.finish('```chart\n$good\n```');
       await h.settle();
-      expect(h.native.background.where(isRepair), isEmpty);
+      expect(
+        h.native.background.where(
+          (t) => t.first.text.contains('could not be drawn'),
+        ),
+        isEmpty,
+      );
     });
   });
 

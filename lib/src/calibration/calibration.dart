@@ -297,7 +297,9 @@ class CalibrationRunner {
     try {
       // Unload first so every backend's load time is measured cold.
       await _engine.release();
-      load = await _engine.ensureLoaded(spec, path, backend);
+      // With everything a chat can need: a backend whose photo part cannot
+      // load would fail at the first photo.
+      load = await _engine.ensureLoaded(spec, path, backend, photos: true);
       final answers = <String>[];
       for (final probe in probes) {
         final g = start(

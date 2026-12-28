@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../engine/run_metrics.dart';
 import '../assistant.dart';
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
@@ -72,6 +74,7 @@ class VoiceNoteRunner extends ChangeNotifier {
     running = true;
     output.value = '';
     notifyListeners();
+    final hold = _assistant.engine.holdReply(onStop: () => unawaited(stop()));
     try {
       final prepared = await _assistant.prepare();
       if (prepared == null) {
@@ -107,6 +110,8 @@ class VoiceNoteRunner extends ChangeNotifier {
     } catch (e) {
       if (run != _run) return;
       error = e is PlatformException ? (e.message ?? e.code) : '$e';
+    } finally {
+      hold.end();
     }
     running = false;
     _generation = null;
@@ -157,7 +162,7 @@ Future<ConversationInfo> saveNoteAsChat({
       role: 'model',
       content: result.trim(),
       images: const [],
-      stats: null,
+      stats: jsonEncode(RunMetrics.unmeasured.toJson()),
       now: now + 1,
     );
   }

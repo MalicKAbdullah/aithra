@@ -150,6 +150,14 @@ class MemoryStore extends ChangeNotifier {
     });
   }
 
+  /// Whether a profile line or something waiting to be filed already reads
+  /// [text], ignoring case and spacing.
+  bool holds(String text) {
+    final t = _norm(text);
+    return items.any((i) => _norm(i.text) == t) ||
+        _pending.any((p) => _norm(p.text) == t);
+  }
+
   /// Whether a profile line or suggestion already reads [text], ignoring
   /// case and spacing.
   bool knows(String text) {
@@ -369,8 +377,8 @@ class MemoryStore extends ChangeNotifier {
   /// Takes a suggestion out because the model is filing it for good.
   Future<void> promote(String suggestionId) => dismissSuggestion(suggestionId);
 
-  Future<void> queue(PendingMemory memory) {
-    _pending = [..._pending, memory];
+  Future<void> queue(List<PendingMemory> memories) {
+    _pending = [..._pending, ...memories];
     return _save();
   }
 
@@ -382,7 +390,12 @@ class MemoryStore extends ChangeNotifier {
     _pending = [
       for (final p in _pending)
         p.id == id
-            ? PendingMemory(id: p.id, text: p.text, failures: p.failures + 1)
+            ? PendingMemory(
+                id: p.id,
+                text: p.text,
+                failures: p.failures + 1,
+                origin: p.origin,
+              )
             : p,
     ];
     return _save();

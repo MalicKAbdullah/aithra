@@ -120,6 +120,17 @@ class FakePhone {
   };
   int _nextEvent = 101;
 
+  /// When the clock app says the next alarm rings; null for none.
+  int? nextAlarm;
+
+  /// Leaves the one alarm Aithra set for 6:45 tomorrow.
+  void keepOneAlarm() {
+    _ledger['alarm'] = [
+      {'id': 'a9', 'time': '06:45', 'rings': '2026-12-09'},
+    ];
+    nextAlarm = at(12, 9, 6, 45);
+  }
+
   final Map<String, List<Map<String, Object?>>> _ledger = {
     'alarm': [
       {
@@ -273,6 +284,8 @@ class FakePhone {
                   },
                 },
               );
+      case 'clock.next':
+        return _reply(true, 'Read.', data: {'at': nextAlarm});
       case 'ledger.list':
         final items = _ledger[args['kind']] ?? const [];
         return _reply(true, jsonEncode(items), data: {'items': items});

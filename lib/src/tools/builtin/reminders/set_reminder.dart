@@ -20,7 +20,10 @@ class SetReminder extends Tool {
   String? get permission => postNotifications;
   @override
   Map<String, Object?> get inputSchema => objectSchema(
-    {'text': stringProp('What to remind of.'), ...reminderTimeProps},
+    {
+      ...reminderTimeProps,
+      'text': stringProp('What to remind of, such as "water the plants".'),
+    },
     required: ['text'],
   );
 

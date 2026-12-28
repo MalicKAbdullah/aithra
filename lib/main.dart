@@ -182,6 +182,8 @@ Future<Services> start(NativeBridge native) async {
 
 Future<void> _afterFirstFrame(Services s) async {
   s.inbox.start();
+  // A change of model the user agreed to goes on where it was.
+  s.modelSwitch;
   unawaited(s.updates.checkOnOpen());
   await Future.wait([
     s.models.refresh(),

@@ -8,6 +8,7 @@ import '../../chat/chat_models.dart';
 import '../../chat/chat_session.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
+import 'chart_view.dart';
 import 'markdown_view.dart';
 
 /// Decrypted image thumbnails, kept for the session so scrolling back does
@@ -405,14 +406,21 @@ class _ModelTurnState extends State<ModelTurn>
     final m = widget.message;
     final Widget body;
     if (m != null) {
-      body = MarkdownView(m.content);
+      body = LiveReply(live: false, child: MarkdownView(m.content));
     } else if (widget.session.phase == ReplyPhase.queued) {
       body = const _Queued();
     } else {
       final text = widget.session.streaming.value;
-      body = text.isEmpty
-          ? const TypingDots()
-          : MarkdownView(text, caret: _breathing);
+      final written = text.isEmpty
+          ? null
+          : LiveReply(live: true, child: MarkdownView(text, caret: _breathing));
+      body = switch (widget.session.doing) {
+        final doing? => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [?written, DoingLine(doing)],
+        ),
+        null => written ?? const TypingDots(),
+      };
     }
     return RepaintBoundary(
       child: m == null
@@ -483,6 +491,31 @@ class _Queued extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What Aithra is preparing to do on the phone, until its card is there.
+class DoingLine extends StatelessWidget {
+  const DoingLine(this.what, {super.key});
+
+  final String what;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      const TypingDots(),
+      const SizedBox(width: AppSpacing.sm),
+      Flexible(
+        child: Text(
+          what,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: AithraType.bodySmall.copyWith(
+            color: SuiteColors.of(context).textTertiary,
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 class TypingDots extends StatefulWidget {

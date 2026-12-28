@@ -23,7 +23,9 @@ class SetTimer extends Tool {
   @override
   Map<String, Object?> get inputSchema => objectSchema({
     'duration': durationProp('How long.'),
-    'label': stringProp('What it is for, if they said.'),
+    'label': stringProp(
+      'What it is for, like pasta, if they said; never the time.',
+    ),
   });
 
   @override
@@ -35,7 +37,10 @@ class SetTimer extends Tool {
   @override
   Future<Resolution> resolve(ToolEnv env, Map<String, Object?> args) async {
     if (args['duration'] == null) {
-      return const Unresolved('No length was given. Ask how long.');
+      return const Unresolved(
+        'No length was given. Ask how long.',
+        card: 'For how long?',
+      );
     }
     return lengthOf(args['duration']).inSeconds > maxTimerSeconds
         ? const Unresolved(

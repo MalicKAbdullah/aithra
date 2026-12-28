@@ -11,10 +11,15 @@ import 'package:flutter/services.dart';
 import '../../chat/chart_spec.dart';
 import '../../chat/highlight.dart';
 import '../../chat/markdown.dart';
+import '../../chat/visual_spec.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
 import 'chart_view.dart';
 import 'math_view.dart';
+import 'list_rail.dart';
+import 'numbered_chip.dart';
+import 'visual_card.dart';
+import 'visual_view.dart';
 
 /// Least-recently-used memo of [compute] results, so long chats reuse the
 /// work for what is on screen without holding every message ever shown.
@@ -98,7 +103,7 @@ class _MarkdownViewState extends State<MarkdownView> {
 /// rebuilds only the block still growing: a widget that is the same object
 /// as last frame is skipped by Flutter.
 class _FinishedBlocks {
-  final List<(MdBlock, Widget)> _built = [];
+  final List<(MdBlock, ListPlace?, Widget)> _built = [];
   TextStyle? _base;
   SuiteColors? _colors;
 
@@ -106,6 +111,7 @@ class _FinishedBlocks {
   Widget at(
     int i,
     MdBlock block,
+    ListPlace? place,
     TextStyle base,
     SuiteColors colors,
     Widget Function() build,
@@ -115,12 +121,14 @@ class _FinishedBlocks {
       _base = base;
       _colors = colors;
     }
-    if (i < _built.length && identical(_built[i].$1, block)) {
-      return _built[i].$2;
+    if (i < _built.length &&
+        identical(_built[i].$1, block) &&
+        _built[i].$2 == place) {
+      return _built[i].$3;
     }
     _built.length = min(_built.length, i);
     final widget = build();
-    if (i == _built.length) _built.add((block, widget));
+    if (i == _built.length) _built.add((block, place, widget));
     return widget;
   }
 }
@@ -150,10 +158,33 @@ class _BlockColumn extends StatelessWidget {
     final caret = this.caret;
     final trailingCaret =
         caret != null && (blocks.isEmpty || !_inlineBlock(blocks.last));
-    Widget built(int i) => Padding(
+    final step = chipSize(MediaQuery.textScalerOf(context)) + AppSpacing.smd;
+    ListPlace? placeOf(int i) =>
+        blocks[i] is MdListItem ? ListPlace.of(blocks, i, step: step) : null;
+    Widget built(int i, ListPlace? place) => Padding(
       padding: EdgeInsets.only(top: _gapBefore(blocks, i)),
-      child: _block(context, blocks[i], i == blocks.length - 1 ? caret : null),
+      child: _block(
+        context,
+        blocks[i],
+        i == blocks.length - 1 ? caret : null,
+        place,
+        i == blocks.length - 1 ? 0 : _gapBefore(blocks, i + 1),
+      ),
     );
+    // A rail leads to a later block, so a finished item is built again when
+    // that changes where it stands.
+    Widget kept(_FinishedBlocks finished, int i) {
+      final place = placeOf(i);
+      return finished.at(
+        i,
+        blocks[i],
+        place,
+        base,
+        colors,
+        () => built(i, place),
+      );
+    }
+
     final finished = this.finished;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,9 +192,9 @@ class _BlockColumn extends StatelessWidget {
         for (var i = 0; i < blocks.length; i++)
           // The last block carries the caret, so it is built each frame.
           if (finished != null && i < finalCount && i < blocks.length - 1)
-            finished.at(i, blocks[i], base, colors, () => built(i))
+            kept(finished, i)
           else
-            built(i),
+            built(i, placeOf(i)),
         if (trailingCaret)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -184,11 +215,90 @@ class _BlockColumn extends StatelessWidget {
     final prev = blocks[i - 1];
     if (b is MdHeading) return AppSpacing.md + 2;
     if (prev is MdHeading) return AppSpacing.xs + 2;
-    if (b is MdListItem && prev is MdListItem) return AppSpacing.xs;
+    if (b is MdListItem && prev is MdListItem) {
+      return ListPlace.isNumbered(b) ? AppSpacing.md : AppSpacing.xs;
+    }
     return AppSpacing.sm + 2;
   }
 
-  Widget _block(BuildContext context, MdBlock b, Animation<double>? caret) {
+  /// A numbered item has its number in a chip, joined to the next by a
+  /// rail; other items keep a bullet or a box.
+  Widget _listItem(
+    BuildContext context,
+    MdListItem item,
+    Animation<double>? caret,
+    ListPlace place,
+    double gapBelow,
+  ) {
+    final c = colors;
+    final MdListItem(:text, :marker, :checked) = item;
+    final numbered = ListPlace.isNumbered(item);
+    final scaler = MediaQuery.textScalerOf(context);
+    final chip = chipSize(scaler);
+    final line = scaler.scale(base.fontSize!) * base.height!;
+    final words = _InlineText(
+      text,
+      base: checked == true ? base.copyWith(color: c.textSecondary) : base,
+      colors: c,
+      caret: caret,
+    );
+    final row = Padding(
+      padding: EdgeInsetsDirectional.only(start: place.start),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (numbered) ...[
+            NumberChip(marker.substring(0, marker.length - 1), chip),
+            const SizedBox(width: AppSpacing.smd),
+          ] else
+            SizedBox(
+              width: checked != null ? 24 : 16,
+              child: checked != null
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        checked
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        size: 17,
+                        color: checked ? c.accent : c.textTertiary,
+                        semanticLabel: checked ? 'Done' : 'Not done',
+                      ),
+                    )
+                  : Text(marker, style: base.copyWith(color: c.textTertiary)),
+            ),
+          Expanded(
+            child: numbered
+                // The first line sits level with the middle of the chip.
+                ? Padding(
+                    padding: EdgeInsets.only(top: max(0, (chip - line) / 2)),
+                    child: words,
+                  )
+                : words,
+          ),
+        ],
+      ),
+    );
+    if (!place.runsOn && place.through.isEmpty) return row;
+    return CustomPaint(
+      painter: RailPainter(
+        place: place,
+        chip: chip,
+        gap: gapBelow,
+        colour: VisualColors.of(context).hair,
+        direction: Directionality.of(context),
+      ),
+      child: row,
+    );
+  }
+
+  Widget _block(
+    BuildContext context,
+    MdBlock b,
+    Animation<double>? caret,
+    ListPlace? place,
+    double gapBelow,
+  ) {
     final c = colors;
     return switch (b) {
       MdHeading(:final level, :final text) => _InlineText(
@@ -207,47 +317,13 @@ class _BlockColumn extends StatelessWidget {
         colors: c,
         caret: caret,
       ),
-      MdListItem(:final text, :final marker, :final indent, :final checked) =>
-        Padding(
-          padding: EdgeInsets.only(left: indent * 14.0),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: checked != null ? 24 : (marker == '•' ? 16 : 22),
-                child: checked != null
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Icon(
-                          checked
-                              ? Icons.check_box_rounded
-                              : Icons.check_box_outline_blank_rounded,
-                          size: 17,
-                          color: checked ? c.accent : c.textTertiary,
-                          semanticLabel: checked ? 'Done' : 'Not done',
-                        ),
-                      )
-                    : Text(
-                        marker,
-                        style: base.copyWith(
-                          color: c.textTertiary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-              ),
-              Expanded(
-                child: _InlineText(
-                  text,
-                  base: checked == true
-                      ? base.copyWith(color: c.textSecondary)
-                      : base,
-                  colors: c,
-                  caret: caret,
-                ),
-              ),
-            ],
-          ),
-        ),
+      final MdListItem item => _listItem(
+        context,
+        item,
+        caret,
+        place!,
+        gapBelow,
+      ),
       MdQuote(:final blocks) => Container(
         padding: const EdgeInsets.only(left: AppSpacing.smd),
         decoration: BoxDecoration(
@@ -268,6 +344,14 @@ class _BlockColumn extends StatelessWidget {
           source: code,
           closed: closed || caret == null,
         ),
+      MdCode(:final language, :final code, :final closed, :final title)
+          when Visual.languages.contains(language) =>
+        VisualBlock(
+          language: language,
+          source: code,
+          title: title,
+          closed: closed || caret == null,
+        ),
       MdCode(:final language, :final code) => CodeBlock(
         language: language,
         code: code,
@@ -280,7 +364,7 @@ class _BlockColumn extends StatelessWidget {
           base.copyWith(fontSize: (base.fontSize ?? 15) + 1),
         ),
       ),
-      MdTable() => TableBlock(table: b, base: base, colors: c),
+      MdTable() => TableBlock(table: b),
     };
   }
 }
@@ -418,133 +502,178 @@ Future<void> showLinkSheet(BuildContext context, String url) =>
       },
     );
 
-/// A Markdown table: scrolls sideways when wider than the reply, with a
-/// copy button that puts it on the clipboard as tab-separated values.
+/// A Markdown table in a card. A ✓ a model puts after a cell marks the better
+/// option of its row, which then stands out from the others. Columns share
+/// the card's width and wrap; a table whose words cannot fit scrolls
+/// sideways.
 class TableBlock extends StatelessWidget {
-  const TableBlock({
-    required this.table,
-    required this.base,
-    required this.colors,
-    super.key,
-  });
+  const TableBlock({required this.table, super.key});
 
   final MdTable table;
-  final TextStyle base;
-  final SuiteColors colors;
 
-  static const _cellPad = EdgeInsets.symmetric(
-    horizontal: AppSpacing.smd,
-    vertical: AppSpacing.sm,
-  );
+  static const _between = 12.0;
   static const _maxColumn = 260.0;
-  static const _minColumn = 44.0;
+  static const _tick = 18.0;
 
-  /// Column widths from each column's widest cell as plain text, so the
-  /// table never asks its cells for intrinsic sizes (which equations and
-  /// chips cannot answer cheaply); long cells wrap at [_maxColumn].
-  List<double> _widths(TextScaler scaler, TextStyle style) {
-    final widths = List.filled(table.header.length, _minColumn);
-    final painter = TextPainter(
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-    );
+  /// The card's padding and border, on both sides.
+  static const _frame = 2 * (AppSpacing.md + 1);
+
+  /// Each column's width when its widest cell is on one line, and when its
+  /// longest word is, measured as plain text so the table never asks its
+  /// cells for intrinsic sizes.
+  (List<double>, List<double>) _measure(TextScaler scaler, TextStyle style) {
+    // An icon set in a line grows with the reader's text size.
+    final tick = scaler.scale(_tick);
+    final natural = List.filled(table.header.length, 0.0);
+    final least = List.filled(table.header.length, 0.0);
     for (final (r, row) in [table.header, ...table.rows].indexed) {
       for (final (i, cell) in row.indexed) {
-        painter
-          ..text = TextSpan(
-            text: plainPreview(cell),
-            style: r == 0 ? style.copyWith(fontWeight: FontWeight.w600) : style,
-          )
-          ..layout();
-        final w = painter.width + _cellPad.horizontal + 2;
-        if (w > widths[i]) widths[i] = w.clamp(_minColumn, _maxColumn);
+        final (:text, :ticked) = splitTick(cell);
+        final bold = style.copyWith(
+          fontWeight: r == 0 || ticked ? FontWeight.w600 : FontWeight.w400,
+        );
+        final plain = plainPreview(text);
+        final extra =
+            (ticked ? tick : 0) +
+            (i == 0 ? 0 : _between) +
+            (r == 0 && i == row.length - 1 ? VisualCard.menuRoom : 0);
+        final wide = min(textWidth(plain, bold, scaler), _maxColumn);
+        // The last two words of a ticked cell stay together, so the tick
+        // does not wrap onto a line of its own.
+        final words = plain.split(' ');
+        final narrow = ticked
+            ? textWidth(
+                words.skip(max(0, words.length - 2)).join(' '),
+                bold,
+                scaler,
+              )
+            : textWidth(plain, bold, scaler, longestWord: true);
+        natural[i] = max(natural[i], wide + extra);
+        least[i] = max(least[i], min(narrow, wide) + extra);
       }
     }
-    painter.dispose();
-    return widths;
+    return (natural, least);
+  }
+
+  /// The column widths in [available]: the natural ones spread to fill it, or
+  /// shrunk towards their longest words.
+  static List<double> _fit(
+    List<double> natural,
+    List<double> least,
+    double available,
+  ) {
+    double sum(List<double> l) => l.fold(0.0, (a, b) => a + b);
+    final wide = sum(natural), narrow = sum(least);
+    if (wide <= available) {
+      return [for (final w in natural) w * available / max(wide, 1)];
+    }
+    if (narrow >= available) return least;
+    final share = (available - narrow) / (wide - narrow);
+    return [
+      for (var i = 0; i < natural.length; i++)
+        least[i] + (natural[i] - least[i]) * share,
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = colors;
-    final style = base.copyWith(fontSize: (base.fontSize ?? 15) - 1);
-    final widths = _widths(MediaQuery.textScalerOf(context), style);
+    final c = VisualColors.of(context);
+    final colors = SuiteColors.of(context);
+    final style = visualText(14, c.ink);
+    final (natural, least) = _measure(MediaQuery.textScalerOf(context), style);
     TextAlign align(int i) => switch (table.align[i]) {
       MdAlign.start => TextAlign.start,
       MdAlign.center => TextAlign.center,
       MdAlign.end => TextAlign.end,
     };
-    Widget cell(String text, int i, {required bool head}) => Padding(
-      padding: _cellPad,
-      child: _InlineText(
-        text,
-        base: head ? style.copyWith(fontWeight: FontWeight.w600) : style,
-        colors: c,
-        textAlign: align(i),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        RepaintBoundary(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: c.hairline),
-                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                child: Table(
-                  columnWidths: {
-                    for (final (i, w) in widths.indexed) i: FixedColumnWidth(w),
-                  },
-                  border: TableBorder(
-                    horizontalInside: BorderSide(color: c.hairline),
-                    verticalInside: BorderSide(color: c.hairline),
+    Widget cell(
+      String source,
+      int column, {
+      required bool head,
+      required bool decided,
+    }) {
+      final (:text, :ticked) = splitTick(source);
+      final base = head
+          ? style.copyWith(fontWeight: FontWeight.w600)
+          : column == 0
+          ? style.copyWith(color: c.dim, fontSize: 13)
+          : ticked
+          ? style.copyWith(fontWeight: FontWeight.w600)
+          // Beside a better option, the others step back.
+          : decided
+          ? style.copyWith(color: c.dim)
+          : style;
+      return Padding(
+        padding: EdgeInsetsDirectional.only(
+          start: column == 0 ? 0 : _between,
+          top: head ? 0 : 11,
+          bottom: head ? 10 : 11,
+        ),
+        child: _InlineText(
+          text,
+          base: base,
+          colors: colors,
+          textAlign: align(column),
+          trailing: ticked
+              ? Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 4),
+                  child: Icon(
+                    Icons.check_rounded,
+                    size: 14,
+                    color: c.accent,
+                    semanticLabel: '✓',
                   ),
-                  children: [
-                    TableRow(
-                      decoration: BoxDecoration(color: c.surfaceAlt),
-                      children: [
-                        for (final (i, h) in table.header.indexed)
-                          cell(h, i, head: true),
-                      ],
-                    ),
-                    for (final row in table.rows)
-                      TableRow(
-                        children: [
-                          for (final (i, v) in row.indexed)
-                            cell(v, i, head: false),
-                        ],
-                      ),
-                  ],
+                )
+              : null,
+        ),
+      );
+    }
+
+    Widget grid(List<double> widths) => Table(
+      columnWidths: {
+        for (final (i, w) in widths.indexed) i: FixedColumnWidth(w),
+      },
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      border: TableBorder(horizontalInside: BorderSide(color: c.hair)),
+      children: [
+        TableRow(
+          children: [
+            for (final (i, h) in table.header.indexed)
+              cell(h, i, head: true, decided: false),
+          ],
+        ),
+        for (final row in table.rows)
+          TableRow(
+            children: [
+              for (final (i, v) in row.indexed)
+                cell(
+                  v,
+                  i,
+                  head: false,
+                  decided: row.skip(1).any((v) => splitTick(v).ticked),
                 ),
-              ),
-            ),
+            ],
           ),
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              foregroundColor: c.textTertiary,
-              textStyle: AithraType.caption,
-            ),
-            icon: const Icon(Icons.content_copy_rounded, size: 14),
-            label: const Text('Copy table'),
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: tableTsv(table)));
-              HapticFeedback.selectionClick();
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('Table copied')));
-            },
-          ),
-        ),
       ],
+    );
+
+    return ContentDirection(
+      content: [...table.header, for (final r in table.rows) ...r].join(' '),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final available = box.maxWidth - _frame;
+          final widths = _fit(natural, least, available);
+          final wide = widths.fold(0.0, (a, b) => a + b);
+          return VisualCard(
+            width: wide <= available + 0.5 ? null : wide + _frame,
+            name: 'Table',
+            copyText: tableTsv(table),
+            copyLabel: 'Copy table',
+            copied: 'Table copied',
+            child: grid(widths),
+          );
+        },
+      ),
     );
   }
 }
@@ -559,6 +688,7 @@ class _InlineText extends StatefulWidget {
     required this.colors,
     this.caret,
     this.textAlign = TextAlign.start,
+    this.trailing,
   });
 
   final String text;
@@ -566,6 +696,9 @@ class _InlineText extends StatefulWidget {
   final SuiteColors colors;
   final Animation<double>? caret;
   final TextAlign textAlign;
+
+  /// Set after the last word.
+  final Widget? trailing;
 
   @override
   State<_InlineText> createState() => _InlineTextState();
@@ -728,6 +861,11 @@ class _InlineTextState extends State<_InlineText> {
         );
       }
       offset += s.text.length;
+    }
+    if (widget.trailing case final trailing?) {
+      children.add(
+        WidgetSpan(alignment: PlaceholderAlignment.middle, child: trailing),
+      );
     }
     final caret = widget.caret;
     if (caret != null) {

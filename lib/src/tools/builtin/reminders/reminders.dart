@@ -88,7 +88,7 @@ ToolResult reminderBlocked(DeviceReply r) => switch (r.problem) {
 final Map<String, Map<String, Object?>> reminderTimeProps = {
   ...dayProps('The day.'),
   'time': timeProp('The time of day; leave out if the user gave none.'),
-  'in': durationProp('Or: how long from now.'),
+  ...waitProps('after'),
 };
 
 /// When a reminder with settled arguments [a] rings; null when they name no
@@ -107,6 +107,14 @@ Resolution settleReminderTime(
   DateTime now, {
   DateTime? current,
 }) {
+  if (waitAfter(args, now, other: args['after']) case final moment?) {
+    return Resolved({
+      for (final MapEntry(:key, :value) in args.entries)
+        if (key != 'in' && key != 'after' && key != 'day') key: value,
+      'date': isoDay(moment),
+      'time': clock(moment),
+    });
+  }
   final named = dayIn(args, now);
   final wait = _wait(args, now);
   if (wait != null) {
@@ -119,7 +127,10 @@ Resolution settleReminderTime(
   final time =
       args['time'] as String? ?? (current == null ? null : clock(current));
   if (time == null) {
-    return const Unresolved('No time was given. Ask for what time.');
+    return const Unresolved(
+      'No time was given. Ask for what time.',
+      card: 'For what time?',
+    );
   }
   final day =
       named ??
@@ -128,7 +139,10 @@ Resolution settleReminderTime(
       (momentOf(isoDay(now), time).isAfter(now) ? now : dayOf('tomorrow', now));
   final when = momentOf(isoDay(day), time);
   if (!when.isAfter(now)) {
-    return Unresolved('That time has passed; it is now ${cardDayTime(now)}.');
+    return Unresolved(
+      'That time has passed; it is now ${cardDayTime(now)}.',
+      card: 'That time has passed',
+    );
   }
   return Resolved({...withDay(args, day)..remove('in'), 'time': time});
 }
@@ -183,6 +197,7 @@ Future<Resolution> settleReminder(
             : 'No reminder is called "$which". Call again with the one the '
                   'user means: '
                   '${all.map((r) => '"${r['text']}"').join(', ')}.',
+        card: 'No reminder is called “$which”',
       );
     case [final one] when sure || picked.isNotEmpty:
       return of(one);

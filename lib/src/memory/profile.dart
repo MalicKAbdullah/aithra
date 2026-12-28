@@ -139,19 +139,26 @@ class ArchivedItem {
   };
 }
 
-/// Something the user asked Aithra to remember, waiting for the engine to
-/// be free so the model can file it into the profile.
+/// Something the user asked Aithra to remember, or stated about themselves,
+/// waiting for the engine to be free so the model can file it into the
+/// profile.
 class PendingMemory {
   const PendingMemory({
     required this.id,
     required this.text,
     this.failures = 0,
+    this.origin = MemoryOrigin.asked,
   });
 
   factory PendingMemory.fromJson(Map<String, Object?> j) => PendingMemory(
     id: j['id']! as String,
     text: j['text']! as String,
     failures: j['failures']! as int,
+    // What was stored without an origin is what the user asked for.
+    origin: switch (j['origin']) {
+      final String name => MemoryOrigin.values.byName(name),
+      _ => MemoryOrigin.asked,
+    },
   );
 
   final String id;
@@ -161,12 +168,16 @@ class PendingMemory {
   /// the user files it by hand.
   final int failures;
 
+  /// [MemoryOrigin.asked] or [MemoryOrigin.stated].
+  final MemoryOrigin origin;
+
   bool get stuck => failures >= MemoryPolicy.attempts;
 
   Map<String, Object?> toJson() => {
     'id': id,
     'text': text,
     'failures': failures,
+    'origin': origin.name,
   };
 }
 

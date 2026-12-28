@@ -65,6 +65,7 @@ class ChatSessions extends ChangeNotifier {
       _announce();
       await live.stop();
       await live.settled;
+      await live.unseen;
       live.dispose();
     }
     await _store.delete(convId);
@@ -100,15 +101,16 @@ class ChatSessions extends ChangeNotifier {
     if (!s.busy && !identical(s, _current)) _let(s);
   }
 
-  /// Releases a session that is off screen and idle. Disposal waits a
-  /// microtask, since this can run inside the session's own notification.
+  /// Releases a session that is off screen and idle, once its screen has
+  /// faded out. That is never at once, since this can run inside the
+  /// session's own notification.
   void _let(ChatSession s) {
     if (!_live.remove(s)) return;
     // Its conversation moved in the list (new title, latest message) while
     // it was away from the screen.
     final id = s.conversation?.id;
     if (id != null) unawaited(_store.upsert(id));
-    scheduleMicrotask(s.dispose);
+    unawaited(s.unseen.then((_) => s.dispose()));
   }
 
   void _announce({bool force = false}) {
