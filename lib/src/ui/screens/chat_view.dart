@@ -431,14 +431,15 @@ class _ChatViewState extends State<ChatView> {
         if (_session.thoughts[m.id] case final thought?) _ThoughtsRow(thought),
         if (_session.sources[m.id] case final sources?)
           SourcesRow(sources: sources),
-        if (m.stats case final stats?) SpeedLine(stats),
-        if (m.content.isNotEmpty || identical(m, newest))
+        if (m.content.isNotEmpty || identical(m, newest)) ...[
+          if (m.stats case final stats?) SpeedLine(stats),
           ReplyActions(
             message: m,
             session: _session,
             canRegenerate: identical(m, newest),
             reader: context.services.readAloud,
           ),
+        ],
         if (_session.canContinue(m))
           _ContinueRow(onContinue: _session.continueReply),
         if (_session.memoryUpdates[m.seq] case final updates?)
