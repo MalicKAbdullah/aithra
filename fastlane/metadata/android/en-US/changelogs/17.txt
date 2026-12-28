@@ -1,3 +1,8 @@
-Fixed: Aithra could say it had set an alarm, timer or reminder when nothing was set. This could also happen while "Act on your phone" was on.
-While acting is off, Aithra now says so when you ask for something on the phone.
-If you were told something was set but saw no card for it, please check your clock app and reminders.
+• A faster model on phones that can run it, with a switch in Models
+• Long chats go on without end
+• "Remember that…" is stored before Aithra answers
+• Clearer charts, plus steps and timelines
+• Small talk gets a friendly answer
+• The length, form and language you ask for come first
+
+Fixed: Aithra could say it had set an alarm, timer or reminder when nothing was set. If you saw no card for one, please check your clock app and reminders.

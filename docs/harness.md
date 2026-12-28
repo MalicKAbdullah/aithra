@@ -39,9 +39,21 @@ user's words, and what was done earlier in the chat. It is decoded greedily,
 because an argument has one right value. The engine holds this opening too
 and runs each request on a copy of it. The model writes what the user said
 in typed fields (a time, a day, a length, a name); code validates it,
-matches names to contacts and apps, and computes moments. A call that does
-not fit its tool goes back with the error and is written again as long as
-that yields a new call.
+matches names to contacts and apps, and computes moments. A moment counted
+from something else ("15 minutes after that one") is two fields, and code adds
+them. The request may write no more than its calls can take
+(`CallPrompt.room`), so a model that runs on is stopped.
+
+A call that does not fit its tool goes back with the error and is written
+again once. The engine then holds the reply to the tool's form with every
+field in it, null where the user said nothing, so a time or a text is not left
+out by oversight. This needs a runtime with native tool calling; llama.cpp
+writes the call again in its own words.
+
+A change that still cannot be made ends on a card that says so or asks for
+what is missing, and the model adds no words: told that a reminder was
+refused, it says that it is set. Where a hand-over led to no call at all the
+model does answer, and the app shows above it that nothing was done.
 
 `ToolRunner` runs the calls, on their own or after a tap, by the user's
 choice in Linked apps. One message can set off each tool once without the
@@ -50,7 +62,7 @@ for this message waits for a tap the next time, even in Auto, and the model is
 asked again only after a reply that brought in a tool the message had not
 used. So every chain ends. What came of them returns to the chat as the result
 of `use_phone`; the model then answers from it or hands over the next thing.
-The chat never holds a tool's schema, a written call or an error of form,
+The chat never holds a tool's schema or a written call,
 and nothing of the separate request is shown or read aloud.
 
 ## Acting off
@@ -84,6 +96,12 @@ what was really done and says that nothing else was:
 
 No other chat carries it, because the note also draws the answers to ordinary
 messages towards the phone. `eval/claim_cases.dart` measures this.
+
+## A reply with nothing in it
+
+A run of the model that leaves no words and no card is asked for once more. If
+that is empty too, the chat shows an error with a retry. After an action the
+card is the answer, so no words are needed.
 
 ## Remembering on request
 
@@ -226,6 +244,16 @@ phone is deleted instead, and the file for such phones is offered in its place.
 The same offer comes to a new user whose first file fails its tuning. The name of a new file must not begin with that of
 the old one, because `EngineCache` finds a deleted model's files by the start
 of its name.
+
+## Known limits
+
+- A long sum asked in passing ("4817.5 times 392.4") is worked out by the model
+  and not by the calculator, and is often wrong.
+- What the user is ("I am vegan") is not always kept to in suggestions.
+- With acting off, "Did you set my alarm?" is now and then denied, although
+  the request names the alarm that was set.
+- A timer's name is sometimes left out or taken from the wrong words.
+- After an action the model sometimes repeats what the card already says.
 
 ## Measuring
 
