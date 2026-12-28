@@ -1,5 +1,6 @@
 import 'chat_models.dart';
 import 'markdown.dart';
+import 'visual_spec.dart';
 
 /// A chat as one Markdown document: the title, then each message under who
 /// wrote it and when, in its own Markdown as stored.
@@ -48,7 +49,11 @@ Map<String, Object?> _pdfBlock(MdBlock block) => switch (block) {
     'text': '${'    ' * indent}$marker  ${_plain(text)}',
   },
   MdQuote(:final text) => {'kind': 'quote', 'text': _plain(text)},
-  MdCode(:final code) => {'kind': 'code', 'text': code},
+  // A drawing is its words; a chart's data keeps its columns in code type.
+  MdCode(:final language, :final code) => {
+    'kind': Visual.languages.contains(language) ? 'text' : 'code',
+    'text': plainCode(language, code),
+  },
   MdMath(:final tex) => {'kind': 'code', 'text': tex},
   MdTable() => {'kind': 'code', 'text': tableTsv(block)},
   MdRule() => {'kind': 'rule', 'text': ''},

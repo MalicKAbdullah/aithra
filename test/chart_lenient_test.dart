@@ -108,7 +108,7 @@ void main() {
       final text = ChartRepair.prompt(chart).single.text;
       expect(text, contains(bad));
       expect(text, contains(chart.reason));
-      expect(text, contains('"type" is bar, line, pie or scatter'));
+      expect(text, contains('"type" is bar (categories), column'));
     });
 
     test('accepts a corrected spec, bare or fenced, and nothing else', () {

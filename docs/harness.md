@@ -92,13 +92,31 @@ act on the phone. The app stores each fact first; the model then answers from
 the store's result, so a reply never confirms what was not kept. What the user
 only mentions is noticed in the background and not announced.
 
-## Charts
+## Drawings
 
-A chart is a fenced spec in the reply. A model that has tools may write it as a
-call named after the fence; both are the same spec. One that cannot be drawn
-goes back to the model with the reason before the reply is stored, and the
-screen says that a chart is being drawn until then. The spec itself is never
-shown.
+A reply draws by writing a fenced block, or, for a comparison, an ordinary
+Markdown table.
+
+| Fence | Draws | Written as |
+|---|---|---|
+| `chart` | rows (`bar`), upright columns (`column`), a line, one split bar (`pie`), points (`scatter`) | one JSON object |
+| `plot` | graphs of functions of x | one JSON object |
+| `steps` | numbered steps | title, then `step \| detail` |
+| `cycle` | a circle of three to six stages, else a column with an arrow back | title, then one stage per line |
+| `timeline` | dated events | title, then `date \| event` |
+| `decide` | a yes/no diagram | title, question, two `Answer: action \| detail` lines, what to do after either |
+
+`bar` or `column` is the model's choice, because data cannot say whether its
+labels run in order. A ✓ after a table cell marks the better option of its row,
+a ✓ after a timeline event marks it done, and a bold event is the one that
+matters. The app never works these out.
+
+The line formats (`lib/src/chat/visual_spec.dart`) are drawn line by line
+while they are written. A block that cannot be drawn is shown as a list of what
+it says. A `chart` or `plot` spec that cannot be drawn goes back to the model
+with the reason before the reply is stored, and the screen says that a chart is
+being drawn until then; the spec itself is never shown. A model that has tools
+may write a chart as a call named after the fence; both are the same spec.
 
 ## Long chats
 

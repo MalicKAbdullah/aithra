@@ -690,7 +690,7 @@ const _dataAnswer =
 | 4 | 12 | 16 |
 
 ```chart
-{"type":"bar","title":"Weekly distance (km)","labels":["Week 1","Week 2","Week 3","Week 4"],"series":[{"name":"Last month","data":[8,10,11,12]},{"name":"This month","data":[10,12,14,16]}]}
+{"type":"column","title":"Weekly distance (km)","labels":["Week 1","Week 2","Week 3","Week 4"],"series":[{"name":"Last month","data":[8,10,11,12]},{"name":"This month","data":[10,12,14,16]}]}
 ```
 
 - [x] Long run on Sundays
@@ -1358,12 +1358,15 @@ void main() {
         _open(h, 'plot');
         await _settle(tester, 16);
         final graph = tester.getRect(
-          find
-              .descendant(
-                of: find.byType(ChartCard),
-                matching: find.byType(CustomPaint),
-              )
-              .last,
+          find.descendant(
+            of: find.byType(ChartCard),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is CustomPaint &&
+                  w.painter != null &&
+                  w.foregroundPainter != null,
+            ),
+          ),
         );
         await tester.tapAt(graph.center + Offset(graph.width * 0.18, 0));
         await _settle(tester);

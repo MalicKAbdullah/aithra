@@ -145,6 +145,8 @@ void main() {
       ),
     );
     expect(find.byType(Table), findsOneWidget);
+    await tester.tap(find.byTooltip('Copy, share or save'));
+    await tester.pumpAndSettle();
     expect(find.text('Copy table'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
