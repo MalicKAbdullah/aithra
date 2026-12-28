@@ -6,7 +6,7 @@ import '../tools/tool_history.dart';
 import 'prompts.dart';
 
 /// What one tap can do about a failed reply.
-enum ErrorAction { newChat, openModels, openMemories }
+enum ErrorAction { openModels, actOnPhone }
 
 /// A reply that cannot be written for a reason the user can fix, with the
 /// action that fixes it.
@@ -83,9 +83,16 @@ class PromptPlan {
   final int promptTokens;
 }
 
-/// A message from another chat, recalled for its meaning.
+/// A message the prompt no longer carries, recalled for its meaning.
 class RecalledMessage {
-  const RecalledMessage({required this.fromUser, required this.text});
+  const RecalledMessage({
+    required this.fromUser,
+    required this.text,
+    this.ofThisChat = false,
+  });
+
+  /// From the folded part of the chat it is recalled in, not another chat.
+  final bool ofThisChat;
 
   /// Whether the user wrote it; otherwise it is one of Aithra's replies.
   final bool fromUser;
@@ -137,8 +144,9 @@ class SystemContext {
 
   /// A smaller version for a system message over its budget, or null when
   /// nothing optional is left. Memories go first, from the end of the list
-  /// (half at a time), then the custom instructions are shortened; this
-  /// chat's own summary is always kept.
+  /// (half at a time), then the custom instructions are shortened, then the
+  /// notes on this chat, from their oldest: written for a larger context,
+  /// they can be longer than this one allows.
   SystemContext? shed() {
     if (memories.isNotEmpty) {
       return _copy(memories: memories.sublist(0, memories.length ~/ 2));
@@ -148,6 +156,9 @@ class SystemContext {
       String half(String s) =>
           s.length > _minInstructionChars ? clipChars(s, s.length ~/ 2) : s;
       return _copy(aboutUser: half(aboutUser), replyStyle: half(replyStyle));
+    }
+    if (summary case final notes? when notes.length > _minInstructionChars) {
+      return _copy(summary: '…${notes.substring(notes.length ~/ 2)}');
     }
     return null;
   }
@@ -182,12 +193,13 @@ class SystemContext {
     String? aboutUser,
     String? replyStyle,
     List<String>? memories,
+    String? summary,
   }) => SystemContext(
     now: now,
     aboutUser: aboutUser ?? this.aboutUser,
     replyStyle: replyStyle ?? this.replyStyle,
     memories: memories ?? this.memories,
-    summary: summary,
+    summary: summary ?? this.summary,
     spoken: spoken,
     tier: tier,
     direct: direct,
@@ -309,7 +321,7 @@ String buildSystemPrompt(SystemContext context) {
 }
 
 /// Material for the newest user turn only: the profile lines picked for
-/// this message ([related]) and messages [recalled] from other chats.
+/// this message ([related]) and [recalled] messages.
 /// Empty when there is neither.
 String buildTurnContext({
   List<String> related = const [],
@@ -324,9 +336,19 @@ String buildTurnContext({
       b.writeln('- $m');
     }
   }
-  if (recalled.isNotEmpty) {
-    b.writeln('Possibly relevant messages from earlier chats:');
-    for (final r in recalled) {
+  for (final (intro, lines) in [
+    (
+      'Possibly relevant, from earlier in this chat:',
+      recalled.where((r) => r.ofThisChat),
+    ),
+    (
+      'Possibly relevant messages from earlier chats:',
+      recalled.where((r) => !r.ofThisChat),
+    ),
+  ]) {
+    if (lines.isEmpty) continue;
+    b.writeln(intro);
+    for (final r in lines) {
       b.writeln(
         '- ${r.fromUser ? 'The user wrote' : 'You replied'}: ${r.text}',
       );
@@ -417,19 +439,13 @@ String clipMiddle(String text, int keepChars) {
 }
 
 /// Shortens [newest] until it costs at most [room] tokens, measuring each
-/// attempt with [cost]. Returns it unchanged when it already fits.
+/// attempt with [cost]. Returns it unchanged when it already fits. What else
+/// is in a prompt is held to its share of the context, so there is room.
 Future<PromptMessage> fitMessage(
   PromptMessage newest, {
   required int room,
   required Future<int> Function(String text) cost,
 }) async {
-  if (room <= 0) {
-    throw const ReplyFailure(
-      "Your memories and this chat's summary fill the model's context. "
-      'Remove some memories or start a new chat.',
-      ErrorAction.openMemories,
-    );
-  }
   var fitted = newest;
   var keep = newest.text.length;
   while (fitted.tokens > room) {
@@ -437,13 +453,7 @@ Future<PromptMessage> fitMessage(
     // attempt, so the loop ends even where the marker's own cost dominates.
     final proportional = (keep * room / fitted.tokens).floor();
     keep = proportional < keep ? proportional : keep - 1;
-    if (keep <= 0) {
-      throw const ReplyFailure(
-        "This message cannot fit in the model's context. Start a new chat "
-        'and send it in parts.',
-        ErrorAction.newChat,
-      );
-    }
+    if (keep <= 0) throw StateError('No room for a message: $room tokens');
     final text = clipMiddle(newest.text, keep);
     fitted = newest.withText(text, await cost(text));
   }
@@ -461,44 +471,35 @@ String clipHead(String text, int keepChars) {
 
 /// The prompt messages for continuing a reply that filled the context:
 /// [messages] ends with the user's question, the reply and the hidden
-/// continue turn. The question and the continue turn are kept, and the
-/// reply keeps its most recent part (by [cost], the real token count) so
-/// that all three fit in [room] tokens and the model continues the text it
-/// actually wrote. Throws [ReplyFailure] when nothing of the reply fits.
+/// continue turn. The three fit in [room] tokens (by [cost], the real token
+/// count): a question longer than half of it loses its middle, and the reply
+/// keeps its most recent part, so the model continues the text it actually
+/// wrote.
 Future<List<PromptMessage>> fitContinuation(
   List<PromptMessage> messages, {
   required int room,
   required Future<int> Function(String text) cost,
 }) async {
   final n = messages.length;
-  final ask = n >= 3 ? messages[n - 3] : null;
-  final reply = messages[n - 2];
   final cont = messages[n - 1];
-  final replyRoom = room - cont.tokens - (ask?.tokens ?? 0);
-  if (replyRoom <= 0) {
-    throw const ReplyFailure(
-      "The question and the reply fill the model's memory, so there is no "
-      'room to continue. Start a new chat and ask for the rest.',
-      ErrorAction.newChat,
-    );
+  final reply = messages[n - 2];
+  final before = messages.sublist(0, n - 2);
+  var replyRoom = room - cont.tokens;
+  if (before.isNotEmpty) {
+    final ask = await fitMessage(before.last, room: replyRoom ~/ 2, cost: cost);
+    before.last = ask;
+    replyRoom -= ask.tokens;
   }
-  if (reply.tokens <= replyRoom) return messages;
   var keep = reply.text.length;
   var fitted = reply;
   while (fitted.tokens > replyRoom) {
     final proportional = (keep * replyRoom / fitted.tokens).floor();
     keep = proportional < keep ? proportional : keep - 1;
-    if (keep <= 0) {
-      throw const ReplyFailure(
-        "The reply is too long for the model's memory to continue. Start a "
-        'new chat and ask for the rest.',
-        ErrorAction.newChat,
-      );
-    }
+    if (keep <= 0) throw StateError('No room for a reply: $replyRoom tokens');
     final text = clipHead(reply.text, keep);
     fitted = reply.withText(text, await cost(text));
   }
-  return [...messages.take(n - 2), fitted, cont];
+  return [...before, fitted, cont];
 }
 
 /// Keeps the newest exchanges that fit in [contextTokens] minus room for the
@@ -532,37 +533,55 @@ PromptPlan planPrompt({
   return PromptPlan(system, history.sublist(from), used);
 }
 
-/// The tokens the messages of a chat may take before its older ones are
-/// folded into the summary: a tenth of the context stays free for the next
-/// message, beside the reply's headroom and what is not messages ([fixed]:
-/// the opening and the template). A longer message still fits, as
-/// [planPrompt] then leaves out the oldest exchange. Negative when the rest
-/// fills the context.
-int historyRoom({required int fixed, required int contextTokens}) =>
-    (contextTokens * 0.9).floor() - replyHeadroom(contextTokens) - fixed;
+/// What a chat may take of the context, everything counted, before its older
+/// part is folded into notes: a tenth stays free for the next message, beside
+/// the reply's headroom. A longer message still fits, as [planPrompt] then
+/// leaves out the oldest exchange.
+int chatLimit(int contextTokens) =>
+    (contextTokens * 0.9).floor() - replyHeadroom(contextTokens);
 
-/// How many of the oldest messages to fold into the summary, given each
-/// one's [tokens] and the [room] they have; 0 while they fit.
+/// What the notes on a chat's folded part may take. A stretch of messages is
+/// noted once it is as long as that: shorter ones cost a model run each and
+/// leave less room for facts than they free.
+int noteBudget(int contextTokens) => contextTokens ~/ 8;
+
+/// How many of the oldest messages lie before the newest exchanges that fit
+/// in [keep] tokens; the last exchange always stays.
 ///
-/// Folding changes the opening, so the engine processes the whole prompt
-/// again. Half the room is therefore freed at once, and the chat goes on for
-/// as long again before the next fold. What stays begins with a message of
-/// the user ([fromUser]) and holds at least the last exchange.
-int messagesToFold({
+/// Folding changes the opening, so the engine processes what stays again.
+/// Keeping half the room frees the other half at once, and the chat goes on
+/// for as long again before the next fold.
+int messagesPast({
   required List<int> tokens,
   required List<bool> fromUser,
-  required int room,
+  required int keep,
 }) {
-  if (tokens.fold(0, (a, b) => a + b) <= room) return 0;
   var kept = 0;
   var from = fromUser.lastIndexOf(true);
   if (from <= 0) return 0;
   for (var i = tokens.length - 1; i >= 0; i--) {
     kept += tokens[i];
-    if (kept > room ~/ 2) break;
+    if (kept > keep) break;
     if (fromUser[i] && i < from) from = i;
   }
   return from;
+}
+
+/// Where the shortest run of whole exchanges from [from] that takes
+/// [atLeast] tokens ends; null when all of them take less.
+int? stretch({
+  required List<int> tokens,
+  required List<bool> fromUser,
+  required int from,
+  required int atLeast,
+}) {
+  var taken = 0;
+  for (var i = from; i < tokens.length; i++) {
+    taken += tokens[i];
+    final whole = i + 1 == tokens.length || fromUser[i + 1];
+    if (whole && taken >= atLeast) return i + 1;
+  }
+  return null;
 }
 
 /// The hidden user turn that asks for the rest of a reply that filled the
@@ -580,14 +599,16 @@ const continuePrompt =
 /// before it.
 String summarizePrompt(List<({bool isUser, String text})> messages) {
   final b = StringBuffer(
-    'Below is part of a conversation between a user and an assistant. Write '
-    'notes that let the assistant carry it on without reading it.\n'
-    '- First everything the user said about themselves, their things and '
-    'their plans, with every name, number, date and code exactly as '
-    'written.\n'
-    '- Then what was decided and what is still open.\n'
-    '- Last, in a few words, the topics that were explained.\n'
-    'Write at most 120 words in plain sentences, no preamble.\n\n'
+    'Below is part of a conversation between a user and an assistant. List '
+    'what the assistant has to know from it later, one short line each:\n'
+    '- every fact the user gave about themselves, other people, their things '
+    'and their plans;\n'
+    '- every decision;\n'
+    '- everything the user still has to do, ask or decide.\n'
+    'Copy names, numbers, dates, times and codes exactly. Leave out advice, '
+    'explanations and general knowledge, and what was only asked. End with '
+    'one line "Talked about:" and the topics in a few words. No headings, no '
+    'preamble.\n\n'
     'Conversation:\n',
   );
   for (final m in messages) {
@@ -600,6 +621,7 @@ String summarizePrompt(List<({bool isUser, String text})> messages) {
 /// background answer holds.
 String condensePrompt(String notes) =>
     'Shorten these notes of a conversation to half their length. Keep every '
-    'name, number, date and code exactly as written, everything the user '
-    'said about themselves, and what was decided. Drop explanations of '
-    'general topics first. No preamble.\n\n$notes';
+    'name, number, date and code exactly as written, every fact about the '
+    'user and other people, what was decided and what is still open. Join '
+    'lines about the same thing, and put all topics talked about in one '
+    'short line at the end. No preamble.\n\n$notes';

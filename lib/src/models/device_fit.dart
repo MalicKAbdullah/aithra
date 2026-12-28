@@ -17,16 +17,20 @@ int residentBytes(ModelSpec m) => switch (m.kvBytesPerToken) {
   null => m.sizeBytes,
 };
 
-/// The catalog chat model to offer first on a phone with [totalRamMb] of
+/// The model of [offered] to offer first on a phone with [totalRamMb] of
 /// RAM, [availRamMb] of it free: the largest whose [fitFor] is
 /// [Fit.comfortable], else the smallest that is [Fit.tight] (the closest to
 /// fitting). Null when every
 /// model is [Fit.tooBig], so a model the fit badge calls too big is never
 /// the recommendation.
-ModelSpec? recommendFor({required int totalRamMb, required int availRamMb}) {
+ModelSpec? recommendFor(
+  List<ModelSpec> offered, {
+  required int totalRamMb,
+  required int availRamMb,
+}) {
   final chat = [
-    for (final m in catalog)
-      if (m.kind == ModelKind.chat && !m.experimental) m,
+    for (final m in offered)
+      if (!m.experimental) m,
   ]..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
   Fit fit(ModelSpec m) =>
       fitFor(m, totalRamMb: totalRamMb, availRamMb: availRamMb);

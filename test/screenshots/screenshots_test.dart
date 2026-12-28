@@ -119,6 +119,7 @@ class FakeNative extends NativeBridge {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) async => {
     'contextSize': 4096,
     'loadMs': 3400.0,
@@ -126,6 +127,16 @@ class FakeNative extends NativeBridge {
     'peakOwnedMb': 2200.0,
     'cacheWrittenMb': 0.0,
   };
+
+  @override
+  Future<void> prepare({
+    required List<EngineTurn> turns,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required String? tools,
+    required bool reuse,
+  }) async {}
 
   @override
   Future<Map<String, Object?>> generate({
@@ -137,6 +148,7 @@ class FakeNative extends NativeBridge {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -258,6 +270,8 @@ class FakeNative extends NativeBridge {
   @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {}
   @override
+  Future<void> dbSetStats(int id, String stats) async {}
+  @override
   Future<void> dbTruncate(
     String convId,
     int fromSeq, {
@@ -293,8 +307,10 @@ class FakeNative extends NativeBridge {
   Future<List<Map<String, Object?>>> dbRecall(
     String modelPath,
     String query,
-    String? excludeConv,
-  ) async => [];
+    String convId, {
+    required int foldedUpto,
+    required bool others,
+  }) async => [];
 
   @override
   Future<int> dbIndexVectors(String modelPath, int limit) async => 0;
@@ -326,6 +342,7 @@ class FakeNative extends NativeBridge {
     'socManufacturer': 'Google',
     'socModel': 'Tensor G3',
     'totalRamMb': 7812,
+    'gpu': 'Mali-G715',
     'appVersion': '0.1.0',
     'appBuild': '1',
   };

@@ -5,6 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES20
 import android.os.Build
 import android.os.StatFs
 import android.provider.OpenableColumns
@@ -27,6 +30,33 @@ fun modelsDir(context: Context): File =
         .apply { mkdirs() }
 
 object DeviceInfo {
+    /** What the graphics driver calls the GPU, like "Mali-G715" or "PowerVR D-Series DXT-48-1536". */
+    private val gpuName: String by lazy {
+        val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val version = IntArray(2)
+        check(EGL14.eglInitialize(display, version, 0, version, 1)) { "No graphics driver" }
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val wanted = intArrayOf(
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE,
+        )
+        check(EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, IntArray(1), 0)) { "No graphics configuration" }
+        val context = EGL14.eglCreateContext(
+            display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0,
+        )
+        val surface = EGL14.eglCreatePbufferSurface(
+            display, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0,
+        )
+        check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "The graphics driver did not start" }
+        try {
+            checkNotNull(GLES20.glGetString(GLES20.GL_RENDERER)) { "The graphics driver does not say its name" }
+        } finally {
+            // The display itself is shared with the app's own drawing.
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            EGL14.eglDestroySurface(display, surface)
+            EGL14.eglDestroyContext(display, context)
+        }
+    }
+
     fun collect(context: Context): Map<String, Any?> {
         val am = context.getSystemService(ActivityManager::class.java)
         val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
@@ -43,6 +73,7 @@ object DeviceInfo {
             "systemBuild" to Build.FINGERPRINT,
             "socManufacturer" to Build.SOC_MANUFACTURER,
             "socModel" to Build.SOC_MODEL,
+            "gpu" to gpuName,
             "totalRamMb" to mem.totalMem / (1024 * 1024),
             "availRamMb" to mem.availMem / (1024 * 1024),
             "appVersion" to pkg.versionName,

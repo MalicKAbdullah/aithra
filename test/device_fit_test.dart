@@ -5,33 +5,44 @@ import 'package:aithra/src/chat/prompts.dart';
 import 'package:aithra/src/models/catalog.dart';
 import 'package:aithra/src/models/device_fit.dart';
 import 'package:aithra/src/models/import_candidate.dart';
+import 'package:aithra/src/models/phone_files.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'measured_costs.dart';
 
 void main() {
   group('model recommendation follows the fit badge', () {
     const roomy = 16 * 1024;
+    List<ModelSpec> offered({String gpu = 'Mali-G715', String? failed}) =>
+        PhoneFiles(gpu: gpu, failed: (m) => m.id == failed).chat;
     ModelSpec? pick(int free, {int total = roomy}) =>
-        recommendFor(totalRamMb: total, availRamMb: free);
+        recommendFor(offered(), totalRamMb: total, availRamMb: free);
 
-    test('a phone with 6 GB free gets Gemma 4 E4B, one with 3.5 GB E2B', () {
+    test('a phone with 6 GB free gets Gemma 4 E4B, one with 3 GB E2B', () {
       expect(pick(6 * 1024)!.id, 'gemma4-e4b');
-      expect(pick((3.5 * 1024).round())!.id, 'gemma4-e2b');
+      expect(pick(3 * 1024)!.id, 'gemma4-e2b-gpu');
+    });
+
+    test('Gemma 4 E2B is offered once, in the file for the phone', () {
+      Iterable<String> e2b(List<ModelSpec> l) =>
+          l.map((m) => m.id).where((id) => id.startsWith('gemma4-e2b'));
+      expect(e2b(offered()), ['gemma4-e2b-gpu']);
+      expect(e2b(offered(gpu: 'PowerVR D-Series DXT-48-1536')), [
+        'gemma4-e2b-fast',
+      ]);
+      expect(e2b(offered(failed: 'gemma4-e2b-gpu')), ['gemma4-e2b-fast']);
     });
 
     test('the weights and the cache both count', () {
       final e4b = catalog.firstWhere((m) => m.id == 'gemma4-e4b');
       final fits = (residentBytes(e4b) / (1024 * 1024)).ceil();
       expect(pick(fits)!.id, 'gemma4-e4b');
-      expect(pick(fits - 1)!.id, 'gemma4-e2b');
+      expect(pick(fits - 1)!.id, 'gemma4-e2b-gpu');
     });
 
     test('with too little free, the model closest to fitting', () {
-      expect(pick(1024)!.id, 'gemma4-e2b');
+      expect(pick(1024)!.id, 'gemma4-e2b-gpu');
       // A Pixel 8 (7.4 GB) with 1 GB free: E4B is too big, E2B is tight.
       final pixel8 = pick(1024, total: 7578)!;
-      expect(pixel8.id, 'gemma4-e2b');
+      expect(pixel8.id, 'gemma4-e2b-gpu');
       expect(fitFor(pixel8, totalRamMb: 7578, availRamMb: 1024), Fit.tight);
     });
 
@@ -42,7 +53,11 @@ void main() {
     test('the recommendation is never badged too big', () {
       for (final total in [2048, 4096, 6144, 7578, 8192, 12288]) {
         for (final free in [512, 1024, 2048, 4096]) {
-          final m = recommendFor(totalRamMb: total, availRamMb: free);
+          final m = recommendFor(
+            offered(),
+            totalRamMb: total,
+            availRamMb: free,
+          );
           if (m == null) continue;
           expect(
             fitFor(m, totalRamMb: total, availRamMb: free),
@@ -160,21 +175,18 @@ void main() {
       maxContextTokens: 4096,
       dynamicContext: true,
       thinks: true,
+      drafts: false,
       sampling: Sampling(temperature: 1, topK: 64, topP: 0.95),
       kvCache: (tokens: 32003, bytesPerToken: 9216),
     );
 
     test('a context chosen at load starts at the size the engine picks, '
-        'may grow to what the cache tensors hold, and thinking and sampling '
-        'come from the file', () {
+        'and thinking and sampling come from the file', () {
       final spec = catalog.first.withFacts(facts);
       expect(spec.contextTokens, 4096);
-      expect(spec.contextLimit, 32003);
       expect(spec.kvBytesPerToken, 9216);
       expect(spec.thinks, isTrue);
       expect(spec.fixedContext, isFalse);
-      expect(spec.withContext(20000).contextTokens, 20000);
-      expect(spec.withContext(20000).contextLimit, 32003);
     });
 
     test('a file whose cache is not described loads with the size the '
@@ -184,11 +196,11 @@ void main() {
           maxContextTokens: 4096,
           dynamicContext: true,
           thinks: false,
+          drafts: false,
           sampling: null,
         ),
       );
       expect(spec.contextTokens, 4096);
-      expect(spec.contextLimit, isNull);
       expect(spec.kvBytesPerToken, catalog.first.kvBytesPerToken);
     });
 
@@ -200,20 +212,19 @@ void main() {
             maxContextTokens: 4096,
             dynamicContext: false,
             thinks: false,
+            drafts: false,
             sampling: null,
             kvCache: (tokens: 4096, bytesPerToken: 9216),
           ),
         );
         expect(spec.fixedContext, isTrue);
         expect(spec.contextTokens, 4096);
-        expect(spec.contextLimit, 4096);
       },
     );
 
-    test('an imported bundle takes its context and limit from its file', () {
+    test('an imported bundle takes its context from its file', () {
       final spec = ModelSpec.imported('imported/x.litertlm', 1, facts: facts);
       expect(spec.contextTokens, 4096);
-      expect(spec.contextLimit, 32003);
       expect(spec.kvBytesPerToken, 9216);
       expect(spec.thinks, isTrue);
     });
@@ -248,6 +259,7 @@ void main() {
           maxContextTokens: 4096,
           dynamicContext: true,
           thinks: false,
+          drafts: false,
           sampling: null,
         ),
       );
@@ -266,7 +278,7 @@ void main() {
       for (final m in [...catalog, embeddingModel]) {
         expect(m.url, matches(RegExp(r'/resolve/[0-9a-f]{40}/')), reason: m.id);
         expect(m.sha256, matches(RegExp(r'^[0-9a-f]{64}$')), reason: m.id);
-        expect(m.url.endsWith(m.fileName), isTrue, reason: m.id);
+        expect(m.url, endsWith(m.fileName.split('.').last), reason: m.id);
         expect(m.sizeBytes, greaterThan(0), reason: m.id);
       }
     });
@@ -283,35 +295,25 @@ void main() {
       maxContextTokens: 4096,
       dynamicContext: true,
       thinks: false,
+      drafts: false,
       sampling: null,
       kvCache: (tokens: 32003, bytesPerToken: 9216),
     );
-    final file = catalog
+    final e2b = catalog
         .firstWhere((m) => m.id == 'gemma4-e2b')
         .withFacts(fileFacts);
-    // The context the measured cost gives on a Pixel 8 (see
-    // context_cost_test.dart).
-    final e2b = file.withContext(
-      emulatorCpu(
-        budgetBytes: pixel8BudgetBytes,
-      ).contextTokens(limit: file.contextLimit!),
-    );
-
-    test('loads with the size LiteRT-LM picks until this phone has '
-        'measured what context costs, then with the largest that fits', () {
-      expect(file.sizeBytes, 2588147712);
-      expect(file.kvBytesPerToken, 9216);
-      expect(file.fixedContext, isFalse);
-      expect(file.contextTokens, 4096);
-      expect(file.contextLimit, 32003);
-      expect(e2b.contextTokens, 32000);
+    test('loads with the size LiteRT-LM picks', () {
+      expect(e2b.kvBytesPerToken, 9216);
+      expect(e2b.fixedContext, isFalse);
+      expect(e2b.contextTokens, 4096);
     });
 
     test('the richest instructions are chosen at that context', () async {
       final tier = await chooseTier(
         SystemContext(now: DateTime(2026, 12, 8)),
         budget: systemBudget(e2b.contextTokens),
-        cost: (t) async => utf8.encode(t).length,
+        // The most tokens per byte a Gemma tokenizer showed in chats.
+        cost: (t) async => (utf8.encode(t).length * 0.3).ceil(),
       );
       expect(tier, PromptTier.full);
     });

@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:aithra/src/assistant.dart';
 import 'package:aithra/src/calibration/calibration.dart';
-import 'package:aithra/src/calibration/context_cost.dart';
 import 'package:aithra/src/calibration/correctness.dart';
 import 'package:aithra/src/calibration/photo_check.dart';
 import 'package:aithra/src/data/settings_store.dart';
@@ -63,9 +62,6 @@ class _Engine extends NativeBridge with FakeReplies {
     'runtimeVersions': {'litertlm': '0.20.1', 'llamacpp': 'b11935'},
   };
 
-  @override
-  Future<DateTime?> lastLowMemoryKill() async => null;
-
   /// How the run of the app before this one came to its end.
   bool closed = true;
 
@@ -85,6 +81,7 @@ class _Engine extends NativeBridge with FakeReplies {
         'kvTokens': 32768,
         'kvBytesPerToken': 6144,
         'thinks': false,
+        'drafts': true,
       },
     },
   ];
@@ -104,6 +101,7 @@ class _Engine extends NativeBridge with FakeReplies {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) async {
     loads.add(backend);
     if (backend == 'cpu_gpu_photos' && !gpuLoads) {
@@ -131,6 +129,7 @@ class _Engine extends NativeBridge with FakeReplies {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -202,28 +201,12 @@ Future<(Assistant, _Engine, SettingsStore)> _start({
   );
 }
 
-ContextCost _cost(String backend) => ContextCost(
-  modelId: _e2b.id,
-  fileSize: _e2b.sizeBytes,
-  backendId: backend,
-  runtimeVersion: '0.20.1',
-  measuredAt: DateTime(2026, 12, 9),
-  lowTokens: 4096,
-  lowPeakBytes: 1000,
-  highTokens: 8192,
-  highPeakBytes: 1500,
-  budgetBytes: 1500,
-  checkedLimit: 32768,
-);
-
 /// Warms up until the check has a verdict; the backend of the last load.
 Future<String> _checked(
   Assistant assistant,
   _Engine native,
   SettingsStore settings,
-  String expected,
 ) async {
-  settings.contextCosts[_e2b.id] = _cost(expected);
   final warm = Completer<void>();
   assistant.warm.addListener(warm.complete);
   assistant.warmUp();
@@ -238,10 +221,7 @@ void main() {
     'the GPU reads photos where it copies every digit and is sooner',
     () async {
       final (assistant, native, settings) = await _start();
-      expect(
-        await _checked(assistant, native, settings, 'cpu_gpu_photos'),
-        'cpu_gpu_photos',
-      );
+      expect(await _checked(assistant, native, settings), 'cpu_gpu_photos');
       expect(settings.photoVerdicts[_e2b.id]!.onGpu, isTrue);
       expect(assistant.backendFor(_e2b), BackendOption.cpu);
     },
@@ -253,27 +233,27 @@ void main() {
       [...copyCodes.take(4), '25826789'].join('\n'),
       Duration.zero,
     );
-    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(await _checked(assistant, native, settings), 'cpu');
     expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
   });
 
   test('a GPU that is slower leaves photos on the CPU', () async {
     final (assistant, native, settings) = await _start();
     native.onGpu = (copyCodes.join('\n'), const Duration(milliseconds: 400));
-    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(await _checked(assistant, native, settings), 'cpu');
   });
 
   test('a GPU that cannot read photos leaves them on the CPU', () async {
     final (assistant, native, settings) = await _start();
     native.onGpu = null;
-    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(await _checked(assistant, native, settings), 'cpu');
     expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
   });
 
   test('a GPU that fails to load leaves a working model on the CPU', () async {
     final (assistant, native, settings) = await _start();
     native.gpuLoads = false;
-    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(await _checked(assistant, native, settings), 'cpu');
     expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
     expect((await assistant.prepare())!.$2, BackendOption.cpu);
     expect(assistant.engine.status, EngineStatus.ready);
@@ -283,7 +263,7 @@ void main() {
       'verdict', () async {
     final (assistant, native, settings) = await _start();
     native.onCpu = null;
-    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(await _checked(assistant, native, settings), 'cpu');
     expect(settings.photoVerdicts, isEmpty);
     expect(native.loads, everyElement('cpu'));
     expect((await assistant.prepare())!.$2, BackendOption.cpu);
@@ -317,7 +297,7 @@ void main() {
 
     test('and took the app down is not run again', () async {
       final (assistant, native, settings) = await restarted(closed: false);
-      expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+      expect(await _checked(assistant, native, settings), 'cpu');
       expect(native.loads, ['cpu']);
       expect(settings.photoVerdicts[_e2b.id]!.onGpu, isFalse);
     });
@@ -330,23 +310,20 @@ void main() {
 
     test('because the app was closed runs again', () async {
       final (assistant, native, settings) = await restarted(closed: true);
-      expect(
-        await _checked(assistant, native, settings, 'cpu_gpu_photos'),
-        'cpu_gpu_photos',
-      );
+      expect(await _checked(assistant, native, settings), 'cpu_gpu_photos');
     });
   });
 
   test('a phone whose GPU never ran the model is not asked', () async {
     final (assistant, native, settings) = await _start(gpuError: 'no GPU');
-    expect(await _checked(assistant, native, settings, 'cpu'), 'cpu');
+    expect(await _checked(assistant, native, settings), 'cpu');
     expect(native.loads, ['cpu']);
     expect(settings.photoVerdicts, isEmpty);
   });
 
   test('a model that writes on the GPU is not asked', () async {
     final (assistant, native, settings) = await _start(chosen: 'gpu_fp32');
-    await _checked(assistant, native, settings, 'gpu_fp32');
+    await _checked(assistant, native, settings);
     expect(native.loads, ['gpu_fp32']);
   });
 
@@ -354,7 +331,7 @@ void main() {
     'a verdict is kept, and asked for again after a system update',
     () async {
       final (assistant, native, settings) = await _start();
-      await _checked(assistant, native, settings, 'cpu_gpu_photos');
+      await _checked(assistant, native, settings);
       final stored = SettingsStore(_MemVault());
       await stored.update(
         (s) => s.photoVerdicts.addAll(settings.photoVerdicts),
@@ -373,7 +350,6 @@ void main() {
 
   test('a reply stops the check, which keeps nothing', () async {
     final (assistant, native, settings) = await _start();
-    settings.contextCosts[_e2b.id] = _cost('cpu');
     native.held = Completer();
     assistant.warmUp();
     await pumpEventQueue();

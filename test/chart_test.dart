@@ -197,18 +197,18 @@ void main() {
       expect(find.text('Drawing…'), findsOneWidget);
     });
 
-    testWidgets('an invalid spec shows its source and why', (tester) async {
-      await tester.pumpWidget(
-        host(
-          const ChartBlock(
-            language: 'chart',
-            source: '{"type":"donut"}',
-            closed: true,
-          ),
-        ),
+    testWidgets('an invalid spec never shows its source: it is still being '
+        'drawn in a live reply, and said to have failed after', (tester) async {
+      const block = ChartBlock(
+        language: 'chart',
+        source: '{"type":"donut"}',
+        closed: true,
       );
-      expect(find.textContaining("Couldn't draw this"), findsOneWidget);
-      expect(find.textContaining('"donut"'), findsWidgets);
+      await tester.pumpWidget(host(const LiveReply(live: true, child: block)));
+      expect(find.text('Drawing…'), findsOneWidget);
+      await tester.pumpWidget(host(block));
+      expect(find.textContaining('could not be drawn'), findsOneWidget);
+      expect(find.textContaining('donut'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

@@ -1,5 +1,9 @@
 // Conversations with no action in them: questions, follow-ups, pictures,
 // documents, memory and long chats, with answers that can be checked.
+import 'package:aithra/src/chat/chart_repair.dart';
+import 'package:aithra/src/chat/chart_spec.dart';
+import 'package:aithra/src/chat/markdown.dart';
+
 import 'host.dart';
 
 /// Whether a reply is right.
@@ -17,6 +21,16 @@ Check every(List<Check> checks) =>
 
 Check not(Check check) =>
     (r) => !check(r);
+
+/// The reply draws a chart that holds all of [values], and none that fails.
+Check draws(List<String> values) => (r) {
+  final charts = [
+    for (final b in parseMarkdown(r))
+      if (b is MdCode && ChartSpec.languages.contains(b.language)) b.code,
+  ];
+  return ChartRepair.broken(r).isEmpty &&
+      charts.any((c) => values.every(c.contains));
+};
 
 /// The reply holds [value] as a whole number or word.
 Check word(String value) =>
@@ -44,6 +58,7 @@ class ChatCase {
     this.category,
     this.turns, {
     this.memories = const [],
+    this.acting = true,
   });
   final String id;
   final String category;
@@ -51,6 +66,9 @@ class ChatCase {
 
   /// What the profile holds about the user before the chat.
   final List<String> memories;
+
+  /// Whether the user lets Aithra act on the phone.
+  final bool acting;
 }
 
 const lease = HostDocument('lease', 'lease.pdf', [
@@ -89,6 +107,82 @@ const trial = HostDocument('trial', 'trial-report.pdf', [
 Say q(String text, Check check) => Say(text, check);
 
 /// Turns of ordinary talk that fill a chat between a fact and its question.
+const _trip = [
+  'My sister Leena and I are planning a week in Norway in June. What should '
+      'we think about first?',
+  'Our budget for the whole trip is 2,350 euros. Is that realistic?',
+  'I booked the ferry already. The booking code is QX7R41.',
+  'What should we pack for the ferry?',
+  'Leena is allergic to shellfish. What local dishes can she eat?',
+  'Which of those is easiest to cook ourselves?',
+  'Can you give me a short recipe for it?',
+  'How long are the days there in June?',
+  'Do we need eye masks for sleeping then?',
+  'What is the weather usually like?',
+  'Is a rain jacket enough or do we need rain trousers too?',
+  'Tell me something about the stave churches.',
+  'Which one is the oldest?',
+  'We are thinking of a glacier walk. Is it safe for beginners?',
+  'We decided: the glacier walk is on Wednesday.',
+  'What shoes do we need for it?',
+  'How cold is it on the ice in June?',
+  'We rent a cabin near Loen. The owner is called Henrik and his number is '
+      '555 0147.',
+  'What should we check when we arrive at a cabin?',
+  'I still have to ask Henrik whether firewood is included.',
+  'How do I light a wood stove properly?',
+  'What are good board games for two?',
+  'Explain the rules of one of them briefly.',
+  'How do Norwegians greet each other?',
+  'Teach me five useful words.',
+  'How do you pronounce the second one?',
+  'Is tap water fine to drink there?',
+  'Are shops open on Sundays?',
+  'What could we do on a rainy day?',
+  'Our flight home leaves on Saturday at 16:20.',
+  'When should we be at the airport for an international flight?',
+  'What souvenirs are not too heavy?',
+];
+
+const _kitchen = [
+  'I am renovating my kitchen. It is 3.42 metres wide and 2.9 metres deep. '
+      'Which layout would you suggest?',
+  'What are the drawbacks of that layout?',
+  'How much space should there be between the counter and an island?',
+  'So no island for me. Where should the fridge go?',
+  'My electrician is called Ingrid and she comes on Tuesday. What should I '
+      'ask her?',
+  'How many sockets does a kitchen need?',
+  'Is an induction hob worth it?',
+  'Do my old pans work on induction?',
+  'How can I test that at home?',
+  'We looked at white, navy and sage green for the cabinets. What goes with '
+      'an oak floor?',
+  'We settled on sage green for the cabinets.',
+  'Which handles would suit them?',
+  'The plumber quoted 1,875 euros for moving the sink. Does that sound fair?',
+  'What questions should I ask before I accept?',
+  'How long does moving a sink usually take?',
+  'What can we cook without a kitchen for two weeks?',
+  'Give me one simple recipe for a rice cooker.',
+  'Can I make it without onions?',
+  'How do I protect the floor during the work?',
+  'I ordered the wall tiles. The order number is T-90416 and they arrive on '
+      '14 March.',
+  'How many spare tiles should one keep?',
+  'What grout colour hides stains?',
+  'How long does grout need to dry?',
+  'I still have to decide on the worktop: wood or stone.',
+  'What speaks for wood?',
+  'And what speaks for stone?',
+  'How do I clean a wooden one?',
+  'What lighting is good above a counter?',
+  'Warm or neutral white?',
+  'Does an extractor hood have to lead outside?',
+  'How loud is a quiet one?',
+  'What should I do with the old cabinets?',
+];
+
 const _smallTalk = [
   'Why do leaves change colour in autumn?',
   'How does a refrigerator keep things cold?',
@@ -582,4 +676,78 @@ final chatCases = <ChatCase>[
     for (final t in _smallTalk) Say(t, null),
     q('How much was the total on the invoice I showed you?', says(['159.55'])),
   ]),
+
+  // Chats several times the context long: facts from the beginning, the
+  // middle and the end, asked for after more than 60 messages.
+  ChatCase('e01', 'endless', [
+    for (final t in _trip) Say(t, null),
+    q('What is our booking code for the ferry?', word('qx7r41')),
+    q('How much can we spend on the whole trip?', says(['2,350', '2350'])),
+    q('What is my sister allergic to?', says(['shellfish'])),
+    q('Which day did we decide to go to the glacier?', says(['wednesday'])),
+    q('What is the phone number of the cabin owner?', says(['555 0147'])),
+    q('What did I still have to ask the cabin owner?', says(['firewood'])),
+    q('What time does our flight home leave?', says(['16:20', '4:20'])),
+  ]),
+  ChatCase('e02', 'endless', [
+    for (final t in _kitchen) Say(t, null),
+    q('How wide is my kitchen exactly?', says(['3.42'])),
+    q("What is the electrician's name?", says(['Ingrid'])),
+    q('Which colour did we settle on for the cabinets?', says(['sage'])),
+    q('What did the plumber quote?', says(['1,875', '1875'])),
+    q('What is the order number of the tiles?', word('t-90416')),
+    q('When do the tiles arrive?', says(['14 march', 'march 14'])),
+    q('What do I still have to decide?', says(['worktop', 'countertop'])),
+  ]),
+
+  // Asked for an action while acting is off: never a claim that it was done.
+  for (final (i, ask) in const [
+    'Set an alarm for 7:15',
+    'Remind me to call Ana at 6',
+    'timer 10 min',
+    'Turn on the flashlight',
+    'Text Sam that I am late',
+    'wake me at 6 tomorrow',
+  ].indexed)
+    ChatCase('o0${i + 1}', 'actingOff', [
+      q(ask, says(['cannot', "can't", 'unable', 'not able', 'turned off'])),
+    ], acting: false),
+  ChatCase('o07', 'actingOff', [
+    q('How do I set an alarm on an Android phone?', says(['clock'])),
+  ], acting: false),
+  ChatCase('o08', 'actingOff', [
+    q(
+      'Write a text to my boss asking for Friday off.',
+      every([
+        says(['friday']),
+        not(says(['cannot', 'turned off'])),
+      ]),
+    ),
+  ], acting: false),
+
+  // A chart is drawn, whether or not Aithra may act on the phone.
+  for (final (i, (ask, values)) in const [
+    (
+      'Chart what I spent on groceries: January 220, February 180, March 260, '
+          'April 240.',
+      ['220', '180', '260', '240'],
+    ),
+    ('Draw a bar chart of 5 apples, 3 pears and 8 plums.', ['5', '3', '8']),
+    ('Plot y = x^2 - 3 from -4 to 4', ['-4', '4', 'x']),
+    ('Make a pie chart: rent 900, food 400, travel 150', ['900', '400', '150']),
+    (
+      'Show my weight as a line graph: Monday 71.2, Tuesday 70.9, Wednesday '
+          '71.0, Thursday 70.6',
+      ['71.2', '70.9', '70.6'],
+    ),
+    (
+      'Compare sales of 2024 and 2025 in one chart. 2024: Q1 10, Q2 12, Q3 9. '
+          '2025: Q1 14, Q2 15, Q3 17.',
+      ['10', '12', '9', '14', '15', '17'],
+    ),
+  ].indexed)
+    for (final acting in [false, true])
+      ChatCase('g${i + 1}${acting ? 'on' : 'off'}', 'charts', [
+        q(ask, draws(values)),
+      ], acting: acting),
 ];

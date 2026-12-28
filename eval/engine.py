@@ -3,8 +3,8 @@ answers on a phone.
 
 Reads one JSON request per line on stdin and writes JSON lines on stdout:
 `token` events while a reply streams, then one `result` or `error` carrying
-the request's `id`. It mirrors `LiteRtEngine.kt`: one kept chat conversation,
-one prepared opening, and a call the runtime cannot parse kept out of the
+the request's `id`. It mirrors `LiteRtEngine.kt`: one chat state,
+kept or prepared, and a call the runtime cannot parse kept out of the
 text. Every generation is also appended to the trace file with the exact
 prompt and its token count by part.
 """
@@ -37,6 +37,13 @@ CALL_OPEN = "<|tool_call>"
 
 # Embedder.DIMS
 EMBEDDING_DIMS = 256
+
+
+def unparsed_call(error):
+    """The call in the engine's message that it could not be parsed."""
+    _, found, rest = error.partition("full response: ")
+    at = rest.find(CALL_OPEN)
+    return rest[at:].split("\nerror:", 1)[0] if found and at >= 0 else None
 
 
 class DeclaredTool(Tool):
@@ -139,7 +146,6 @@ class Engine:
         self._engine = None
         self._embedder = None
         self._kept = None
-        self._opening = None
         self._held = None
 
     def load(self, r):
@@ -165,10 +171,10 @@ class Engine:
         }
 
     def unload(self):
-        for held in [self._kept, self._opening, self._held]:
+        for held in [self._kept, self._held]:
             if held:
                 held["conversation"].close()
-        self._kept = self._opening = self._held = None
+        self._kept = self._held = None
         if self._engine:
             self._engine.close()
             self._engine = None
@@ -206,12 +212,18 @@ class Engine:
         )
 
     def prepare(self, r):
-        """The opening a new chat's first reply will take."""
-        turns = [{"role": "system", "text": r["system"]}]
-        if self._opening:
-            self._opening["conversation"].close()
-        self._opening = {"conversation": self._open(turns, r), "key": self._key(turns, r)}
+        """The turns a chat's next reply will start from."""
+        key = self._key(r["turns"], r)
+        if r.get("reuse", True) and self._kept and self._kept["key"] == key:
+            return {}
+        self._drop_kept()
+        self._kept = {"conversation": self._open(r["turns"], r), "key": key}
         return {}
+
+    def _drop_kept(self):
+        if self._kept:
+            self._kept["conversation"].close()
+        self._kept = None
 
     def _key(self, prefix, r):
         return (tuple(identity(t) for t in prefix), self._opened_with(r))
@@ -222,13 +234,12 @@ class Engine:
         keep = r.get("keepContext") and not r.get("thinking")
         key = self._key(prefix, r)
         conversation, reused, opening = None, 0, 0
+        if keep and not r.get("reuse", True):
+            self._drop_kept()
         if keep and self._kept and self._kept["key"] == key:
             conversation = self._kept["conversation"]
             reused = conversation.token_count
             self._kept = None
-        elif keep and self._opening and self._opening["key"] == key:
-            conversation = self._opening["conversation"]
-            self._opening = None
         elif r.get("holdOpening") and len(prefix) == 1:
             if not self._held or self._held["key"] != key:
                 if self._held:
@@ -238,9 +249,8 @@ class Engine:
             opening = self._held["tokens"]
         if conversation is None:
             conversation = self._open(prefix, r)
-        if keep and self._kept:
-            self._kept["conversation"].close()
-            self._kept = None
+        if keep:
+            self._drop_kept()
 
         options = {}
         if r.get("maxTokens"):
@@ -253,7 +263,19 @@ class Engine:
         text, calls, unreadable = "", [], None
         first = None
         start = time.perf_counter()
-        for chunk in conversation.send_message_async(message(last), **options):
+        chunks = iter(conversation.send_message_async(message(last), **options))
+        while True:
+            try:
+                chunk = next(chunks, None)
+            except RuntimeError as e:
+                # The engine ends a reply whose call it cannot parse with an
+                # error, and the call is in its message alone.
+                unreadable = unparsed_call(str(e))
+                if unreadable is None:
+                    raise
+                break
+            if chunk is None:
+                break
             if first is None:
                 first = time.perf_counter()
             piece = "".join(

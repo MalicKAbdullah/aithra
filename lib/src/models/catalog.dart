@@ -104,6 +104,7 @@ class ModelFacts {
     required this.maxContextTokens,
     required this.dynamicContext,
     required this.thinks,
+    required this.drafts,
     required this.sampling,
     this.kvCache,
   });
@@ -119,6 +120,7 @@ class ModelFacts {
       _ => null,
     },
     thinks: m['thinks']! as bool,
+    drafts: m['drafts']! as bool,
     sampling: switch (m['sampler']) {
       final Map s => Sampling(
         temperature: (s['temperature']! as num).toDouble(),
@@ -145,14 +147,11 @@ class ModelFacts {
   final ({int tokens, int bytesPerToken})? kvCache;
   final bool thinks;
 
+  /// The file declares a drafting model (see [ModelSpec.drafts]).
+  final bool drafts;
+
   /// The sampler settings the file's makers recommend, when it says.
   final Sampling? sampling;
-
-  /// The most context the file can be loaded with: a compiled one; for
-  /// one chosen at load, as far as the cache tensors go (null when they
-  /// are not described, and the file then loads only with the engine's
-  /// size, [maxContextTokens]).
-  int? get contextLimit => dynamicContext ? kvCache?.tokens : maxContextTokens;
 }
 
 /// A model Aithra knows how to download and run.
@@ -174,8 +173,12 @@ class ModelSpec {
     this.kind = ModelKind.chat,
     this.sampling = Sampling.gemma,
     this.thinks = false,
+    this.drafts = false,
     this.kvBytesPerToken,
-    this.contextLimit,
+    this.cacheBytes = 0,
+    this.replacedBy,
+    this.otherwise,
+    this.wrongOnGpus = const [],
   }) : assert(
          sha256 == null || kvBytesPerToken != null,
          'A catalog model states what its cache costs.',
@@ -199,45 +202,33 @@ class ModelSpec {
   /// Accepts images.
   final bool vision;
 
-  /// KV-cache size requested at load. Before the file is on the phone this
-  /// is the size its fit is judged by; once it is, [withFacts] takes the
-  /// file's own (for a size chosen at load, the size LiteRT-LM picks), and
-  /// once this phone has measured what a context costs, the largest that
-  /// fits its memory ([withContext], see ContextCost). Gemma 4 E2B
+  /// KV-cache size requested at load. A file with a compiled size replaces
+  /// it once it is on the phone ([withFacts]); the size a file with a free
+  /// one names is LiteRT-LM's choice, not a limit, and is not taken. A
+  /// longer chat is folded to fit it (ChatFolder). Gemma 4 E2B
   /// and E4B keep a key and value per token only in their few
   /// global-attention layers (the sliding-window layers hold 512), about
   /// 6 KB a token for E2B and 16 KB for E4B at 16 bits, and a
   /// turn prefills only its new message once the chat's state is kept.
   final int contextTokens;
 
-  /// The most context the file can be loaded with (a LiteRT-LM bundle's
-  /// cache tensors, a GGUF file's `context_length`); null when the file
-  /// does not say, and [contextTokens] is then all it is loaded with. The
-  /// size between the two is chosen from what this phone measured a
-  /// context to cost (ContextCost).
-  final int? contextLimit;
+  /// What the engine keeps on storage beside the file after its first load
+  /// (see EngineCache.kt), counted before a replacement is downloaded.
+  final int cacheBytes;
 
-  /// This model loaded with [tokens] of context.
-  ModelSpec withContext(int tokens) => ModelSpec(
-    id: id,
-    name: name,
-    summary: summary,
-    url: url,
-    fileName: fileName,
-    sha256: sha256,
-    sizeBytes: sizeBytes,
-    runtime: runtime,
-    backends: backends,
-    vision: vision,
-    contextTokens: tokens,
-    contextLimit: contextLimit,
-    fixedContext: fixedContext,
-    experimental: experimental,
-    kind: kind,
-    sampling: sampling,
-    thinks: thinks,
-    kvBytesPerToken: kvBytesPerToken,
-  );
+  /// The catalog id of the file that takes this one's place. New users are
+  /// offered only that one; whoever has this file keeps it until they accept
+  /// the switch (ModelSwitch).
+  final String? replacedBy;
+
+  /// The catalog id of the file for phones this one does not run on: those
+  /// with a GPU of [wrongOnGpus], and those where its tuning found no
+  /// backend that answers correctly (PhoneFiles).
+  final String? otherwise;
+
+  /// GPU families, as their drivers name them, on which this file is known
+  /// to write nonsense, so it is not downloaded there to find out.
+  final List<String> wrongOnGpus;
 
   /// [contextTokens] is compiled into the file, so the engine is not asked
   /// for a size (LiteRT-LM's `isDynamicContext` is false for it).
@@ -250,6 +241,12 @@ class ModelSpec {
   /// read from the file), offered as "Think longer".
   final bool thinks;
 
+  /// The file holds a small model that proposes the next words, for the
+  /// large one to check together. LiteRT-LM fails to load a file asked to
+  /// draft without one. The file says so itself, except one built for GPUs
+  /// alone, whose drafter is inside its weights and is stated here.
+  final bool drafts;
+
   /// Bytes the key and value caches take per token: used to judge whether
   /// the model fits the phone's free memory. A LiteRT-LM file on the phone
   /// states its own (its cache tensors); before that, every catalog model
@@ -261,8 +258,7 @@ class ModelSpec {
   final int? kvBytesPerToken;
 
   /// This model as the file on the phone describes it: the context it
-  /// loads with and the most it can ([contextLimit]), its recommended
-  /// sampler settings and whether it can think.
+  /// loads with, its recommended sampler settings and whether it can think.
   ModelSpec withFacts(ModelFacts f) => ModelSpec(
     id: id,
     name: name,
@@ -274,19 +270,23 @@ class ModelSpec {
     runtime: runtime,
     backends: backends,
     vision: vision,
-    contextTokens: f.maxContextTokens,
-    contextLimit: f.contextLimit,
+    contextTokens: f.dynamicContext ? contextTokens : f.maxContextTokens,
     fixedContext: !f.dynamicContext,
     experimental: experimental,
     kind: kind,
     sampling: f.sampling ?? sampling,
     thinks: f.thinks,
+    drafts: drafts || f.drafts,
     // The file's own cache, once it is on the phone, over the published
     // config's.
     kvBytesPerToken: switch (f.kvCache) {
       (:final bytesPerToken, tokens: _) => bytesPerToken,
       null => kvBytesPerToken,
     },
+    cacheBytes: cacheBytes,
+    replacedBy: replacedBy,
+    otherwise: otherwise,
+    wrongOnGpus: wrongOnGpus,
   );
 
   /// A model the user imported from a file: run with the backends its
@@ -333,16 +333,13 @@ class ModelSpec {
         ),
         _ => facts!.maxContextTokens,
       },
-      contextLimit: switch (runtime) {
-        Runtime.llamacpp => meta?['contextLength'] as int?,
-        _ => facts!.contextLimit,
-      },
       kvBytesPerToken: switch (runtime) {
         Runtime.llamacpp => null,
         _ => facts!.kvCache?.bytesPerToken,
       },
       fixedContext: facts != null && !facts.dynamicContext,
       thinks: facts?.thinks ?? false,
+      drafts: facts?.drafts ?? false,
     );
   }
 }
@@ -353,8 +350,51 @@ const _hf = 'https://huggingface.co';
 /// size and SHA-256 cannot change under a download. Sizes are the exact
 /// Hugging Face file sizes, used to tell a finished file from a partial one.
 const List<ModelSpec> catalog = [
+  // The names of these two files must not begin with that of the file they
+  // replace: the engine's cache of a deleted model is found by the start of
+  // its name (EngineCache.kt).
+  //
+  // Built by Google for GPUs alone: it has no CPU part.
+  ModelSpec(
+    id: 'gemma4-e2b-gpu',
+    otherwise: 'gemma4-e2b-fast',
+    wrongOnGpus: ['PowerVR'],
+    drafts: true,
+    name: 'Gemma 4 E2B',
+    summary: 'Best balance of speed and quality. Understands images.',
+    url:
+        '$_hf/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it-gpu.litertlm',
+    fileName: 'gemma4-e2b-gpu.litertlm',
+    sha256: '3128b3d7ac7f261fce24d69fb25f1c6138be9abda54f54d6693c759564121396',
+    sizeBytes: 2386877044,
+    runtime: Runtime.litertlm,
+    backends: [BackendOption.gpu],
+    vision: true,
+    contextTokens: 4096,
+    kvBytesPerToken: 6 * 1024,
+    cacheBytes: 1000 * 1000 * 1000,
+  ),
+  ModelSpec(
+    id: 'gemma4-e2b-fast',
+    name: 'Gemma 4 E2B',
+    summary: 'Best balance of speed and quality. Understands images.',
+    url:
+        '$_hf/litert-community/gemma-4-E2B-it-litert-lm/resolve/ee5aff3ceb300961612fa38b314dd4ff8dfabea0/gemma-4-E2B-it.litertlm',
+    fileName: 'gemma4-e2b-fast.litertlm',
+    sha256: '3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415',
+    sizeBytes: 2481831936,
+    runtime: Runtime.litertlm,
+    backends: [BackendOption.gpu, BackendOption.cpu],
+    vision: true,
+    contextTokens: 4096,
+    kvBytesPerToken: 6 * 1024,
+    cacheBytes: 1000 * 1000 * 1000,
+  ),
+  // Reduced precision changes digits in this file's answers on some GPUs
+  // (LiteRT-LM issue 4001), so it is not among its backends.
   ModelSpec(
     id: 'gemma4-e2b',
+    replacedBy: 'gemma4-e2b-gpu',
     name: 'Gemma 4 E2B',
     summary: 'Best balance of speed and quality. Understands images.',
     url:
@@ -363,9 +403,9 @@ const List<ModelSpec> catalog = [
     sha256: '181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c',
     sizeBytes: 2588147712,
     runtime: Runtime.litertlm,
-    backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
+    backends: [BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
-    contextTokens: 8192,
+    contextTokens: 4096,
     kvBytesPerToken: 6 * 1024,
   ),
   ModelSpec(
@@ -380,7 +420,7 @@ const List<ModelSpec> catalog = [
     runtime: Runtime.litertlm,
     backends: [BackendOption.gpu, BackendOption.gpuFp32, BackendOption.cpu],
     vision: true,
-    contextTokens: 8192,
+    contextTokens: 4096,
     kvBytesPerToken: 16 * 1024,
   ),
   ModelSpec(

@@ -56,8 +56,10 @@ class FakeNative extends NativeBridge with FakeReplies {
   Future<List<Map<String, Object?>>> dbRecall(
     String modelPath,
     String query,
-    String? excludeConv,
-  ) async {
+    String convId, {
+    required int foldedUpto,
+    required bool others,
+  }) async {
     recallQueries.add(query);
     if (recallError != null) throw recallError!;
     return recallRows;
@@ -104,15 +106,40 @@ void main() {
     await gated.refresh();
     expect(gated.availability(embeddingModel), isA<Unsupported>());
     expect(gated.readyModels, isEmpty);
-    expect(await gatedIndex.recall('my trip to Oslo', 'c1'), isA<RecallOff>());
+    expect(
+      await gatedIndex.recall(
+        'my trip to Oslo',
+        'c1',
+        foldedUpto: 0,
+        others: true,
+      ),
+      isA<RecallOff>(),
+    );
     final litert = catalog.firstWhere((m) => m.runtime == Runtime.litertlm);
     expect(gated.availability(litert), isA<NotDownloaded>());
   });
 
   test('recall is off without the embedding model', () async {
     await models.refresh();
-    expect(await index.recall('my trip to Oslo', 'c1'), isA<RecallOff>());
+    expect(
+      await index.recall('my trip to Oslo', 'c1', foldedUpto: 0, others: true),
+      isA<RecallOff>(),
+    );
     expect(native.recallQueries, isEmpty);
+  });
+
+  test('without other chats only a folded chat is looked through', () async {
+    native.embedderOnPhone = true;
+    await models.refresh();
+    Future<RecallOutcome> recall(int foldedUpto) =>
+        index.recall('the ferry', 'c1', foldedUpto: foldedUpto, others: false);
+    expect(await recall(0), isA<RecallOff>());
+    expect(native.recallQueries, isEmpty);
+    native.recallRows = [
+      {'convId': 'c1', 'role': 'user', 'content': 'It is at nine.'},
+    ];
+    final out = await recall(12) as Recalled;
+    expect(out.messages.single.ofThisChat, isTrue);
   });
 
   test('recalled messages come back on one line, clipped, with who wrote '
@@ -121,14 +148,22 @@ void main() {
       ..embedderOnPhone = true
       ..recallRows = [
         {
+          'convId': 'c2',
           'role': 'user',
           'content': 'Booked the\n\nferry to Oslo ${'x' * 300}',
           'score': 0.7,
         },
-        {'role': 'model', 'content': 'The ferry leaves at nine.', 'score': 0.6},
+        {
+          'convId': 'c2',
+          'role': 'model',
+          'content': 'The ferry leaves at nine.',
+          'score': 0.6,
+        },
       ];
     await models.refresh();
-    final out = await index.recall('my trip to Oslo', 'c1') as Recalled;
+    final out =
+        await index.recall('my trip to Oslo', 'c1', foldedUpto: 0, others: true)
+            as Recalled;
     final [asked, answered] = out.messages;
     expect(asked.fromUser, isTrue);
     expect(asked.text, startsWith('Booked the ferry to Oslo'));
@@ -164,11 +199,19 @@ void main() {
         ..recallError = PlatformException(code: 'embed', message: 'bad model');
       await models.refresh();
       await pumpEventQueue();
-      final first = await index.recall('trip', 'c1');
+      final first = await index.recall(
+        'trip',
+        'c1',
+        foldedUpto: 0,
+        others: true,
+      );
       expect(first, isA<RecallFailed>());
       expect((first as RecallFailed).message, 'bad model');
       expect(index.failure, 'bad model');
-      expect(await index.recall('again', 'c1'), isA<RecallFailed>());
+      expect(
+        await index.recall('again', 'c1', foldedUpto: 0, others: true),
+        isA<RecallFailed>(),
+      );
       expect(native.recallQueries, ['trip']);
       expect(await index.search('ferry'), isEmpty);
       expect(native.searches, isEmpty);
@@ -176,7 +219,10 @@ void main() {
       native.recallError = null;
       index.retry();
       expect(index.failure, isNull);
-      expect(await index.recall('trip', 'c1'), isA<Recalled>());
+      expect(
+        await index.recall('trip', 'c1', foldedUpto: 0, others: true),
+        isA<Recalled>(),
+      );
     },
   );
 

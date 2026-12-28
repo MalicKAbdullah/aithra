@@ -89,6 +89,7 @@ class NativeBridge {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) => _map('engine.load', {
     'runtime': runtime,
     'path': path,
@@ -97,10 +98,12 @@ class NativeBridge {
     'vision': vision,
     'maxTokens': maxTokens,
     'contextSize': contextSize,
+    'drafts': drafts,
   });
 
   /// A [background] generation is cancelled by any foreground one, from
   /// this engine or the other (the app and the Ask sheet share the model).
+  /// Without [reuse], a kept state is dropped instead of continued.
   Future<Map<String, Object?>> generate({
     required int requestId,
     required List<EngineTurn> turns,
@@ -110,6 +113,7 @@ class NativeBridge {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,
@@ -125,54 +129,32 @@ class NativeBridge {
     'tools': tools,
     'ignoreEos': ignoreEos,
     'keepContext': keepContext,
+    'reuse': reuse,
     'holdOpening': holdOpening,
     'background': background,
   });
 
-  /// The model's greedy answer to the user turn made of [pieces], for the
-  /// app's own use: any reply cancels it, at the latest when the piece being
-  /// read is done.
-  Future<Map<String, Object?>> measure({
-    required int requestId,
-    required List<String> pieces,
-    required int maxTokens,
-    required bool ignoreEos,
-  }) => _map('engine.generate', {
-    'requestId': requestId,
-    'turns': [EngineTurn('user', pieces.join()).toMap()],
-    // A prompt that is one piece is read like a chat's, with its speeds.
-    'pieces': pieces.length > 1 ? pieces : const <String>[],
-    'maxTokens': maxTokens,
-    'temperature': 0.0,
-    'topK': 1,
-    'topP': 1.0,
-    'thinking': false,
-    'tools': null,
-    'ignoreEos': ignoreEos,
-    'keepContext': false,
-    'holdOpening': false,
-    'background': true,
+  /// Has the engine process the [turns] a chat's next reply starts from
+  /// (LlmEngine.prepare); without [reuse], also when it holds exactly them.
+  Future<void> prepare({
+    required List<EngineTurn> turns,
+    required double temperature,
+    required int topK,
+    required double topP,
+    required String? tools,
+    required bool reuse,
+  }) => _channel.invokeMethod<void>('engine.prepare', {
+    'turns': [for (final t in turns) t.toMap()],
+    'temperature': temperature,
+    'topK': topK,
+    'topP': topP,
+    'tools': tools,
+    'reuse': reuse,
   });
 
   /// Exact tokens each turn adds to a prompt and the prompt's remaining
   /// overhead, from the loaded model's tokenizer; both null when its
   /// runtime has none.
-  /// Has the engine process a new chat's opening ahead of its first reply
-  /// (LlmEngine.prepareOpening).
-  Future<void> prepareOpening({
-    required String system,
-    required double temperature,
-    required int topK,
-    required double topP,
-    required String? tools,
-  }) => _channel.invokeMethod<void>('engine.prepareOpening', {
-    'system': system,
-    'temperature': temperature,
-    'topK': topK,
-    'topP': topP,
-    'tools': tools,
-  });
-
   Future<({List<int>? counts, int? overhead})> countTokens(
     List<EngineTurn> turns,
   ) async {
@@ -433,6 +415,11 @@ class NativeBridge {
         'stats': stats,
       });
 
+  /// Replaces what is kept about how message [id] was written; its text and
+  /// what is derived from it stay.
+  Future<void> dbSetStats(int id, String stats) =>
+      _channel.invokeMethod('db.setStats', {'id': id, 'stats': stats});
+
   /// Caches token counts (message id → count) made by [model]'s tokenizer.
   Future<void> dbSetTokens(Map<int, int> counts, String model) =>
       _channel.invokeMethod('db.setTokens', {
@@ -510,11 +497,15 @@ class NativeBridge {
   Future<List<Map<String, Object?>>> dbRecall(
     String modelPath,
     String query,
-    String? excludeConv,
-  ) => _rows('db.recall', {
+    String convId, {
+    required int foldedUpto,
+    required bool others,
+  }) => _rows('db.recall', {
     'modelPath': modelPath,
     'query': query,
-    'excludeConv': excludeConv,
+    'convId': convId,
+    'foldedUpto': foldedUpto,
+    'others': others,
   });
 
   /// Messages closest in meaning to [query], one per conversation.
@@ -831,18 +822,6 @@ class NativeBridge {
   // -- Device & files -------------------------------------------------------
 
   Future<Map<String, Object?>> deviceInfo() => _map('device.info');
-
-  /// `budgetBytes`: what this process can hold before the low-memory
-  /// killer acts on it, with the `availBytes`, `ownedBytes` and
-  /// `thresholdBytes` it is made of (see ProcessMemory.kt).
-  Future<Map<String, Object?>> memoryBudget() => _map('memory.budget');
-
-  /// When the app was last killed for low memory while in use; null when
-  /// it never was.
-  Future<DateTime?> lastLowMemoryKill() async {
-    final ms = await _call<int?>('memory.lastLowMemoryKill');
-    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
-  }
 
   /// Whether the run of the app that was at work at [since] was closed in an
   /// ordinary way, not by a crash, a low-memory kill in use, or an end

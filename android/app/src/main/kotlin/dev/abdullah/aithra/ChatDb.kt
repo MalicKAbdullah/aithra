@@ -508,6 +508,11 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         return result
     }
 
+    /** Replaces what is kept about how message [id] was written, and nothing else. */
+    fun setStats(id: Long, stats: String) {
+        writableDatabase.update("messages", ContentValues().apply { put("stats", stats) }, "id = ?", arrayOf(id.toString()))
+    }
+
     fun updateMessage(id: Long, content: String, stats: String?) {
         writableDatabase.transaction {
             // The text changed, so its vector is stale; the indexer redoes it.
@@ -939,22 +944,35 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
     }
 
     /**
-     * Past messages from other conversations related to [query], most
-     * similar first: those whose similarity is beyond what unrelated
-     * messages reach (see [Relatedness]). The embedding model reads as much
-     * of a message as its own context holds.
+     * Past messages related to [query] that the prompt of [convId] does not
+     * carry, most similar first: its own before [foldedUpto] and, with
+     * [others], those of other conversations. Related are those whose
+     * similarity is beyond what unrelated messages reach (see
+     * [Relatedness]). The embedding model reads as much of a message as its
+     * own context holds.
      */
-    fun recall(embedder: TextEmbedder, modelPath: String, query: String, excludeConv: String?): List<Map<String, Any?>> {
+    fun recall(
+        embedder: TextEmbedder,
+        modelPath: String,
+        query: String,
+        convId: String,
+        foldedUpto: Int,
+        others: Boolean,
+    ): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
         val q = embedder.embedQuery(modelPath, query.trim())
-        return rankAndLoad(embedder, modelPath, q, excludeConv)
+        val folded = readableDatabase.rawQuery(
+            "SELECT id FROM messages WHERE conv_id = ? AND arch = 0 AND seq < ?",
+            arrayOf(convId, foldedUpto.toString()),
+        ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+        return rankAndLoad(embedder, modelPath, q) { if (it.convId == convId) it.msgId in folded else others }
     }
 
     /** Messages related to [query], best first, one per conversation. */
     fun searchMessages(embedder: TextEmbedder, modelPath: String, query: String): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
         val q = embedder.embedQuery(modelPath, query.trim())
-        return rankAndLoad(embedder, modelPath, q, null).distinctBy { it["convId"] }
+        return rankAndLoad(embedder, modelPath, q) { true }.distinctBy { it["convId"] }
     }
 
     /** How many messages have a vector, of all messages. */
@@ -1020,9 +1038,13 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         var docCount = 0
         val sims = FloatArray(usable.size * all.size)
         val docSims = FloatArray(usable.size * all.size)
+        // Messages of one chat tend to share its subject, so unrelated pairs
+        // are taken across chats; a first chat has only its own to go by.
+        val oneChat = all.all { it.convId == all[0].convId }
         for ((i, s) in usable.withIndex()) {
             for (other in all) {
-                if (other.convId == s.convId || other.v.size != queries[i].size) continue
+                val sameSubject = if (oneChat) other.msgId == s.msgId else other.convId == s.convId
+                if (sameSubject || other.v.size != queries[i].size) continue
                 sims[count++] = dot(queries[i], other.v)
                 docSims[docCount++] = dot(s.v, other.v)
             }
@@ -1048,10 +1070,10 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
      * query that resembles nothing finds nothing; until enough messages
      * exist to tell what unrelated looks like, nothing is related.
      */
-    private fun rankAndLoad(embedder: TextEmbedder, modelPath: String, q: FloatArray, excludeConv: String?): List<Map<String, Any?>> {
+    private fun rankAndLoad(embedder: TextEmbedder, modelPath: String, q: FloatArray, among: (Vec) -> Boolean): List<Map<String, Any?>> {
         val all = vectors()
         val fit = nullFit(embedder, modelPath, all) ?: return emptyList()
-        val candidates = all.filter { it.convId != excludeConv && it.v.size == q.size }
+        val candidates = all.filter { it.v.size == q.size && among(it) }
         if (candidates.isEmpty()) return emptyList()
         val threshold = Relatedness.threshold(fit.query, candidates.size)
         val top = candidates.map { it to dot(q, it.v) }.filter { it.second > threshold }.sortedByDescending { it.second }

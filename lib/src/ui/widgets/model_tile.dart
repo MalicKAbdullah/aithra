@@ -66,7 +66,7 @@ class ModelTile extends StatelessWidget {
         : fitFor(spec, totalRamMb: ram, availRamMb: free);
     final speed = _measuredSpeed(s.settings.calibrations[spec.id]);
     final badges = [
-      if (s.models.recommended == spec) badge('Recommended', c.accent),
+      if (s.assistant.recommended == spec) badge('Recommended', c.accent),
       switch (fit) {
         Fit.comfortable => badge('Fits comfortably', c.positive),
         Fit.tight => badge('Tight on memory', c.warning),

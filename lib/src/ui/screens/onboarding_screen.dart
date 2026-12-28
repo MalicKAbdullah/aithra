@@ -30,7 +30,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   static bool _modelReady(BuildContext context) {
     final s = context.services;
-    final suggested = s.models.recommended;
+    final suggested = s.assistant.recommended;
     return s.assistant.activeModel != null ||
         (suggested != null && s.models.availability(suggested) is Ready);
   }
@@ -252,13 +252,13 @@ class _Download extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.services;
     return ListenableBuilder(
-      listenable: s.models,
+      listenable: Listenable.merge([s.models, s.assistant]),
       builder: (context, _) => _page(context, s),
     );
   }
 
   Widget _page(BuildContext context, Services s) {
-    final suggested = s.models.recommended;
+    final suggested = s.assistant.recommended;
     final memory = switch (s.models.totalRamMb) {
       final mb? => ' (${(mb / 1024).round()} GB of memory)',
       null => '',

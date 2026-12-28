@@ -9,13 +9,13 @@ import java.io.File
 /**
  * What a LiteRT-LM bundle says about itself (`ModelInfo.from`): the
  * context it loads with by default, whether that size is chosen at load,
- * its key and value cache ([LiteRtKvCache]), whether it can think, and the
+ * its key and value cache ([LiteRtKvCache]), whether it can think and draft, and the
  * sampler settings its makers recommend. Read once per file.
  */
 object LiteRtModelInfo {
     private val cache = HashMap<String, Map<String, Any?>>()
 
-    /** `maxContextTokens`, `dynamicContext`, `kvTokens`, `kvBytesPerToken`, `thinks` and `sampler`, or `problem` when the file cannot be read. */
+    /** `maxContextTokens`, `dynamicContext`, `kvTokens`, `kvBytesPerToken`, `thinks`, `drafts` and `sampler`, or `problem` when the file cannot be read. */
     @Synchronized
     fun of(file: File): Map<String, Any?> = cache.getOrPut("${file.path}|${file.length()}|${file.lastModified()}") {
         try {
@@ -29,6 +29,7 @@ object LiteRtModelInfo {
                     "kvTokens" to cache?.tokens,
                     "kvBytesPerToken" to cache?.bytesPerToken,
                     "thinks" to (llm?.supportsThinking() ?: false),
+                    "drafts" to (llm?.hasSpeculativeDecodingSupport() ?: false),
                     // A bundle that leaves sampling unset (or greedy) reports
                     // zeros here; only a complete top-k/top-p recommendation
                     // is passed on, so the catalog's own settings apply

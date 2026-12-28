@@ -43,6 +43,9 @@ class ConversationCache<C : AutoCloseable> {
         return "turn $i differs (${processed[i].role} vs ${prefix[i].role})"
     }
 
+    /** Whether the held state has processed exactly [turns] under [sampling]. */
+    fun holds(turns: List<ChatTurn>, sampling: Any): Boolean = held != null && mismatch(turns, sampling) == null
+
     /** Holds [state], which has processed [turns], closing any other. */
     fun keep(state: C, turns: List<ChatTurn>, sampling: Any) {
         held?.close()

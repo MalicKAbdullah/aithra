@@ -21,6 +21,7 @@ import 'memory/memory_store.dart';
 import 'memory/recall_index.dart';
 import 'models/catalog.dart';
 import 'models/model_manager.dart';
+import 'models/model_switch.dart';
 import 'platform/native.dart';
 import 'tools/tool_kit.dart';
 import 'updates.dart';
@@ -103,6 +104,13 @@ class Services {
     native,
     settings,
     embedder: () => models.pathOf(embeddingModel),
+  );
+
+  /// The change to a newer file of the model on the phone.
+  late final ModelSwitch modelSwitch = ModelSwitch(
+    models: models,
+    assistant: assistant,
+    settings: settings,
   );
 
   /// The newer release of Aithra on GitHub, if there is one.

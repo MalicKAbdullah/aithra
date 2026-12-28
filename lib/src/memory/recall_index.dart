@@ -45,7 +45,8 @@ class SearchHit {
   final double score;
 }
 
-/// Cross-chat recall and message search by meaning. Messages are embedded
+/// Recall of messages a prompt no longer carries, and message search, by
+/// meaning. Messages are embedded
 /// by [embeddingModel] in small batches whenever the engine is free. A
 /// failure, while recalling or indexing, is kept in [failure] and shown to
 /// the user; recall then stays off until [retry] or the model is
@@ -105,20 +106,34 @@ class RecallIndex extends ChangeNotifier {
     indexInBackground();
   }
 
-  /// Past messages from chats other than [excludeConv] related to [query].
-  Future<RecallOutcome> recall(String query, String excludeConv) async {
+  /// Past messages related to [query] that the prompt of chat [convId] does
+  /// not carry: its own before [foldedUpto], and with [others] those of
+  /// other chats.
+  Future<RecallOutcome> recall(
+    String query,
+    String convId, {
+    required int foldedUpto,
+    required bool others,
+  }) async {
     final path = _path;
-    if (path == null) return const RecallOff();
+    if (path == null || (foldedUpto == 0 && !others)) return const RecallOff();
     final failed = failure;
     if (failed != null) return RecallFailed(failed);
     if (query.trim().isEmpty) return const Recalled([]);
     try {
-      final rows = await _native.dbRecall(path, query, excludeConv);
+      final rows = await _native.dbRecall(
+        path,
+        query,
+        convId,
+        foldedUpto: foldedUpto,
+        others: others,
+      );
       return Recalled([
         for (final r in rows)
           RecalledMessage(
             fromUser: r['role'] == 'user',
             text: oneLine(r['content']! as String) ?? '',
+            ofThisChat: r['convId'] == convId,
           ),
       ]);
     } on PlatformException catch (e) {

@@ -56,9 +56,58 @@ and nothing of the separate request is shown or read aloud.
 ## Acting off
 
 Acting is off until the user turns on **Act on your phone** (Settings, and the
-chat's menu). While it is off, the note and the tool are not in the prompt, no second request
-is ever made, and the prompt equals byte for byte that of an Aithra with no
-tools; the "acting off" tests in `test/chat_sessions_test.dart` hold it to that.
+chat's menu). While it is off, `use_phone` is not declared, no second request is
+ever made, and the opening says that Aithra cannot act on the phone: without
+it the model claims to have set the alarm it was asked for. The prompt equals
+byte for byte that of an Aithra with no tools; the "acting off" tests in
+`test/chat_sessions_test.dart` hold it to that.
+
+Past actions are told by what the app stored, never as words inside the
+model's own replies: words there are what the model writes at the next
+request, and nothing is done. While acting is on they are calls with their
+results. While it is off, the opening lists them and the exchanges that ran
+them leave the prompt.
+
+A chat can hold a false claim: a reply from a version of Aithra that did not
+tell the model whether it can act. Every reply is stored with whether it claims
+an action it did not run (`RunMetrics.claimsAction`); one of this version is
+stored as claiming none. One without a verdict is judged by the model once
+(`ClaimJudge`), in the background, when the user begins to write in its chat;
+a chat that is only read is never judged.
+
+The newest message carries a note beside it (`PhoneOffer.beside`) that names
+what was really done and says that nothing else was:
+
+- where the chat holds a claim, or a reply still to be judged;
+- while acting is off, where the chat holds both a real action and replies in
+  words. Without the note the model denies the action there.
+
+No other chat carries it, because the note also draws the answers to ordinary
+messages towards the phone. `eval/claim_cases.dart` measures this.
+
+## Remembering on request
+
+`remember(facts)` is declared wherever memory is on, whether or not Aithra may
+act on the phone. The app stores each fact first; the model then answers from
+the store's result, so a reply never confirms what was not kept. What the user
+only mentions is noticed in the background and not announced.
+
+## Charts
+
+A chart is a fenced spec in the reply. A model that has tools may write it as a
+call named after the fence; both are the same spec. One that cannot be drawn
+goes back to the model with the reason before the reply is stored, and the
+screen says that a chart is being drawn until then. The spec itself is never
+shown.
+
+## Long chats
+
+The older part of a chat lives on as notes in the opening, the newest
+exchanges word for word (`ChatFolder`). The notes are written ahead in the
+background, a stretch at a time, while the messages they cover are still in
+the prompt, so folding is a switch that needs no model and the next message
+does not wait for it. A detail that the notes leave out is found by recall,
+which searches the folded messages of the chat too.
 
 ## Which engine
 
@@ -96,12 +145,35 @@ the first picture: when the app then goes down without an ordinary end
 A backend of reduced precision that was never asked for the codes counts as
 unproven and gives way to any exact one until the model is tuned again.
 
-One of full precision loads with the context the phone holds. `ContextMeter`
-measures its memory while the app is open and idle, reading a long prompt in
-pieces: LiteRT-LM finishes what one call hands it even when cancelled, so a
-reply that arrives meanwhile waits for one piece at most. The answers are not
-used. In pieces, half precision answers nothing even where it works in a chat,
-so a check made that way would reject it for the wrong reason.
+Every backend loads with 4,096 tokens of context. A longer chat is folded to
+fit (see "Long chats"), so more context would only cost memory and speed.
+
+On a GPU, a file that holds a drafting model writes with it: the small model
+proposes the next words and the large one checks them together. Only words the
+large one would have written itself are taken, so answers do not change.
+
+## Which file of a model
+
+Gemma 4 E2B has two files. One is built for GPUs alone and is the faster where
+it runs; the other runs on every phone. `PhoneFiles` picks one per phone: the
+GPU file is passed over on a GPU family it is known to write nonsense on
+(`wrongOnGpus`, by the name the graphics driver gives), and once its tuning on
+the phone found no backend that answers correctly. The file for the other
+phones is named in `otherwise`. Only the picked one is offered.
+
+## Changing the model file
+
+A catalog entry with `replacedBy` is no longer offered to new users. Whoever
+has its file is offered the new one (`ModelSwitch`), with its size and the
+storage the change needs, which counts what the engine keeps beside the file.
+Nothing is downloaded until they agree. Their yes is stored; all else is read
+from the files on the phone, so an interrupted change goes on where it was.
+The old file answers until the new one is complete, matches its checksum and
+has passed its tuning, and is then deleted. A new file that cannot run on the
+phone is deleted instead, and the file for such phones is offered in its place.
+The same offer comes to a new user whose first file fails its tuning. The name of a new file must not begin with that of
+the old one, because `EngineCache` finds a deleted model's files by the start
+of its name.
 
 ## Measuring
 
@@ -109,6 +181,7 @@ so a check made that way would reject it for the wrong reason.
 a fake phone; `eval/checkout.sh` does the same for a released version;
 `eval/report.py` prints them side by side. The cases are split by a hash of
 their name within each category, alternately into `dev`, which prompts may be
-adjusted on, and `held`, which only confirms a finished change. A message
-that never ends counts as wrong. `docs/pixel-run.md` is the short run on a
+adjusted on, and `held`, which only confirms a finished change. The
+instruction cases (`eval/instruct_cases.dart`) instead hold back one of the
+three wordings of each kind. A message that never ends counts as wrong. `docs/pixel-run.md` is the short run on a
 real phone for what a computer cannot show.

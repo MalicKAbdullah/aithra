@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../platform/native.dart';
+import '../tools/tool_protocol.dart';
 import 'chart_spec.dart';
 import 'markdown.dart';
 import 'prompts.dart';
@@ -22,17 +25,40 @@ abstract final class ChartRepair {
   static List<BrokenChart> broken(String content) => [
     for (final b in parseMarkdown(content))
       if (b is MdCode && b.closed && ChartSpec.languages.contains(b.language))
-        if (_reason(b.language, b.code) case final reason?)
-          BrokenChart(b.language, b.code, reason),
+        ?check(b.language, b.code),
   ];
 
-  static String? _reason(String language, String source) {
+  /// Why [source] cannot be drawn, or null when it can.
+  static BrokenChart? check(String language, String source) {
     try {
       ChartSpec.parse(language, source);
       return null;
     } on FormatException catch (e) {
-      return e.message;
+      return BrokenChart(language, source, e.message);
     }
+  }
+
+  /// The reply [text] with every chart among [calls] as a fence in it, and
+  /// the other calls. A model that has tools may write a chart as a call to
+  /// one named after the fence; it is the same spec.
+  static ({String text, List<RawCall> calls}) fenced(
+    String text,
+    List<RawCall> calls,
+  ) {
+    bool isChart(RawCall c) => ChartSpec.languages.contains(c.name);
+    if (!calls.any(isChart)) return (text: text, calls: calls);
+    return (
+      text: [
+        if (text.trim().isNotEmpty) text,
+        for (final c in calls)
+          if (isChart(c))
+            '```${c.name}\n${c.written ?? jsonEncode(c.arguments)}\n```',
+      ].join('\n\n'),
+      calls: [
+        for (final c in calls)
+          if (!isChart(c)) c,
+      ],
+    );
   }
 
   static List<EngineTurn> prompt(BrokenChart chart) => [
@@ -47,11 +73,10 @@ abstract final class ChartRepair {
     ),
   ];
 
-  /// The corrected spec in a model [reply], or null when it still cannot be
-  /// drawn. A reply that wrapped the spec in a fence anyway is unwrapped.
-  static String? corrected(String language, String reply) {
+  /// The spec in a model [reply], without the fence it may have put around
+  /// it anyway.
+  static String specIn(String reply) {
     final fenced = parseMarkdown(reply).whereType<MdCode>().firstOrNull;
-    final source = (fenced?.code ?? reply).trim();
-    return _reason(language, source) == null ? source : null;
+    return (fenced?.code ?? reply).trim();
   }
 }

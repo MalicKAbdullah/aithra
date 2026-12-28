@@ -28,6 +28,7 @@ IconData appIconFor(String? appId) => switch (appId) {
   'files' => Icons.folder_outlined,
   'info' => Icons.calculate_outlined,
   'plan' => Icons.checklist_outlined,
+  'memory' => Icons.auto_awesome_outlined,
   _ => Icons.extension_outlined,
 };
 

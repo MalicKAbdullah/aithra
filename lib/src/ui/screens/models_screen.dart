@@ -7,6 +7,7 @@ import '../../models/import_candidate.dart';
 import '../../models/download_state.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
+import '../widgets/model_switch_card.dart';
 import '../widgets/model_tile.dart';
 import '../widgets/section_label.dart';
 
@@ -20,9 +21,16 @@ class ModelsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Models')),
       body: ListenableBuilder(
-        listenable: s.models,
+        listenable: Listenable.merge([s.models, s.assistant, s.modelSwitch]),
         builder: (context, _) {
           final imported = s.models.importedModels;
+          final change = s.modelSwitch;
+          // The new file of a model on the phone is offered by the card, and
+          // one that is not for this phone only to who has it.
+          final offered = {...?s.assistant.files?.chat.map((m) => m.id)};
+          bool listed(ModelSpec m) =>
+              m.id != change.to?.id &&
+              (offered.contains(m.id) || s.models.onDisk(m));
           return ListView(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.gutter,
@@ -37,14 +45,21 @@ class ModelsScreen extends StatelessWidget {
                 style: AithraType.bodySmall.copyWith(color: c.textSecondary),
               ),
               const SizedBox(height: AppSpacing.smd),
-              if (s.models.recommended case final pick?) ...[
+              if (change.stage != null) ...[
+                const ModelSwitchCard(),
+                const SizedBox(height: AppSpacing.sm + 2),
+              ],
+              if (s.assistant.recommended case final pick?
+                  when listed(pick)) ...[
                 const SectionLabel('Recommended for this phone'),
                 ModelTile(spec: pick),
                 const SizedBox(height: AppSpacing.sm + 2),
               ],
               const SectionLabel('All chat models'),
               for (final m in catalog)
-                if (m.kind == ModelKind.chat && m != s.models.recommended) ...[
+                if (m.kind == ModelKind.chat &&
+                    listed(m) &&
+                    m != s.assistant.recommended) ...[
                   ModelTile(spec: m),
                   const SizedBox(height: AppSpacing.sm + 2),
                 ],

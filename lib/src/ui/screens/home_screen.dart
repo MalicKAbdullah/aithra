@@ -241,7 +241,8 @@ class _ChatMenu extends StatelessWidget {
   }
 }
 
-/// What stands between the user and a reply: no model, a download, or tuning.
+/// What stands between the user and a reply: no model, a download, or tuning;
+/// otherwise a newer file of the model, until its offer has been opened.
 class _StatusBanner extends StatelessWidget {
   const _StatusBanner();
 
@@ -249,7 +250,7 @@ class _StatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.services;
     return ListenableBuilder(
-      listenable: Listenable.merge([s.models, s.assistant]),
+      listenable: Listenable.merge([s.models, s.assistant, s.modelSwitch]),
       builder: (context, _) {
         if (!s.models.loaded) return const SizedBox.shrink();
         final tuning = s.assistant.calibrating;
@@ -283,8 +284,20 @@ class _StatusBanner extends StatelessWidget {
                 : 'Testing ${tuning.label} (${tuning.done + 1} of ${tuning.total}). Chats work once this finishes.',
           );
         }
+        if (s.modelSwitch.unseen) {
+          return banner(
+            s.modelSwitch.repairs
+                ? '${s.modelSwitch.to!.name} needs another file here'
+                : 'A faster ${s.modelSwitch.to!.name} is ready',
+            s.modelSwitch.repairs
+                ? 'The one you have does not run on this phone.'
+                : 'It takes the place of the one you have.',
+            onTap: openModels,
+            action: 'See',
+          );
+        }
         if (s.assistant.activeModel != null) return const SizedBox.shrink();
-        final suggested = s.models.recommended;
+        final suggested = s.assistant.recommended;
         if (suggested == null) return const SizedBox.shrink();
         final download = s.models.availability(suggested);
         if (download is Downloading) {

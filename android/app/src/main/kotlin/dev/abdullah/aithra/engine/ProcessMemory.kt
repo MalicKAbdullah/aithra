@@ -10,15 +10,13 @@ import java.io.File
 
 /**
  * The memory this process holds that Android cannot take back without
- * killing it, and what it may still grow into: the figures a context size
- * is chosen by.
+ * killing it, and how the process last ended.
  *
  * Owned memory is anonymous and shared-memory pages (`RssAnon` and
  * `RssShmem`: the engine's allocations, CPU-side caches and activations)
  * plus graphics memory (`summary.graphics`: GPU buffers, which are not in
  * the resident set). The model's weights are mapped from its file, so the
- * kernel can drop and re-read them; they are left out on both sides of the
- * budget.
+ * kernel can drop and re-read them; they are left out.
  */
 object ProcessMemory {
     /** Anonymous and shared-memory pages resident now, in KB. */
@@ -35,41 +33,6 @@ object ProcessMemory {
     /** GPU and other graphics memory this process holds, in KB. */
     fun graphicsKb(): Long =
         Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.getMemoryStat("summary.graphics").toLong()
-
-    fun ownedKb(): Long = residentKb() + graphicsKb()
-
-    /**
-     * What this process can hold before the low-memory killer acts on it:
-     * - `availMem`: memory the system can hand out now, free pages and page
-     *   cache it can drop;
-     * - plus what this process already owns, which a larger load replaces
-     *   (the model is unloaded first);
-     * - minus `threshold`: at or below that much available memory the
-     *   system is in low-memory state and starts killing.
-     */
-    fun budget(context: Context): Map<String, Any?> {
-        val mem = ActivityManager.MemoryInfo().also {
-            context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
-        }
-        val owned = ownedKb() * 1024
-        return mapOf(
-            "availBytes" to mem.availMem,
-            "ownedBytes" to owned,
-            "thresholdBytes" to mem.threshold,
-            "budgetBytes" to mem.availMem + owned - mem.threshold,
-        )
-    }
-
-    /**
-     * When this app's process was last killed for low memory while in use
-     * (on screen or running a reply's foreground service), in epoch ms;
-     * null when it never was.
-     */
-    fun lastLowMemoryKill(context: Context): Long? =
-        context.getSystemService(ActivityManager::class.java)
-            .getHistoricalProcessExitReasons(context.packageName, 0, 0)
-            .filter { it.reason == ApplicationExitInfo.REASON_LOW_MEMORY && inUse(it.importance) }
-            .maxOfOrNull { it.timestamp }
 
     /**
      * Whether the app's main process, at work at [sinceMs] (epoch), was

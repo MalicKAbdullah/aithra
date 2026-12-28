@@ -268,6 +268,7 @@ class EngineService extends ChangeNotifier {
           vision: spec.vision,
           maxTokens: spec.fixedContext ? null : spec.contextTokens,
           contextSize: spec.contextTokens,
+          drafts: spec.drafts,
         );
         _loadedKey = key;
         _sampling = spec.sampling;
@@ -310,6 +311,7 @@ class EngineService extends ChangeNotifier {
     double? temperature,
     bool ignoreEos = false,
     bool keepContext = false,
+    bool reuse = true,
     bool thinking = false,
     bool holdOpening = false,
     String? tools,
@@ -323,23 +325,10 @@ class EngineService extends ChangeNotifier {
       topP: _sampling.topP,
       ignoreEos: ignoreEos,
       keepContext: keepContext,
+      reuse: reuse,
       thinking: thinking,
       holdOpening: holdOpening,
       tools: tools,
-    ),
-  );
-
-  /// [NativeBridge.measure] as a generation of this engine.
-  Generation measure(
-    List<String> pieces, {
-    required int maxTokens,
-    bool ignoreEos = false,
-  }) => _run(
-    (id) => _native.measure(
-      requestId: id,
-      pieces: pieces,
-      maxTokens: maxTokens,
-      ignoreEos: ignoreEos,
     ),
   );
 
@@ -401,20 +390,26 @@ class EngineService extends ChangeNotifier {
     List<EngineTurn> turns,
   ) => _exclusive(() => _native.countTokens(turns));
 
-  /// Processes [system] and the declared [tools] as a new chat's first
-  /// reply will send them, under the sampling replies use, so that reply
-  /// prefills only its message. It takes the engine as long as the prompt
-  /// takes to prefill, and cannot be stopped: call it only while idle.
-  Future<void> prepareOpening(String system, {required String? tools}) =>
-      _exclusive(
-        () => _native.prepareOpening(
-          system: system,
-          temperature: _sampling.temperature,
-          topK: _sampling.topK,
-          topP: _sampling.topP,
-          tools: tools,
-        ),
-      );
+  /// Processes the [turns] a chat's next reply starts from and the declared
+  /// [tools], under the sampling replies use, so that reply prefills only
+  /// its message; nothing when the engine holds exactly them. It takes the
+  /// engine as long as they take to prefill, and cannot be stopped: call it
+  /// only while idle.
+  Future<void> prepare(List<EngineTurn> turns, {required String? tools}) =>
+      _exclusive(() => _prepare(turns, tools, reuse: true));
+
+  Future<void> _prepare(
+    List<EngineTurn> turns,
+    String? tools, {
+    required bool reuse,
+  }) => _native.prepare(
+    turns: turns,
+    temperature: _sampling.temperature,
+    topK: _sampling.topK,
+    topP: _sampling.topP,
+    tools: tools,
+    reuse: reuse,
+  );
 
   /// Gives way to foreground work: queued background generations are
   /// dropped and a running one is cancelled, so the user never waits on
@@ -480,6 +475,21 @@ class BackgroundRun {
   /// short.
   Future<T?> step<T extends Object>(Future<T> Function() task) =>
       _engine._background(_epoch, task);
+
+  /// [EngineService.prepare] as background work; it does not run once
+  /// preempted, or when no model is loaded.
+  Future<void> prepare(
+    List<EngineTurn> turns, {
+    required String? tools,
+    required bool reuse,
+  }) {
+    final e = _engine;
+    return e._background(_epoch, () async {
+      if (e._loadedKey == null) return null;
+      await e._prepare(turns, tools, reuse: reuse);
+      return true;
+    });
+  }
 
   /// A short generation on the already loaded model; null if preempted
   /// before or during it, or if no model is loaded (it never loads one).

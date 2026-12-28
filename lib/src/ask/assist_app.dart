@@ -9,6 +9,7 @@ import '../ui/aithra_type.dart';
 import '../ui/widgets/action_card.dart';
 import '../ui/widgets/aithra_mark.dart';
 import '../ui/widgets/markdown_view.dart';
+import '../ui/widgets/message_bubble.dart';
 import 'ask_app.dart';
 import 'ask_controller.dart';
 import 'assist_controller.dart';
@@ -238,7 +239,10 @@ class _AssistSheetState extends State<AssistSheet> {
           builder: (context, text, _) => Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
             child: text.isEmpty
-                ? const LinearProgressIndicator()
+                ? switch (_c.doing) {
+                    final doing? => DoingLine(doing),
+                    null => const LinearProgressIndicator(),
+                  }
                 : MarkdownView(text),
           ),
         ),

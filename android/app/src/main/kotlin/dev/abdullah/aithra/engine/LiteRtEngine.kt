@@ -13,14 +13,12 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
-import com.google.ai.edge.litertlm.InputData
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.OpenApiTool
-import com.google.ai.edge.litertlm.ResponseCallback
 import com.google.ai.edge.litertlm.SamplerConfig
-import com.google.ai.edge.litertlm.Session
-import com.google.ai.edge.litertlm.SessionConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.ToolCall
 import com.google.ai.edge.litertlm.tool
@@ -40,7 +38,7 @@ import java.util.concurrent.CountDownLatch
  * has already prefilled. The last chat reply's Conversation is kept in
  * [kept], so the next message in that chat prefills only itself. Requests
  * that do not keep context (titles, memory, calibration) open a
- * Conversation of their own beside it; LiteRT-LM 0.19 holds a processed
+ * Conversation of their own beside it; LiteRT-LM holds a processed
  * context (KV cache) per live session, so neither disturbs the other.
  */
 class LiteRtEngine(
@@ -49,23 +47,21 @@ class LiteRtEngine(
     vision: Boolean,
     maxTokens: Int?,
     contextSize: Int,
+    drafts: Boolean,
     cacheDir: String,
     nativeLibraryDir: String,
 ) : LlmEngine {
     private val engine: Engine
     @Volatile private var active: Conversation? = null
-    @Volatile private var activeSession: Session? = null
     private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val kept = ConversationCache<Conversation>()
 
     /**
-     * A new chat's opening, processed ahead of its first reply
-     * ([prepareOpening]). One chat takes it: its sampler's seed is fixed
-     * when it opens, so a copy would give every chat the same seed. The
-     * engine holds either this or [kept], never both: each is a full
-     * processed state, and the context was measured for one.
+     * The one chat state held: what the last reply left, or what [prepare]
+     * processed for the next. One reply takes it, never a copy: the
+     * sampler's seed is fixed when a conversation opens, so copies would
+     * give every chat the same seed.
      */
-    private var opening: Opening? = null
+    private val kept = ConversationCache<Conversation>()
 
     private class Opening(val system: ChatTurn, val openedWith: Any, val conversation: Conversation)
 
@@ -85,6 +81,11 @@ class LiteRtEngine(
         // Per-conversation prefill/decode counters; must be set before the
         // engine is created.
         ExperimentalFlags.enableBenchmark = true
+        // Left to itself, LiteRT-LM 0.21.0 runs the CPU backend on YNNPACK,
+        // and replies there have been reported never to end
+        // (https://github.com/google-ai-edge/LiteRT-LM/issues/5289). XNNPACK
+        // is what it uses without it.
+        ExperimentalFlags.enableYnnpack = false
         val main = when (backend) {
             "cpu", "cpu_gpu_photos" -> Backend.CPU()
             "gpu", "gpu_fp32" -> Backend.GPU()
@@ -101,6 +102,12 @@ class LiteRtEngine(
             maxNumTokens = maxTokens,
             cacheDir = cacheDir,
             activationDataType = if (backend == "gpu_fp32") ActivationDataType.FLOAT32 else null,
+            speculativeDecodingConfig = SpeculativeDecodingConfig(
+                if (backend == "gpu" && drafts) SpeculativeDecodingMode.ADAPTIVE else SpeculativeDecodingMode.OFF,
+                // Only words the model itself would have written are taken
+                // from the drafts, so drafting never changes an answer.
+                lenience = 0f,
+            ),
         )
         engine = Engine(config)
         engine.initialize()
@@ -108,7 +115,6 @@ class LiteRtEngine(
     }
 
     override fun generate(request: GenerateRequest, onText: (String) -> Boolean, onThought: (String) -> Unit): GenerateStats {
-        if (request.pieces.isNotEmpty()) return generateInPieces(request, onText)
         val prefix = request.turns.dropLast(1)
         val last = toMessage(request.turns.last())
         // Reasoning changes what the conversation has processed, so a
@@ -116,7 +122,8 @@ class LiteRtEngine(
         val keep = request.keepContext && !request.thinking
         // The declared tools are part of how a conversation was opened.
         val openedWith = request.sampling to request.tools
-        val reused = if (keep) kept.take(prefix, openedWith) ?: takeOpening(prefix, openedWith) else null
+        if (keep && !request.reuse) kept.clear()
+        val reused = if (keep) kept.take(prefix, openedWith) else null
         if (keep && reused == null) kept.lastMiss?.let { android.util.Log.i("aithra.reuse", "not reused: $it") }
         val branch = if (request.holdOpening) branchOf(prefix, request) else null
         val conversation = reused ?: branch ?: engine.createConversation(
@@ -185,7 +192,12 @@ class LiteRtEngine(
                 thinkingConfig = if (request.thinking) ThinkingConfig(true) else null,
             )
             done.await()
-            failure?.let { if (it !is java.util.concurrent.CancellationException) throw it }
+            failure?.let {
+                when (val call = unparsedCall(it.message)) {
+                    null -> if (it !is java.util.concurrent.CancellationException) throw it
+                    else -> unreadable = StringBuilder(call)
+                }
+            }
             // A cut-off reply, or one holding a call the engine could not
             // parse, leaves the Conversation's history in a state the stored
             // chat does not describe.
@@ -216,9 +228,6 @@ class LiteRtEngine(
         } finally {
             active = null
             if (keep && complete) {
-                // One processed state at a time (see [opening]).
-                opening?.conversation?.close()
-                opening = null
                 // After an action the model may have nothing to add. The chat
                 // stores no message for that, so the state is that of the
                 // turns before it.
@@ -234,24 +243,20 @@ class LiteRtEngine(
         }
     }
 
-    override fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {
+    override fun prepare(turns: List<ChatTurn>, sampling: Sampling, tools: String?, reuse: Boolean) {
         val openedWith = sampling to tools
-        opening?.let {
-            if (ConversationCache.sameTurn(it.system, system) && it.openedWith == openedWith) return
-            it.conversation.close()
-        }
-        opening = null
-        // The user moved to a new chat; its opening takes the place of the
-        // state held for the chat they left.
+        if (reuse && kept.holds(turns, openedWith)) return
+        // Closed before the next one opens: each is a full processed state,
+        // and the context was measured for one.
         kept.clear()
         val start = System.nanoTime()
         val conversation = engine.createConversation(
-            conversationConfig(listOf(system), tools, sampling, thinking = false, prefillOnInit = true),
+            conversationConfig(turns, tools, sampling, thinking = false, prefillOnInit = true),
         )
-        opening = Opening(system, openedWith, conversation)
+        kept.keep(conversation, turns, openedWith)
         android.util.Log.i(
             "aithra.reuse",
-            "opening prepared: ${conversation.getTokenCount()} tokens in ${(System.nanoTime() - start) / 1_000_000} ms",
+            "prepared ${turns.size} turns: ${conversation.getTokenCount()} tokens in ${(System.nanoTime() - start) / 1_000_000} ms",
         )
     }
 
@@ -274,17 +279,6 @@ class LiteRtEngine(
                 ).also { held = it }
             }
         return current.conversation.clone()
-    }
-
-    /** The prepared opening when [prefix] is exactly it: a new chat's first reply. */
-    private fun takeOpening(prefix: List<ChatTurn>, openedWith: Any): Conversation? {
-        val ready = opening ?: return null
-        if (prefix.size != 1 || !ConversationCache.sameTurn(ready.system, prefix[0]) || ready.openedWith != openedWith) {
-            return null
-        }
-        opening = null
-        android.util.Log.i("aithra.reuse", "new chat starts from the prepared opening")
-        return ready.conversation
     }
 
     private fun conversationConfig(
@@ -316,53 +310,9 @@ class LiteRtEngine(
         )
     }
 
-    /**
-     * LiteRT-LM reads what one call hands it to the end, cancelled or not, so
-     * a prompt nobody waits for goes to a session in pieces. Its speeds are
-     * not reported: a session gives none.
-     */
-    private fun generateInPieces(request: GenerateRequest, onText: (String) -> Boolean): GenerateStats {
-        val session = engine.createSession(SessionConfig(sampler(request.sampling)))
-        val done = CountDownLatch(1)
-        var failure: Throwable? = null
-        var written = 0
-        try {
-            for (piece in request.pieces.dropLast(1)) {
-                if (cancelled.get()) return GenerateStats.cancelledBeforeStart
-                session.runPrefill(listOf(InputData.Text(piece)))
-            }
-            activeSession = session
-            if (cancelled.get()) return GenerateStats.cancelledBeforeStart
-            session.generateContentStream(
-                listOf(InputData.Text(request.pieces.last())),
-                object : ResponseCallback {
-                    override fun onNext(response: String) {
-                        written++
-                        val wanted = onText(response)
-                        if (!wanted || written == request.maxTokens) session.cancelProcess()
-                    }
-
-                    override fun onDone() = done.countDown()
-
-                    override fun onError(throwable: Throwable) {
-                        failure = throwable
-                        done.countDown()
-                    }
-                },
-            )
-            done.await()
-            failure?.let { if (it !is java.util.concurrent.CancellationException) throw it }
-            return GenerateStats(null, null, null, null, null, null, null, cancelled.get())
-        } finally {
-            activeSession = null
-            session.close()
-        }
-    }
-
     override fun cancel() {
         cancelled.set(true)
         active?.cancelProcess()
-        activeSession?.cancelProcess()
     }
 
     override fun resetCancel() = cancelled.set(false)
@@ -375,8 +325,6 @@ class LiteRtEngine(
 
     override fun close() {
         kept.clear()
-        opening?.conversation?.close()
-        opening = null
         held?.conversation?.close()
         held = null
         engine.close()
@@ -437,8 +385,5 @@ class LiteRtEngine(
     private companion object {
         /** Gemma 4 writes its reasoning between these markers. */
         val THOUGHT_CHANNEL = Channel("thought", "<|channel>thought\n", "<channel|>")
-
-        /** Gemma 4 opens a tool call with this token. */
-        const val TOOL_CALL_OPEN = "<|tool_call>"
     }
 }

@@ -77,6 +77,12 @@ data class GenerateRequest(
      */
     val keepContext: Boolean = false,
     /**
+     * False when what the kept state holds beside these turns (material
+     * retrieved for earlier ones) leaves too little room for this one: the
+     * state is dropped and the turns are processed without it.
+     */
+    val reuse: Boolean = true,
+    /**
      * The engine keeps the system turn and [tools] processed after this
      * request, beside a chat's kept state, for the next request that opens
      * the same: only what follows the system turn is prefilled then. A
@@ -89,11 +95,6 @@ data class GenerateRequest(
      * tools. Part of what a kept conversation was opened with.
      */
     val tools: String? = null,
-    /**
-     * The text of the only turn in parts, which the engine reads one after
-     * another and may be cancelled between; empty to read it in one go.
-     */
-    val pieces: List<String> = emptyList(),
 )
 
 /**
@@ -176,10 +177,12 @@ interface LlmEngine : AutoCloseable {
     val promptOverhead: Int?
 
     /**
-     * Processes the opening a new chat's first reply will send, its
-     * [system] turn and declared [tools] under [sampling], ahead of that
-     * reply, so the reply prefills only its own message. A runtime that
-     * cannot hold a processed opening does nothing.
+     * Processes the [turns] a chat's next reply will start from, with the
+     * declared [tools] under [sampling], ahead of that reply, so it prefills
+     * only its own message: a new chat's system turn, or a chat whose
+     * opening changed. Nothing is done when exactly they are held, unless
+     * [reuse] is false (see [GenerateRequest.reuse]), or by a runtime that
+     * cannot hold them.
      */
-    fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {}
+    fun prepare(turns: List<ChatTurn>, sampling: Sampling, tools: String?, reuse: Boolean) {}
 }

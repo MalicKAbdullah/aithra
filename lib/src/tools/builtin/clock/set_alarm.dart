@@ -20,7 +20,9 @@ class SetAlarm extends Tool {
   Map<String, Object?> get inputSchema => objectSchema({
     'time': timeProp('When it rings; leave out if the user gave no time.'),
     'in': durationProp('Or: how long from now.'),
-    'label': stringProp('What it is for, if they said.'),
+    'label': stringProp(
+      'What it is for, like pasta, if they said; never the time.',
+    ),
     ...alarmDays,
   });
 

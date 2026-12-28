@@ -33,6 +33,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
     required bool vision,
     required int? maxTokens,
     required int contextSize,
+    required bool drafts,
   }) async => {
     'contextSize': 4096,
     'loadMs': 1.0,
@@ -51,6 +52,7 @@ class FakeEngine extends NativeBridge with FakeReplies {
     required double topP,
     required bool ignoreEos,
     bool keepContext = false,
+    bool reuse = true,
     bool background = false,
     bool thinking = false,
     bool holdOpening = false,

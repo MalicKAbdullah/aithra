@@ -185,6 +185,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   void _onDraftChanged() {
+    if (_composer.text.text.isNotEmpty) _session.onWriting();
     _draftTimer?.cancel();
     _draftTimer = Timer(
       const Duration(milliseconds: 600),
@@ -421,9 +422,9 @@ class _ChatViewState extends State<ChatView> {
           ),
         if (_session.canContinue(m))
           _ContinueRow(onContinue: _session.continueReply),
-        if (_session.memoryUpdates[m.seq] case final update?)
+        if (_session.memoryUpdates[m.seq] case final updates?)
           _MemoryHint(
-            update: update,
+            updates: updates,
             onUndone: () =>
                 setState(() => _session.memoryUpdates.remove(m.seq)),
           ),
@@ -489,21 +490,18 @@ class _ChatViewState extends State<ChatView> {
             ),
           ),
           switch (_session.errorAction) {
-            ErrorAction.newChat => TextButton(
-              onPressed: context.services.sessions.startNew,
-              child: const Text('New chat'),
-            ),
             ErrorAction.openModels => TextButton(
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const ModelsScreen()),
               ),
               child: const Text('Open Models'),
             ),
-            ErrorAction.openMemories => TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const MemoriesScreen()),
-              ),
-              child: const Text('Memories'),
+            ErrorAction.actOnPhone => TextButton(
+              onPressed: () {
+                _assistant.settings.update((x) => x.actionsEnabled = true);
+                unawaited(_session.retry());
+              },
+              child: const Text('Turn on'),
             ),
             null => TextButton(
               onPressed: _session.retry,
@@ -630,9 +628,9 @@ class _ContinueRow extends StatelessWidget {
 /// profile; it fades in and never asks for anything. Tap to see what Aithra
 /// remembers, or Undo to put the section back as it was.
 class _MemoryHint extends StatelessWidget {
-  const _MemoryHint({required this.update, required this.onUndone});
+  const _MemoryHint({required this.updates, required this.onUndone});
 
-  final MemoryUpdate update;
+  final List<MemoryUpdate> updates;
   final VoidCallback onUndone;
 
   @override
@@ -670,10 +668,15 @@ class _MemoryHint extends StatelessWidget {
               ),
               ListenableBuilder(
                 listenable: memories,
-                builder: (context, _) => memories.canUndo(update)
+                builder: (context, _) => updates.any(memories.canUndo)
                     ? TextButton(
                         onPressed: () async {
-                          if (await memories.undo(update)) onUndone();
+                          // Newest first: an older change to the same
+                          // section can be undone once the newer one is.
+                          for (final u in updates.reversed) {
+                            await memories.undo(u);
+                          }
+                          onUndone();
                         },
                         style: TextButton.styleFrom(
                           minimumSize: const Size(48, 40),

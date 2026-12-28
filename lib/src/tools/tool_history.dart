@@ -1,12 +1,11 @@
+import '../memory/remember.dart';
 import 'phone_areas.dart';
+import 'tool.dart';
 import 'tool_protocol.dart';
 import 'tool_run.dart';
 
 /// How tool calls reach the model.
 enum ToolMode {
-  /// The model cannot act: past calls are told as plain words.
-  off,
-
   /// The fenced-block protocol, in plain text turns (llama.cpp).
   text,
 
@@ -51,25 +50,32 @@ class ToolTurn {
 
 /// The prompt turns for a model reply [content] that made [runs]: the
 /// reply, then (when it made calls) what came of them. A chat model reads
-/// back what it handed over, never the calls written for it; calls it wrote
-/// itself (Aithra 0.9 and before) name tools it no longer has, so they are
-/// told as words.
+/// back what it handed over, never the calls written for it.
+///
+/// They are never told as words of the reply: the model answers the next
+/// request with the same words, and nothing is done.
 List<ToolTurn> expandRuns(String content, List<ToolRun> runs, ToolMode mode) {
   if (runs.isEmpty) return [ToolTurn('model', content)];
-  if (mode == ToolMode.off || runs.any((r) => r.handoff == null)) {
-    final notes = [
-      for (final r in runs) '(${r.title}: ${r.summary}. ${r.modelResult})',
-    ];
-    return [
-      ToolTurn('model', [if (content.isNotEmpty) content, ...notes].join('\n')),
-    ];
-  }
   final calls = <SentCall>[];
   final results = <SentResult>[];
   for (var i = 0; i < runs.length;) {
-    final handoff = runs[i].handoff!;
+    if (runs[i] case ToolRun(app: Remember.app, :final arguments!)) {
+      calls.add(SentCall(Remember.tool, (arguments as Map).cast()));
+      results.add(
+        SentResult(
+          Remember.tool,
+          runs[i].modelResult,
+          isError: runs[i].isError,
+        ),
+      );
+      i++;
+      continue;
+    }
+    final handoff = runs[i].handedOver;
     final its = <ToolRun>[];
-    while (i < runs.length && runs[i].handoff == handoff) {
+    while (i < runs.length &&
+        runs[i].app != Remember.app &&
+        runs[i].handedOver == handoff) {
       its.add(runs[i++]);
     }
     calls.add(SentCall(phoneToolName, handoff.toJson()));
@@ -99,12 +105,39 @@ List<ToolTurn> expandRuns(String content, List<ToolRun> runs, ToolMode mode) {
   };
 }
 
-/// What the system message says about the phone under [mode]: nothing when
-/// Aithra may not act, and how to write the call where the runtime has no
-/// tool calling of its own.
-String phonePrompt(PhoneOffer? offer, ToolMode mode) => switch (mode) {
-  ToolMode.off => '',
-  ToolMode.native => PhoneOffer.note,
-  ToolMode.text =>
-    '${PhoneOffer.note}\n${toolInstructions([offer!.declaration])}',
-};
+/// What the system message says about what the model can do besides writing:
+/// act on the phone as [offer] allows, and keep what the user asks it to
+/// ([remember]), with the form of a call where the runtime has no tool
+/// calling of its own. Without an offer it says that Aithra cannot act, and
+/// what was [done] earlier in the chat, when it could.
+String toolsPrompt(
+  PhoneOffer? offer,
+  ToolMode mode, {
+  required bool remember,
+  List<ToolRun> done = const [],
+}) {
+  final declarations = [
+    if (remember) Remember.declaration,
+    ?offer?.declaration,
+  ];
+  return [
+    if (offer != null)
+      PhoneOffer.note
+    else ...[
+      PhoneOffer.offNote,
+      if (done.isNotEmpty) ...[
+        '',
+        'Earlier in this chat, while acting was turned on, you did this on '
+            'the phone:',
+        for (final r in done)
+          r.risk == ToolRisk.readOnly
+              ? '- ${r.title}: ${r.result}'
+              : '- ${r.title}: ${r.summary}',
+        '',
+      ],
+    ],
+    if (remember) Remember.note,
+    if (mode == ToolMode.text && declarations.isNotEmpty)
+      toolInstructions(declarations),
+  ].join('\n');
+}

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../engine/run_metrics.dart';
 import '../assistant.dart';
 import '../chat/context_builder.dart';
 import '../models/catalog.dart';
@@ -62,7 +63,7 @@ class DocSummarizer extends ChangeNotifier {
         role: 'model',
         content: '**Summary of ${doc.name}**\n\n$summary',
         images: const [],
-        stats: null,
+        stats: jsonEncode(RunMetrics.unmeasured.toJson()),
         now: DateTime.now().millisecondsSinceEpoch,
       );
       _onPosted(convId);

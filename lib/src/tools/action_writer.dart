@@ -177,6 +177,8 @@ List<ToolRun> newRuns(List<ToolRun> written, Iterable<ToolRun> before) {
 /// The proposals for everything the chat model handed over in one reply, in
 /// its order. A hand-off that is not one is refused, for the chat model to
 /// answer; what was not written yet when the user pressed Stop is left out.
+/// [onStart] is told each one before its request to the model, which can take
+/// long on a slow phone.
 Future<List<ToolRun>> writeHandoffs(
   ActionWriter writer,
   ToolRunner runner,
@@ -185,6 +187,7 @@ Future<List<ToolRun>> writeHandoffs(
   required DateTime now,
   required String said,
   required List<ToolRun> earlier,
+  required void Function(Handoff handoff) onStart,
 }) async {
   final runs = <ToolRun>[];
   for (final call in calls) {
@@ -193,6 +196,7 @@ Future<List<ToolRun>> writeHandoffs(
       runs.add(runner.refused(read.handoff, error));
       continue;
     }
+    onStart(read.handoff);
     final its = await writer.propose(
       runner,
       offer,

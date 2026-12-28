@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import '../../chat/chart_spec.dart';
 import '../../services.dart';
 import '../aithra_type.dart';
-import 'markdown_view.dart';
 
 extension on List<Color> {
   /// The colour for series [i]; past the end of the palette it repeats, and
@@ -20,8 +19,8 @@ extension on List<Color> {
 }
 
 /// A ```plot or ```chart fence: drawn once it has closed, a "Drawing…"
-/// placeholder while it streams, and the fence's source with a caption
-/// when the spec cannot be drawn.
+/// placeholder while the reply is written, and a line saying so when the spec
+/// cannot be drawn.
 class ChartBlock extends StatelessWidget {
   const ChartBlock({
     required this.language,
@@ -54,11 +53,8 @@ class ChartBlock extends StatelessWidget {
     if (!closed) return const _Drawing();
     return switch (_parse(language, source)) {
       final ChartSpec spec => ChartCard(spec: spec),
-      final FormatException e => _Undrawable(
-        language: language,
-        source: source,
-        reason: e.message,
-      ),
+      FormatException() =>
+        LiveReply.of(context) ? const _Drawing() : const _Undrawable(),
       _ => throw StateError('_parse returns a spec or its error'),
     };
   }
@@ -96,50 +92,42 @@ class _Drawing extends StatelessWidget {
   }
 }
 
+/// Stands in for a chart the model could not write correctly. Its code says
+/// nothing to the reader.
 class _Undrawable extends StatelessWidget {
-  const _Undrawable({
-    required this.language,
-    required this.source,
-    required this.reason,
-  });
-
-  final String language;
-  final String source;
-  final String reason;
+  const _Undrawable();
 
   @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       children: [
-        CodeBlock(language: language, code: source),
-        Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.xs + 2),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.info_outline_rounded,
-                  size: 14,
-                  color: c.textTertiary,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  "Couldn't draw this · $reason",
-                  style: AithraType.caption.copyWith(color: c.textTertiary),
-                ),
-              ),
-            ],
+        Icon(Icons.info_outline_rounded, size: 14, color: c.textTertiary),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'This chart could not be drawn. Ask for it again, or for a table.',
+            style: AithraType.caption.copyWith(color: c.textTertiary),
           ),
         ),
       ],
     );
   }
+}
+
+/// Says whether a reply is still being written: a chart in it that cannot be
+/// drawn is then about to be written again. It stays in the tree once the reply
+/// is finished, which keeps the text already laid out.
+class LiveReply extends InheritedWidget {
+  const LiveReply({required this.live, required super.child, super.key});
+
+  final bool live;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LiveReply>()?.live ?? false;
+
+  @override
+  bool updateShouldNotify(LiveReply old) => live != old.live;
 }
 
 /// A drawn chart in a card: a header with its title and actions, the chart

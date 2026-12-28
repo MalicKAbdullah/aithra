@@ -75,14 +75,14 @@ class RecallRelatednessTest {
     @Test
     fun anUnrelatedQueryFindsNothingInAThousandMessages() {
         corpus(1_000, related = 4)
-        assertEquals(0, db.recall(embedder, model, "what is the capital of Peru", "none").size)
+        assertEquals(0, db.recall(embedder, model, "what is the capital of Peru", "none", foldedUpto = 0, others = true).size)
         assertEquals(0, db.searchMessages(embedder, model, "unrelated question about gardens").size)
     }
 
     @Test
     fun aRelatedQueryFindsItsFewTrueMatches() {
         corpus(1_000, related = 4)
-        val hits = db.recall(embedder, model, "topic:ferry when does it leave", "none")
+        val hits = db.recall(embedder, model, "topic:ferry when does it leave", "none", foldedUpto = 0, others = true)
         assertEquals(4, hits.size)
         assertTrue(hits.all { (it["content"] as String).startsWith("topic:ferry") })
     }
@@ -90,15 +90,44 @@ class RecallRelatednessTest {
     @Test
     fun anUnrelatedQueryStillFindsNothingInTwentyThousand() {
         corpus(20_000, related = 5)
-        assertEquals(0, db.recall(embedder, model, "completely different subject", "none").size)
-        assertEquals(5, db.recall(embedder, model, "topic:ferry tickets", "none").size)
+        assertEquals(0, db.recall(embedder, model, "completely different subject", "none", foldedUpto = 0, others = true).size)
+        assertEquals(5, db.recall(embedder, model, "topic:ferry tickets", "none", foldedUpto = 0, others = true).size)
     }
 
     @Test
-    fun theCurrentChatIsNeverRecalledIntoItself() {
+    fun whatThePromptOfAChatCarriesIsNotRecalledIntoIt() {
         corpus(1_000, related = 4)
-        val hits = db.recall(embedder, model, "topic:ferry again", "c0")
+        val hits = db.recall(embedder, model, "topic:ferry again", "c0", foldedUpto = 0, others = true)
         assertTrue(hits.isNotEmpty())
         assertTrue(hits.none { it["convId"] == "c0" })
+    }
+
+    /** One chat of [messages] in which only message [at] is about the ferry. */
+    private fun longChat(messages: Int, at: Int) {
+        val rnd = Random(2)
+        db.createConversation("long", "Long", clock++, private = false, direct = false)
+        for (i in 0 until messages) {
+            val text = if (i == at) "topic:ferry leaves at 7.42 from pier 9" else "random words ${rnd.nextLong()} filler $i"
+            db.addMessage("long", if (i % 2 == 0) "user" else "model", text, emptyList(), null, clock++)
+        }
+        while (db.indexVectors(embedder, model, 500) > 0) { /* index everything */ }
+    }
+
+    @Test
+    fun aFactInTheFoldedPartOfTheOnlyChatIsFound() {
+        longChat(80, at = 4)
+        fun ask(question: String, foldedUpto: Int) =
+            db.recall(embedder, model, question, "long", foldedUpto, others = false).map { it["content"] }
+        assertEquals(listOf("topic:ferry leaves at 7.42 from pier 9"), ask("topic:ferry when", foldedUpto = 60))
+        assertEquals(emptyList<Any?>(), ask("topic:ferry when", foldedUpto = 4))
+        assertEquals(emptyList<Any?>(), ask("a question about gardens", foldedUpto = 60))
+    }
+
+    @Test
+    fun otherChatsAreLeftOutWhenAsked() {
+        corpus(1_000, related = 4)
+        longChat(80, at = 4)
+        val hits = db.recall(embedder, model, "topic:ferry when", "long", foldedUpto = 60, others = false)
+        assertEquals(listOf("long"), hits.map { it["convId"] })
     }
 }

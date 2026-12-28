@@ -23,7 +23,9 @@ class SetTimer extends Tool {
   @override
   Map<String, Object?> get inputSchema => objectSchema({
     'duration': durationProp('How long.'),
-    'label': stringProp('What it is for, if they said.'),
+    'label': stringProp(
+      'What it is for, like pasta, if they said; never the time.',
+    ),
   });
 
   @override

@@ -94,6 +94,7 @@ class EngineHost(private val context: Context) {
                     vision = args["vision"] as Boolean,
                     maxTokens = args["maxTokens"] as Int?,
                     contextSize = args["contextSize"] as Int,
+                    drafts = args["drafts"] as Boolean,
                     cacheDir = EngineCache.dir(context).path,
                     nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
                 )
@@ -153,9 +154,9 @@ class EngineHost(private val context: Context) {
         }
     }
 
-    /** See [LlmEngine.prepareOpening]; nothing while no model is loaded. */
-    fun prepareOpening(system: ChatTurn, sampling: Sampling, tools: String?) {
-        engine?.prepareOpening(system, sampling, tools)
+    /** See [LlmEngine.prepare]; nothing while no model is loaded. */
+    fun prepare(turns: List<ChatTurn>, sampling: Sampling, tools: String?, reuse: Boolean) {
+        engine?.prepare(turns, sampling, tools, reuse)
     }
 
     /** Per-turn token counts and prompt overhead; both null without a tokenizer. */

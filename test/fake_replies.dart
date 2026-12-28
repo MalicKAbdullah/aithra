@@ -3,11 +3,12 @@ import 'package:aithra/src/platform/native.dart';
 /// The visibility and reply-hold channel calls of a fake [NativeBridge]:
 /// the app starts on screen, and every begun and ended hold is recorded.
 mixin FakeReplies on NativeBridge {
-  /// A Pixel 8's memory, read before every model load.
+  /// A Pixel 8's memory and GPU.
   @override
   Future<Map<String, Object?>> deviceInfo() async => {
     'totalRamMb': 7680,
     'availRamMb': 3500,
+    'gpu': 'Mali-G715',
   };
 
   final List<int> begun = [];
