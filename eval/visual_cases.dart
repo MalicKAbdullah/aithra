@@ -56,6 +56,21 @@ const drawCases = [
   DrawCase('v14', 'Is it safe to take ibuprofen with coffee?'),
   DrawCase('v15', "What does 'ephemeral' mean?"),
   DrawCase('v16', 'Restart my router, is that a good idea?'),
+  // Asked for by name.
+  DrawCase('x01', 'Draw a bar chart of 5 apples, 3 pears and 8 plums.', 'bar'),
+  DrawCase('x02', 'Make a pie chart: rent 900, food 400, travel 150.', 'pie'),
+  DrawCase('x03', 'Draw the steps for changing a flat tyre.', 'steps'),
+  DrawCase('x04', 'Draw the life cycle of a butterfly.', 'cycle'),
+  DrawCase(
+    'x05',
+    'Make a timeline: design Monday, build Wednesday, release Friday.',
+    'timeline',
+  ),
+  DrawCase(
+    'x06',
+    'Draw a yes or no diagram for a lamp that will not turn on.',
+    'decide',
+  ),
 ];
 
 /// What [reply] does with [c]. A request that words answer passes when

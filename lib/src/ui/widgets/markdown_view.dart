@@ -16,6 +16,8 @@ import '../../services.dart';
 import '../aithra_type.dart';
 import 'chart_view.dart';
 import 'math_view.dart';
+import 'list_rail.dart';
+import 'numbered_chip.dart';
 import 'visual_card.dart';
 import 'visual_view.dart';
 
@@ -101,7 +103,7 @@ class _MarkdownViewState extends State<MarkdownView> {
 /// rebuilds only the block still growing: a widget that is the same object
 /// as last frame is skipped by Flutter.
 class _FinishedBlocks {
-  final List<(MdBlock, Widget)> _built = [];
+  final List<(MdBlock, ListPlace?, Widget)> _built = [];
   TextStyle? _base;
   SuiteColors? _colors;
 
@@ -109,6 +111,7 @@ class _FinishedBlocks {
   Widget at(
     int i,
     MdBlock block,
+    ListPlace? place,
     TextStyle base,
     SuiteColors colors,
     Widget Function() build,
@@ -118,12 +121,14 @@ class _FinishedBlocks {
       _base = base;
       _colors = colors;
     }
-    if (i < _built.length && identical(_built[i].$1, block)) {
-      return _built[i].$2;
+    if (i < _built.length &&
+        identical(_built[i].$1, block) &&
+        _built[i].$2 == place) {
+      return _built[i].$3;
     }
     _built.length = min(_built.length, i);
     final widget = build();
-    if (i == _built.length) _built.add((block, widget));
+    if (i == _built.length) _built.add((block, place, widget));
     return widget;
   }
 }
@@ -153,10 +158,33 @@ class _BlockColumn extends StatelessWidget {
     final caret = this.caret;
     final trailingCaret =
         caret != null && (blocks.isEmpty || !_inlineBlock(blocks.last));
-    Widget built(int i) => Padding(
+    final step = chipSize(MediaQuery.textScalerOf(context)) + AppSpacing.smd;
+    ListPlace? placeOf(int i) =>
+        blocks[i] is MdListItem ? ListPlace.of(blocks, i, step: step) : null;
+    Widget built(int i, ListPlace? place) => Padding(
       padding: EdgeInsets.only(top: _gapBefore(blocks, i)),
-      child: _block(context, blocks[i], i == blocks.length - 1 ? caret : null),
+      child: _block(
+        context,
+        blocks[i],
+        i == blocks.length - 1 ? caret : null,
+        place,
+        i == blocks.length - 1 ? 0 : _gapBefore(blocks, i + 1),
+      ),
     );
+    // A rail leads to a later block, so a finished item is built again when
+    // that changes where it stands.
+    Widget kept(_FinishedBlocks finished, int i) {
+      final place = placeOf(i);
+      return finished.at(
+        i,
+        blocks[i],
+        place,
+        base,
+        colors,
+        () => built(i, place),
+      );
+    }
+
     final finished = this.finished;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,9 +192,9 @@ class _BlockColumn extends StatelessWidget {
         for (var i = 0; i < blocks.length; i++)
           // The last block carries the caret, so it is built each frame.
           if (finished != null && i < finalCount && i < blocks.length - 1)
-            finished.at(i, blocks[i], base, colors, () => built(i))
+            kept(finished, i)
           else
-            built(i),
+            built(i, placeOf(i)),
         if (trailingCaret)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -187,11 +215,90 @@ class _BlockColumn extends StatelessWidget {
     final prev = blocks[i - 1];
     if (b is MdHeading) return AppSpacing.md + 2;
     if (prev is MdHeading) return AppSpacing.xs + 2;
-    if (b is MdListItem && prev is MdListItem) return AppSpacing.xs;
+    if (b is MdListItem && prev is MdListItem) {
+      return ListPlace.isNumbered(b) ? AppSpacing.md : AppSpacing.xs;
+    }
     return AppSpacing.sm + 2;
   }
 
-  Widget _block(BuildContext context, MdBlock b, Animation<double>? caret) {
+  /// A numbered item has its number in a chip, joined to the next by a
+  /// rail; other items keep a bullet or a box.
+  Widget _listItem(
+    BuildContext context,
+    MdListItem item,
+    Animation<double>? caret,
+    ListPlace place,
+    double gapBelow,
+  ) {
+    final c = colors;
+    final MdListItem(:text, :marker, :checked) = item;
+    final numbered = ListPlace.isNumbered(item);
+    final scaler = MediaQuery.textScalerOf(context);
+    final chip = chipSize(scaler);
+    final line = scaler.scale(base.fontSize!) * base.height!;
+    final words = _InlineText(
+      text,
+      base: checked == true ? base.copyWith(color: c.textSecondary) : base,
+      colors: c,
+      caret: caret,
+    );
+    final row = Padding(
+      padding: EdgeInsetsDirectional.only(start: place.start),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (numbered) ...[
+            NumberChip(marker.substring(0, marker.length - 1), chip),
+            const SizedBox(width: AppSpacing.smd),
+          ] else
+            SizedBox(
+              width: checked != null ? 24 : 16,
+              child: checked != null
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        checked
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        size: 17,
+                        color: checked ? c.accent : c.textTertiary,
+                        semanticLabel: checked ? 'Done' : 'Not done',
+                      ),
+                    )
+                  : Text(marker, style: base.copyWith(color: c.textTertiary)),
+            ),
+          Expanded(
+            child: numbered
+                // The first line sits level with the middle of the chip.
+                ? Padding(
+                    padding: EdgeInsets.only(top: max(0, (chip - line) / 2)),
+                    child: words,
+                  )
+                : words,
+          ),
+        ],
+      ),
+    );
+    if (!place.runsOn && place.through.isEmpty) return row;
+    return CustomPaint(
+      painter: RailPainter(
+        place: place,
+        chip: chip,
+        gap: gapBelow,
+        colour: VisualColors.of(context).hair,
+        direction: Directionality.of(context),
+      ),
+      child: row,
+    );
+  }
+
+  Widget _block(
+    BuildContext context,
+    MdBlock b,
+    Animation<double>? caret,
+    ListPlace? place,
+    double gapBelow,
+  ) {
     final c = colors;
     return switch (b) {
       MdHeading(:final level, :final text) => _InlineText(
@@ -210,47 +317,13 @@ class _BlockColumn extends StatelessWidget {
         colors: c,
         caret: caret,
       ),
-      MdListItem(:final text, :final marker, :final indent, :final checked) =>
-        Padding(
-          padding: EdgeInsets.only(left: indent * 14.0),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: checked != null ? 24 : (marker == '•' ? 16 : 22),
-                child: checked != null
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Icon(
-                          checked
-                              ? Icons.check_box_rounded
-                              : Icons.check_box_outline_blank_rounded,
-                          size: 17,
-                          color: checked ? c.accent : c.textTertiary,
-                          semanticLabel: checked ? 'Done' : 'Not done',
-                        ),
-                      )
-                    : Text(
-                        marker,
-                        style: base.copyWith(
-                          color: c.textTertiary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-              ),
-              Expanded(
-                child: _InlineText(
-                  text,
-                  base: checked == true
-                      ? base.copyWith(color: c.textSecondary)
-                      : base,
-                  colors: c,
-                  caret: caret,
-                ),
-              ),
-            ],
-          ),
-        ),
+      final MdListItem item => _listItem(
+        context,
+        item,
+        caret,
+        place!,
+        gapBelow,
+      ),
       MdQuote(:final blocks) => Container(
         padding: const EdgeInsets.only(left: AppSpacing.smd),
         decoration: BoxDecoration(

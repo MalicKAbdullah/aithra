@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../chat/visual_spec.dart';
 import '../aithra_type.dart';
+import 'numbered_chip.dart';
 import 'visual_card.dart';
 
 /// A ```steps, ```cycle, ```timeline or ```decide fence, drawn line by line
@@ -99,31 +100,6 @@ class _Listed extends StatelessWidget {
   }
 }
 
-/// The side of a numbered chip, which grows with the reader's text size.
-double _chipSize(TextScaler scaler) => math.max(26, scaler.scale(13) * 2);
-
-class _Chip extends StatelessWidget {
-  const _Chip(this.number, this.size);
-
-  final int number;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = VisualColors.of(context);
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: c.chip, shape: BoxShape.circle),
-      child: Text(
-        '$number',
-        style: visualText(13, c.accent, weight: FontWeight.w700, height: 1.2),
-      ),
-    );
-  }
-}
-
 /// Numbered entries joined by a line: steps, and a cycle written out from
 /// top to bottom ([arrows]), with an arrow back to the start once
 /// [returns].
@@ -139,7 +115,7 @@ class _Numbered extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = VisualColors.of(context);
-    final chip = _chipSize(MediaQuery.textScalerOf(context));
+    final chip = chipSize(MediaQuery.textScalerOf(context));
     final gutter = returns ? _gutter : 0.0;
     Widget entry(int i) {
       final (head, detail) = entries[i];
@@ -162,7 +138,7 @@ class _Numbered extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Chip(i + 1, chip),
+              NumberChip('${i + 1}', chip),
               const SizedBox(width: AppSpacing.smd),
               Expanded(
                 child: Column(
@@ -314,7 +290,7 @@ class _CycleDrawing extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
     final style = visualText(13, c.ink, weight: FontWeight.w600, height: 1.3);
-    final chip = _chipSize(scaler);
+    final chip = chipSize(scaler);
     return LayoutBuilder(
       builder: (context, box) {
         final ring = stages.length < 3 || stages.length > 6
@@ -345,7 +321,7 @@ class _CycleDrawing extends StatelessWidget {
               for (final (i, at) in chips.indexed)
                 Positioned.fromRect(
                   rect: Rect.fromCircle(center: at, radius: chip / 2),
-                  child: _Chip(i + 1, chip),
+                  child: NumberChip('${i + 1}', chip),
                 ),
               for (final (i, label) in labels.indexed)
                 Positioned(

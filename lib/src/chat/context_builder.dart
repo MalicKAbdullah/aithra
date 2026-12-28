@@ -312,6 +312,8 @@ String buildSystemPrompt(SystemContext context) {
       b.writeln('- $m');
     }
   }
+  // Last, where a small model heeds it.
+  if (!spoken && tier == PromptTier.full) b.writeln('\n$drawingPrompt');
   if (summary != null && summary.isNotEmpty) {
     b
       ..writeln('\nSummary of the earlier part of this conversation:')
