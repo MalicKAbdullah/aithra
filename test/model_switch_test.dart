@@ -11,6 +11,7 @@ import 'package:aithra/src/models/download_state.dart';
 import 'package:aithra/src/models/model_manager.dart';
 import 'package:aithra/src/models/model_switch.dart';
 import 'package:aithra/src/platform/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -231,8 +232,9 @@ class _App {
   final ModelSwitch change;
 
   Future<void> settle() async {
-    await models.loadDevice();
+    // The files can be read before the phone's GPU is known.
     await models.refresh();
+    await models.loadDevice();
     await Future<void>.delayed(const Duration(milliseconds: 60));
   }
 
@@ -244,6 +246,18 @@ class _App {
 }
 
 void main() {
+  // Flutter reports what a listener throws and goes on.
+  final reported = <Object>[];
+  final report = FlutterError.onError;
+  setUp(() {
+    reported.clear();
+    FlutterError.onError = (details) => reported.add(details.exception);
+  });
+  tearDown(() {
+    FlutterError.onError = report;
+    expect(reported, isEmpty);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('the new file never shares the start of its name with the old one, '
@@ -290,6 +304,16 @@ void main() {
     expect(app.change.unseen, isFalse);
     expect(app.change.stage, isA<SwitchOffered>());
     expect(app.assistant.activeModel!.id, _old.id);
+  });
+
+  test('the app starts with only the new file', () async {
+    final phone = _Phone()
+      ..files.clear()
+      ..files[_new.fileName] = _new.sizeBytes;
+    final app = await _App.open(phone);
+    addTearDown(app.close);
+    expect(app.change.stage, isNull);
+    expect(phone.files.keys, [_new.fileName]);
   });
 
   test('the space it needs counts what the engine keeps beside it', () async {

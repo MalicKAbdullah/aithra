@@ -154,7 +154,8 @@ class ModelSwitch extends ChangeNotifier {
 
   void _changed() {
     notifyListeners();
-    if (_finishing || !models.loaded) return;
+    // [from] needs to know which files run here; [assistant] tells when it does.
+    if (_finishing || !models.loaded || assistant.files == null) return;
     // The file agreed to, which is no longer [to] once it failed its check.
     final to = models.byId(settings.switchingTo);
     final from = this.from;

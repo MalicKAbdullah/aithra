@@ -7,7 +7,7 @@
 - Say "remember that…" and Aithra stores it before it answers, so "I'll remember" means it was kept.
 - Charts are easier to read. Ask for a chart, steps, a cycle, a timeline or a yes/no diagram, and Aithra tries to draw it. Numbered lists have a clearer look.
 - "Thanks" gets a friendly answer. It no longer sets off an action or ends in silence.
-- "Set another one 15 minutes later" counts from the alarm you mean. Short requests such as "Remind me to call Ana at 6" keep both the time and the text.
+- Short requests such as "Remind me to call Ana at 6" keep both the time and the text.
 - If an alarm, reminder or event can't be set, a card says so or asks for what is missing.
 - The model leaves your phone's memory when you leave Aithra, and loads again when you come back. A reply that is being written is finished first.
 - Fixed: Aithra could say it had set an alarm, a timer or a reminder when nothing was set. This could happen while **Act on your phone** was off, and also while it was on, in chats that already held phone actions or such a reply.
