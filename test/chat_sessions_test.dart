@@ -883,6 +883,28 @@ void main() {
     });
   });
 
+  test('a call made while acting is off says so and offers to turn it '
+      'on', () async {
+    final h = await Harness.start();
+    final a = h.sessions.current;
+    final sent = a.send('Set an alarm for 7:15', const []);
+    await h.settle();
+    h.native.finish(
+      '',
+      toolCalls: const [
+        {
+          'name': 'use_phone',
+          'arguments': {'part': 'alarm', 'request': 'Set an alarm for 7:15'},
+        },
+      ],
+    );
+    await sent;
+    await h.settle();
+    expect(a.error, 'Acting on your phone is turned off.');
+    expect(a.errorAction, ErrorAction.actOnPhone);
+    expect(h.contents(a.conversation!.id), ['Set an alarm for 7:15']);
+  });
+
   group('photos', () {
     test(
       'the prompt names stored photos by id; their bytes stay native',
@@ -1030,6 +1052,66 @@ void main() {
       await h.settle();
       expect(h.settings.tokensPerByte[_e2b.id], 0.3);
     });
+  });
+
+  test('a request is warned about earlier replies only where one ran no '
+      'action, and hears what was done once acting is off', () async {
+    final h = await Harness.start(tools: true, loadedContext: 32000);
+    final a = h.sessions.current;
+    h.native.written = [
+      {
+        'name': 'calculate',
+        'arguments': {'expression': '6*7'},
+      },
+    ];
+    unawaited(a.send('What is 6 times 7?', const []));
+    await h.settle();
+    h.native.finish(
+      '',
+      toolCalls: const [
+        {
+          'name': phoneToolName,
+          'arguments': {'part': 'calculator', 'request': '6 times 7'},
+        },
+      ],
+    );
+    await h.settle();
+    h.native.finish('It is 42.');
+    await h.settle();
+
+    Future<List<EngineTurn>> ask(String text) async {
+      unawaited(a.send(text, const []));
+      await h.settle();
+      return h.native.replies.single.$2;
+    }
+
+    // The only reply so far told what an action gave.
+    var turns = await ask('Thanks');
+    expect(turns.last.context, isNot(contains(PhoneOffer.reminder)));
+    h.native.finish('Alarm set for 7:15.');
+    await h.settle();
+
+    // That one ran nothing, whatever it says.
+    turns = await ask('Set an alarm for 8');
+    expect(turns.last.context, contains(PhoneOffer.reminder));
+    h.native.finish('Alarm set for 8.');
+    await h.settle();
+
+    h.settings.update((x) => x.actionsEnabled = false);
+    turns = await ask('Set an alarm for 9');
+    expect(turns.last.context, contains(PhoneOffer.offReminder));
+    expect(turns.first.text, contains(PhoneOffer.offNote));
+    expect(turns.first.text, contains('42'));
+    expect(
+      [for (final t in turns.skip(1)) t.text],
+      [
+        'Thanks',
+        'Alarm set for 7:15.',
+        'Set an alarm for 8',
+        'Alarm set for 8.',
+        'Set an alarm for 9',
+      ],
+    );
   });
 
   test('a model that hands over again what it was told the outcome of is '

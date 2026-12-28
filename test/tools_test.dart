@@ -383,19 +383,21 @@ void main() {
       final text = expandRuns('On it.', [run], ToolMode.text);
       expect(text.map((t) => t.role), ['model', 'user']);
       expect(text[1].text, contains('tool_result'));
-      final off = expandRuns('On it.', [run], ToolMode.off);
-      expect(off.single.text, contains('Start a timer'));
-      expect(off.single.calls, isEmpty);
     });
 
-    test('calls stored by Aithra 0.9, made without a hand-off, are told as '
-        'words', () async {
+    test('calls stored without a hand-off are told as calls, never as words '
+        'the model would copy', () async {
       final run = await runIt(ToolRunner(registry(), FakeEnv()), 'set_timer', {
         'duration': 'PT1M',
       });
-      final turns = expandRuns('On it.', [run], ToolMode.native);
-      expect(turns.single.calls, isEmpty);
-      expect(turns.single.text, contains('Start a timer'));
+      final turns = expandRuns('', [run], ToolMode.native);
+      expect(turns.first.text, isEmpty);
+      expect(turns.first.calls.single.name, phoneToolName);
+      expect(turns.first.calls.single.arguments['part'], 'timer');
+      expect(
+        turns.first.calls.single.arguments['request'],
+        startsWith('Start a timer'),
+      );
     });
   });
 

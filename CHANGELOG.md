@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.2
+
+- Fixed: Aithra could say it had set an alarm, a timer or a reminder when nothing was set. This could happen while **Act on your phone** was off, and also while it was on, in chats that already held phone actions or such a reply.
+- When you ask for something on the phone while **Act on your phone** is off, Aithra says that it is turned off.
+- Fixed: in chats that already held phone actions, some requests ended in a program error while **Act on your phone** was off.
+
+If an earlier version told you that something was set and you saw no card for it, check your clock app and your reminders.
+
 ## 0.10.1
 
 - Photos are read sooner on phones where Aithra writes on the CPU: the GPU looks at the picture when it copies a picture of long numbers exactly and starts to answer sooner. Aithra checks this once, in the background, after the update.

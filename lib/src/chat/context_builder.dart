@@ -6,7 +6,7 @@ import '../tools/tool_history.dart';
 import 'prompts.dart';
 
 /// What one tap can do about a failed reply.
-enum ErrorAction { newChat, openModels, openMemories }
+enum ErrorAction { newChat, openModels, openMemories, actOnPhone }
 
 /// A reply that cannot be written for a reason the user can fix, with the
 /// action that fixes it.

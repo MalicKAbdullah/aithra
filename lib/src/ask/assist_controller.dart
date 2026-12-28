@@ -83,7 +83,7 @@ class AssistController extends ChangeNotifier {
   /// to the model's context.
   bool _firstFitted = false;
   AssistReply? _awaiting;
-  ToolMode _mode = ToolMode.off;
+  ToolMode _mode = ToolMode.native;
   PhoneOffer? _phone;
 
   /// What the declared tool costs in the prompt, beside the system message.
@@ -201,7 +201,7 @@ class AssistController extends ChangeNotifier {
         final g = _generation = engine.generate(
           [EngineTurn('system', setup.system), ..._history],
           keepContext: true,
-          tools: _mode == ToolMode.native ? _phone!.declarations : null,
+          tools: _mode == ToolMode.native ? _phone?.declarations : null,
         );
         final raw = StringBuffer();
         var shown = 0;
@@ -234,9 +234,14 @@ class AssistController extends ChangeNotifier {
           ];
           text = answer.full.trim();
         }
-        final runner = calls.isEmpty
+        final phone = _phone;
+        if (phone == null && calls.isNotEmpty && text.isEmpty) {
+          error = 'Acting on your phone is turned off in Settings.';
+          return;
+        }
+        final runner = phone == null || calls.isEmpty
             ? null
-            : ToolRunner(_phone!.registry, base.tools.env);
+            : ToolRunner(phone.registry, base.tools.env);
         // What earlier replies to the same question did.
         final chain = [
           for (final e in entries.skip(
@@ -256,7 +261,7 @@ class AssistController extends ChangeNotifier {
                     ),
                   ),
                   runner,
-                  _phone!,
+                  phone!,
                   calls,
                   now: base.tools.env.now(),
                   said: entries.whereType<AssistQuestion>().last.text,
@@ -359,13 +364,9 @@ class AssistController extends ChangeNotifier {
     );
     final phone = _phone = await base.tools.phone();
     final native = spec.runtime == Runtime.litertlm;
-    _mode = phone == null
-        ? ToolMode.off
-        : native
-        ? ToolMode.native
-        : ToolMode.text;
-    _declarationTokens = _mode == ToolMode.native
-        ? await cost(phone!.declarations)
+    _mode = native ? ToolMode.native : ToolMode.text;
+    _declarationTokens = native && phone != null
+        ? await cost(phone.declarations)
         : 0;
     return (
       system: buildSystemPrompt(

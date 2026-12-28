@@ -211,6 +211,23 @@ class ToolRun {
     verb: tool.verb(args),
   );
 
+  /// What the chat model handed over for this call. A call stored by a
+  /// version without hand-overs is told as the one it would have made. The
+  /// request holds no date or time of the call: the model copies its form,
+  /// and would then settle a day the user did not say.
+  Handoff get handedOver =>
+      handoff ??
+      Handoff(
+        [
+              for (final a in builtInAreas)
+                if (a.providers.contains(app) &&
+                    (a.only?.contains(name) ?? true))
+                  a.id,
+            ].firstOrNull ??
+            title,
+        title,
+      );
+
   bool get resolved => state != RunState.pending && state != RunState.running;
 
   /// What the model reads as this call's result.

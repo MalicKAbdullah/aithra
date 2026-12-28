@@ -16,7 +16,6 @@ import '../memory/recall_index.dart';
 import '../models/catalog.dart';
 import '../platform/native.dart';
 import '../share/shared_item.dart';
-import '../prompt_dates.dart';
 import '../tools/action_writer.dart';
 import '../tools/engine_calls.dart';
 import '../tools/phone_areas.dart';
@@ -595,13 +594,19 @@ class ChatSession extends ChangeNotifier {
         summary: fresh.summary,
         spoken: spoken,
         direct: fresh.direct,
+        phone: PhoneOffer.offNote,
       );
       // Everything the prompt is fitted with that is known now is counted
       // in the same request as the history.
       final known = [
         ...tierPrompts(draft),
         ...turnContextCandidates(related: profile.related, recalled: recalled),
-        if (_tools != null && settings.actionsEnabled) clockNote(draft.now),
+        for (final repliedOnly in [false, true])
+          PhoneOffer.beside(
+            draft.now,
+            acting: _tools != null && settings.actionsEnabled,
+            repliedOnly: repliedOnly,
+          ),
       ];
       var counted = await _counter.count(
         spec,
@@ -630,10 +635,7 @@ class ChatSession extends ChangeNotifier {
       );
       final native = spec.runtime == Runtime.litertlm;
       final phone = await _tools?.phone();
-      final toolMode = switch (phone) {
-        null => ToolMode.off,
-        _ => native ? ToolMode.native : ToolMode.text,
-      };
+      final toolMode = native ? ToolMode.native : ToolMode.text;
       final declarations = native ? phone?.declarations : null;
       final toolTokens = declarations == null
           ? 0
@@ -643,11 +645,16 @@ class ChatSession extends ChangeNotifier {
         'context=$contextSize sized=${_assistant.contextSizing} '
             'tier=${tier.name} tools=${toolMode.name}',
       );
+      final past = _pastActions(history);
+      final acted = phone == null
+          ? past
+          : (done: const <ToolRun>[], seqs: const <int>{});
       final context = draft
           .withTier(tier)
-          .withPhone(phonePrompt(phone, toolMode));
+          .withPhone(phonePrompt(phone, toolMode, done: acted.done));
       final full = buildSystemPrompt(context);
-      final fullTokens = tier == draft.tier && toolMode == ToolMode.off
+      final fullTokens =
+          tier == draft.tier && phone == null && acted.done.isEmpty
           ? counted.system
           : await counted.cost(full);
       // What the note on the phone takes comes from the conversation's
@@ -656,11 +663,13 @@ class ChatSession extends ChangeNotifier {
         context,
         budget:
             systemBudget(contextSize) +
-            (toolMode == ToolMode.off ? 0 : await counted.cost(context.phone)),
+            (phone == null && acted.done.isEmpty
+                ? 0
+                : await counted.cost(context.phone)),
         firstCost: fullTokens,
         cost: counted.cost,
       );
-      final systemTokens = identical(system, full)
+      final systemTokens = system == full
           ? fullTokens
           : await counted.cost(system);
       // The tool turns of earlier replies are counted in one request.
@@ -669,7 +678,8 @@ class ChatSession extends ChangeNotifier {
       ]);
       final messages = [
         for (final m in history)
-          ...await _promptTurns(m, history, spec, toolMode, counted),
+          if (!acted.seqs.contains(m.seq))
+            ...await _promptTurns(m, history, spec, toolMode, counted),
         if (continuing != null)
           PromptMessage(
             seq: continuing.seq + 1,
@@ -737,8 +747,15 @@ class ChatSession extends ChangeNotifier {
       };
       final docTokens = cited?.tokens ?? 0;
       // What the phone answers is read against the clock: which event is
-      // next, how long an alarm is away.
-      final now = phone == null ? '' : clockNote(draft.now);
+      // next, how long an alarm is away. An earlier reply must not be
+      // taken for proof that something was done.
+      final now = PhoneOffer.beside(
+        draft.now,
+        acting: phone != null,
+        repliedOnly: history
+            .take(history.lastIndexWhere(_isUser))
+            .any((m) => !_isUser(m) && !past.seqs.contains(m.seq)),
+      );
       final nowTokens = now.isEmpty ? 0 : await counted.cost(now);
       final turnContext = await fitTurnContext(
         related: profile.related,
@@ -883,6 +900,12 @@ class ChatSession extends ChangeNotifier {
         ];
         shownText = streaming.full;
       }
+      if (phone == null && rawCalls.isNotEmpty && shownText.trim().isEmpty) {
+        throw const ReplyFailure(
+          'Acting on your phone is turned off.',
+          ErrorAction.actOnPhone,
+        );
+      }
       // A continuation keeps its leading space: it joins the stored reply.
       final text = continuing == null
           ? shownText.trim()
@@ -925,10 +948,10 @@ class ChatSession extends ChangeNotifier {
         for (final m in history.skip(history.lastIndexWhere(_isUser)))
           ...?actions[m.id],
       ];
-      final runs = rawCalls.isEmpty
+      final runs = phone == null || rawCalls.isEmpty
           ? const <ToolRun>[]
           : newRuns(
-              await _writeActions(phone!, rawCalls, history, native: native),
+              await _writeActions(phone, rawCalls, history, native: native),
               chain,
             );
       // Stopped before a call was written, or only repeats of this chain.
@@ -1061,6 +1084,30 @@ class ChatSession extends ChangeNotifier {
           if (r.state == RunState.done) r,
     ],
   );
+
+  /// What was done on the phone in the exchanges of [history] before the
+  /// newest message, and the messages of those exchanges. While Aithra may
+  /// not act they are told in the opening and not as turns: shown a request
+  /// that was carried out, the model says the next one was too.
+  ({List<ToolRun> done, Set<int> seqs}) _pastActions(
+    List<ChatMessage> history,
+  ) {
+    final done = <ToolRun>[];
+    final seqs = <int>{};
+    var exchange = <ChatMessage>[];
+    for (final m in history) {
+      if (_isUser(m)) {
+        final runs = [for (final e in exchange) ...?actions[e.id]];
+        if (runs.isNotEmpty) {
+          done.addAll(runs.where((r) => r.state == RunState.done));
+          seqs.addAll(exchange.map((e) => e.seq));
+        }
+        exchange = [];
+      }
+      exchange.add(m);
+    }
+    return (done: done, seqs: seqs);
+  }
 
   /// The prompt turns of [m]: itself, and for a reply that made tool calls
   /// what came of them.
@@ -1629,6 +1676,7 @@ class ChatSession extends ChangeNotifier {
       summary: null,
       spoken: false,
       direct: direct,
+      phone: PhoneOffer.offNote,
     );
     final counted = await _counter.count(
       spec,
@@ -1646,10 +1694,7 @@ class ChatSession extends ChangeNotifier {
     final context = draft
         .withTier(tier)
         .withPhone(
-          phonePrompt(phone, switch (phone) {
-            null => ToolMode.off,
-            _ => native ? ToolMode.native : ToolMode.text,
-          }),
+          phonePrompt(phone, native ? ToolMode.native : ToolMode.text),
         );
     final system = await fitSystemPrompt(
       context,

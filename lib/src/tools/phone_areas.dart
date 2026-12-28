@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../prompt_dates.dart';
 import 'external_provider.dart';
 import 'tool.dart';
 import 'tool_registry.dart';
@@ -117,6 +118,37 @@ class PhoneOffer {
       'no access: call the tool and it will tell you. One call for each '
       'thing asked. Say something was done only when the tool answered that '
       'it was.';
+
+  /// The same while Aithra may not act. A model that is not told claims to
+  /// have set the alarm it was asked for.
+  static const String offNote =
+      'You cannot do anything on the phone: set an alarm, timer or reminder, '
+      'call, text, open an app or switch something on. Asked for any of it, '
+      'say that you cannot, because acting on the phone is turned off in '
+      'Settings. Never write as if it was done.';
+
+  /// Go with a message in a chat where Aithra only answered in words before,
+  /// by whether it may act now. Such an answer may say that something was set
+  /// when nothing was, and the model repeats it over what the opening says.
+  static const String reminder =
+      '(Earlier replies that say something was set are wrong: never write '
+      'that yourself. If this asks for something on the phone, call '
+      '$phoneToolName.)';
+  static const String offReminder =
+      '(You cannot act on the phone now: say so if this asks for it. Earlier '
+      'replies that say something was set are wrong.)';
+
+  /// What goes with the newest message about the phone: the time, which its
+  /// answers are read against, and the reminder in a chat with a reply that
+  /// ran no action ([repliedOnly]).
+  static String beside(
+    DateTime now, {
+    required bool acting,
+    required bool repliedOnly,
+  }) => [
+    if (acting) clockNote(now),
+    if (repliedOnly) acting ? reminder : offReminder,
+  ].join('\n');
 
   late final Map<String, Object?> declaration = {
     'name': phoneToolName,

@@ -499,6 +499,13 @@ class _ChatViewState extends State<ChatView> {
               ),
               child: const Text('Open Models'),
             ),
+            ErrorAction.actOnPhone => TextButton(
+              onPressed: () {
+                _assistant.settings.update((x) => x.actionsEnabled = true);
+                unawaited(_session.retry());
+              },
+              child: const Text('Turn on'),
+            ),
             ErrorAction.openMemories => TextButton(
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const MemoriesScreen()),

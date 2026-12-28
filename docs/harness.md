@@ -56,9 +56,27 @@ and nothing of the separate request is shown or read aloud.
 ## Acting off
 
 Acting is off until the user turns on **Act on your phone** (Settings, and the
-chat's menu). While it is off, the note and the tool are not in the prompt, no second request
-is ever made, and the prompt equals byte for byte that of an Aithra with no
-tools; the "acting off" tests in `test/chat_sessions_test.dart` hold it to that.
+chat's menu). While it is off, the tool is not declared, no second request is
+ever made, and the opening says in one sentence that Aithra cannot act on the
+phone: without it the model claims to have set the alarm it was asked for. The
+prompt equals byte for byte that of an Aithra with no tools; the "acting off"
+tests in `test/chat_sessions_test.dart` hold it to that.
+
+Past actions are told by what the app stored, never as words inside the
+model's own replies: words there are what the model writes at the next
+request, and nothing is done. While acting is on they are calls with their
+results. While it is off, the exchanges that ran them leave the prompt and the
+opening lists what was done, because a model shown a request that was carried
+out says that the next one was too.
+
+A reply that ran no action may still claim one. Where a chat holds a reply
+without an action, the newest message carries one line beside it, on or off,
+that such a claim is no proof (`PhoneOffer.beside`). It depends on what the app
+stored for each reply, never on what the reply says.
+
+A model that asks to act while acting is off gets no answer written for it: the
+chat shows that acting is off, with a button that turns it on and runs the
+request again. `eval/claim_cases.dart` measures all of this.
 
 ## Which engine
 

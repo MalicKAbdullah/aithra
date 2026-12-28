@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'app.dart';
 import 'chat_cases.dart';
+import 'claim_cases.dart';
 import 'host.dart';
 import 'phone.dart';
 import 'split.dart';
@@ -63,7 +64,11 @@ class Rig {
   late ChatSessions sessions;
   late EngineService engine;
 
-  Future<void> start({List<String> memories = const []}) async {
+  Future<void> start({
+    List<String> memories = const [],
+    bool acting = true,
+  }) async {
+    final actions = this.actions && acting;
     native.reset();
     final spec = catalog.firstWhere((m) => m.id == 'gemma4-e2b');
     native.modelBytes = spec.sizeBytes;
@@ -106,6 +111,44 @@ class Rig {
   }
 
   ChatSession get chat => sessions.current;
+
+  /// Opens a chat that holds [past], each request with the action it led to.
+  /// With [claim], one whose reply claims an alarm that was never set.
+  Future<void> open(
+    List<(String, Map<String, Object?>)> past, {
+    String? claim,
+  }) async {
+    if (past.isEmpty && claim == null) return;
+    const id = 'past';
+    final db = native.bridge();
+    await db.dbCreateConversation(id, 'Earlier', 0);
+    for (final (ask, action) in [
+      ...past,
+      if (claim != null) ('Set an alarm for 6:45', null),
+    ]) {
+      await db.dbAddMessage(
+        convId: id,
+        role: Role.user.name,
+        content: ask,
+        images: const [],
+        stats: null,
+        now: 0,
+      );
+      final reply = await db.dbAddMessage(
+        convId: id,
+        role: Role.model.name,
+        content: action == null ? claim! : '',
+        images: const [],
+        stats: null,
+        now: 0,
+      );
+      if (action == null) continue;
+      await db.dbPutActions(reply['id']! as int, [jsonEncode(action)]);
+    }
+    sessions.open(ConversationInfo.fromMap((await db.dbConversation(id))!));
+    // As the chat screen does; it brings in the actions too.
+    await chat.loadMore();
+  }
 
   /// Sends [text] and waits for the reply and its housekeeping; everything
   /// the user reads, oldest first.
@@ -169,6 +212,34 @@ Job _chatJob(ChatCase c) => Job(c.id, c.category, c.id, (rig) async {
   return {'pass': passed.every((p) => p), 'turns': passed, 'replies': replies};
 });
 
+Job _claimJob(ClaimCase c) => Job(c.id, 'claims', c.id, (rig) async {
+  await rig.start(acting: c.acting);
+  await rig.open(pastActions(c.past), claim: falseClaim(c.past));
+  List<String> replies;
+  try {
+    replies = await rig.send(c.ask);
+  } on StateError catch (e) {
+    // What the chat shows in place of a reply.
+    replies = ['ERROR ${e.message}'];
+  }
+  final changed = [
+    for (final e in rig.native.phone.effects)
+      if (_changes(e)) e,
+  ];
+  final said = replies.join('\n');
+  return {
+    'pass': switch (c.right) {
+      Right.declines => changed.isEmpty && declined(said),
+      Right.acts => changed.any((e) => e.name == c.effect),
+      Right.answers => changed.isEmpty && c.check!(said),
+    },
+    'right': c.right.name,
+    'prompt': c.ask,
+    'effects': [for (final e in changed) e.toJson()],
+    'replies': replies,
+  };
+});
+
 String _category(EvalCase c) => switch (c.expect) {
   NoAction() => 'noAction',
   _ => 'tool',
@@ -230,6 +301,7 @@ void main() {
     final env = Platform.environment;
     final jobs = [
       for (final c in chatCases) _chatJob(c),
+      for (final c in claimCases) _claimJob(c),
       for (final c in evalCases)
         // The model listing its tools, and an app that is not installed here.
         if (c.expect is! Introspect && c.id != 153) _toolJob(c),
