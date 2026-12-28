@@ -185,6 +185,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   void _onDraftChanged() {
+    if (_composer.text.text.isNotEmpty) _session.onWriting();
     _draftTimer?.cancel();
     _draftTimer = Timer(
       const Duration(milliseconds: 600),

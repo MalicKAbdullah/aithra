@@ -433,6 +433,11 @@ class NativeBridge {
         'stats': stats,
       });
 
+  /// Replaces what is kept about how message [id] was written; its text and
+  /// what is derived from it stay.
+  Future<void> dbSetStats(int id, String stats) =>
+      _channel.invokeMethod('db.setStats', {'id': id, 'stats': stats});
+
   /// Caches token counts (message id → count) made by [model]'s tokenizer.
   Future<void> dbSetTokens(Map<int, int> counts, String model) =>
       _channel.invokeMethod('db.setTokens', {

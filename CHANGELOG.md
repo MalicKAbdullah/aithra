@@ -4,6 +4,7 @@
 
 - Fixed: Aithra could say it had set an alarm, a timer or a reminder when nothing was set. This could happen while **Act on your phone** was off, and also while it was on, in chats that already held phone actions or such a reply.
 - When you ask for something on the phone while **Act on your phone** is off, Aithra says that it is turned off.
+- Chats from earlier versions are covered too: when you write in one, Aithra checks its old replies once, on the phone, for things it said it did but did not do.
 - Fixed: in chats that already held phone actions, some requests ended in a program error while **Act on your phone** was off.
 
 If an earlier version told you that something was set and you saw no card for it, check your clock app and your reminders.

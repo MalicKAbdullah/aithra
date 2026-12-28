@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../engine/run_metrics.dart';
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
 import '../chat/context_builder.dart';
@@ -479,7 +480,7 @@ class AssistController extends ChangeNotifier {
             role: 'model',
             content: text,
             images: const [],
-            stats: null,
+            stats: jsonEncode(RunMetrics.unmeasured.toJson()),
             now: at++,
           );
           if (runs.isNotEmpty) {

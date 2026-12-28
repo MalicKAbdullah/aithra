@@ -32,6 +32,7 @@ import 'chat_titler.dart';
 import 'chat_store.dart';
 import 'context_builder.dart';
 import 'reply_queue.dart';
+import 'claim_judge.dart';
 import 'token_counter.dart';
 
 /// Reply text that grows while tokens stream in. Chunks are coalesced and
@@ -119,7 +120,9 @@ class ChatSession extends ChangeNotifier {
        _keeper = keeper,
        _recallIndex = recall,
        _queue = queue,
-       _conversation = conversation;
+       _conversation = conversation {
+    _assistant.engine.addListener(_onEngine);
+  }
 
   static const int pageSize = 30;
 
@@ -598,14 +601,17 @@ class ChatSession extends ChangeNotifier {
       );
       // Everything the prompt is fitted with that is known now is counted
       // in the same request as the history.
+      final past = _pastActions(history);
       final known = [
         ...tierPrompts(draft),
         ...turnContextCandidates(related: profile.related, recalled: recalled),
-        for (final repliedOnly in [false, true])
+        for (final mayHoldClaim in [false, true])
           PhoneOffer.beside(
             draft.now,
             acting: _tools != null && settings.actionsEnabled,
-            repliedOnly: repliedOnly,
+            repliedInWords: true,
+            mayHoldClaim: mayHoldClaim,
+            done: past.done,
           ),
       ];
       var counted = await _counter.count(
@@ -645,7 +651,6 @@ class ChatSession extends ChangeNotifier {
         'context=$contextSize sized=${_assistant.contextSizing} '
             'tier=${tier.name} tools=${toolMode.name}',
       );
-      final past = _pastActions(history);
       final acted = phone == null
           ? past
           : (done: const <ToolRun>[], seqs: const <int>{});
@@ -747,14 +752,17 @@ class ChatSession extends ChangeNotifier {
       };
       final docTokens = cited?.tokens ?? 0;
       // What the phone answers is read against the clock: which event is
-      // next, how long an alarm is away. An earlier reply must not be
-      // taken for proof that something was done.
+      // next, how long an alarm is away. A reply that may claim what
+      // was never done must not be taken for proof that it was.
+      final inWords = history
+          .take(history.lastIndexWhere(_isUser))
+          .where((m) => !_isUser(m) && !past.seqs.contains(m.seq));
       final now = PhoneOffer.beside(
         draft.now,
         acting: phone != null,
-        repliedOnly: history
-            .take(history.lastIndexWhere(_isUser))
-            .any((m) => !_isUser(m) && !past.seqs.contains(m.seq)),
+        repliedInWords: inWords.isNotEmpty,
+        mayHoldClaim: inWords.any((m) => m.stats?.claimsAction != false),
+        done: past.done,
       );
       final nowTokens = now.isEmpty ? 0 : await counted.cost(now);
       final turnContext = await fitTurnContext(
@@ -848,10 +856,14 @@ class ChatSession extends ChangeNotifier {
         }
         streaming.add(chunk);
       });
-      final metrics = (await generation.done).withRun(
+      final run = (await generation.done).withRun(
         direct: fresh.direct,
         backend: _assistant.engine.lastLoad?.backend.id,
       );
+      // The words it continues keep their own verdict, or the lack of one.
+      final metrics = continuing == null
+          ? run
+          : run.judged(claimsAction: continuing.stats?.claimsAction);
       await sub.cancel();
       await thoughtSub.cancel();
       logStage(
@@ -1159,6 +1171,16 @@ class ChatSession extends ChangeNotifier {
           for (final c in t.calls) renderCall(c.name, c.arguments),
         ].join('\n');
 
+  /// The messages of [conv] that its prompt may hold word for word.
+  Future<List<ChatMessage>> _unfolded(ConversationInfo conv) async => [
+    for (final r in await _native.dbMessageRange(
+      conv.id,
+      conv.summarizedUpto,
+      1 << 30,
+    ))
+      ChatMessage.fromMap(r),
+  ];
+
   /// The chat as stored now, its unsummarized history, and what memory
   /// brings to the question: messages recalled from other chats (for
   /// [recallQuery]) and the profile lines. Recall starts before the reads,
@@ -1179,14 +1201,7 @@ class ChatSession extends ChangeNotifier {
     final fresh = ConversationInfo.fromMap(
       (await _native.dbConversation(conv.id))!,
     );
-    final history = [
-      for (final r in await _native.dbMessageRange(
-        conv.id,
-        fresh.summarizedUpto,
-        1 << 30,
-      ))
-        ChatMessage.fromMap(r),
-    ];
+    final history = await _unfolded(fresh);
     final profile = remembering
         ? await _keeper.forPrompt(_documentQuestion(history))
         : (stable: const <String>[], related: const <String>[]);
@@ -1349,7 +1364,73 @@ class ChatSession extends ChangeNotifier {
       }
     }
     await _keeper.catchUp(run);
+    await _judgeReplies(run);
     if (!run.preempted) _recallIndex.indexInBackground();
+  }
+
+  /// Whether the user began a message here since the chat was opened.
+  bool _writing = false;
+  EngineStatus? _lastStatus;
+
+  /// The user is writing a message: its reply needs the verdicts on the
+  /// replies before it. A chat that is only read needs none.
+  void onWriting() {
+    if (_writing) return;
+    _writing = true;
+    unawaited(_judgeInBackground());
+  }
+
+  void _onEngine() {
+    final now = _assistant.engine.status;
+    if (_writing &&
+        now == EngineStatus.ready &&
+        _lastStatus != EngineStatus.ready) {
+      unawaited(_judgeInBackground());
+    }
+    _lastStatus = now;
+  }
+
+  /// [_judgeReplies] in a run of its own. What it leaves is judged after the
+  /// next reply, and brings the note until then.
+  Future<void> _judgeInBackground() async {
+    try {
+      await _judgeReplies(_assistant.engine.backgroundRun());
+    } on PlatformException catch (e) {
+      logStage('aithra.judge', 'failed=${e.message ?? e.code}');
+    }
+  }
+
+  /// Has the model judge the replies of the prompt that nobody judged and
+  /// that ran no action, newest first (see [ClaimJudge]).
+  Future<void> _judgeReplies(BackgroundRun run) async {
+    final conv = _conversation;
+    final contextTokens = _assistant.engine.contextSize;
+    if (conv == null || contextTokens == null) return;
+    var asked = '';
+    final unjudged = <(String, ChatMessage)>[];
+    for (final m in await _unfolded(conv)) {
+      if (_isUser(m)) {
+        asked = m.content;
+      } else if (m.stats?.claimsAction == null &&
+          (actions[m.id]?.isEmpty ?? true)) {
+        unjudged.add((asked, m));
+      }
+    }
+    for (final (asked, m) in unjudged.reversed) {
+      final raw = await run.generate(
+        ClaimJudge.prompt(asked, m.content, contextTokens: contextTokens),
+      );
+      if (raw == null || _disposed) return;
+      // The user may have changed the reply meanwhile.
+      final at = _messages.indexWhere((x) => x.id == m.id);
+      if (at >= 0 && _messages[at].content != m.content) continue;
+      final stats = (m.stats ?? const RunMetrics()).judged(
+        claimsAction: ClaimJudge.parse(raw),
+      );
+      await _native.dbSetStats(m.id, jsonEncode(stats.toJson()));
+      final now = _messages.indexWhere((x) => x.id == m.id);
+      if (now >= 0) _messages[now] = _messages[now].withStats(stats);
+    }
   }
 
   /// Has the model fix each chart in the reply [replyId] that cannot be
@@ -1507,14 +1588,7 @@ class ChatSession extends ChangeNotifier {
     final fresh = ConversationInfo.fromMap(
       (await _native.dbConversation(conv.id))!,
     );
-    final history = [
-      for (final r in await _native.dbMessageRange(
-        conv.id,
-        fresh.summarizedUpto,
-        1 << 30,
-      ))
-        ChatMessage.fromMap(r),
-    ];
+    final history = await _unfolded(fresh);
     final fold = history
         .take(
           messagesToFold(
@@ -1735,6 +1809,7 @@ class ChatSession extends ChangeNotifier {
     _stopRequested = true;
     _queue.withdraw(this);
     _generation?.cancel();
+    _assistant.engine.removeListener(_onEngine);
     finding.dispose();
     super.dispose();
   }

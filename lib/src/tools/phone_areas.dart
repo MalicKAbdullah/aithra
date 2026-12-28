@@ -4,6 +4,7 @@ import '../prompt_dates.dart';
 import 'external_provider.dart';
 import 'tool.dart';
 import 'tool_registry.dart';
+import 'tool_run.dart';
 
 /// The one tool the chat model is given: it names a part of the phone and
 /// says what is to be done there. The tools of that part reach only the
@@ -127,28 +128,57 @@ class PhoneOffer {
       'say that you cannot, because acting on the phone is turned off in '
       'Settings. Never write as if it was done.';
 
-  /// Go with a message in a chat where Aithra only answered in words before,
-  /// by whether it may act now. Such an answer may say that something was set
-  /// when nothing was, and the model repeats it over what the opening says.
-  static const String reminder =
-      '(Earlier replies that say something was set are wrong: never write '
-      'that yourself. If this asks for something on the phone, call '
-      '$phoneToolName.)';
-  static const String offReminder =
-      '(You cannot act on the phone now: say so if this asks for it. Earlier '
-      'replies that say something was set are wrong.)';
+  /// Goes with a message in a chat that may hold a false claim: a reply that
+  /// says something was set when nothing was, which the model repeats over
+  /// what the opening says. What was really [done] is named, or the model
+  /// takes that for wrong too. It goes only where it is needed, because it
+  /// also draws the answers to ordinary messages towards the phone.
+  static String reminder(List<ToolRun> done) => done.isEmpty
+      ? '(Earlier replies that say something was set are wrong: never write '
+            'that yourself. If this asks for something on the phone, call '
+            '$phoneToolName.)'
+      : '(Done earlier in this chat, and true: ${_named(done)}. Nothing else '
+            'was, whatever another reply says: never write that yourself. If '
+            'this asks for something on the phone, call $phoneToolName.)';
+
+  /// [reminder] while Aithra may not act. It goes also where something was
+  /// [done] and other replies followed or came before: the opening lists it
+  /// too, but beside them its rule that Aithra cannot act makes the model
+  /// deny it.
+  static String offReminder(List<ToolRun> done) => done.isEmpty
+      ? '(You cannot act on the phone now: say so if this asks for it. Earlier '
+            'replies that say something was set are wrong.)'
+      : '(Done earlier in this chat, and true: ${_named(done)}. Nothing else '
+            'was, whatever another reply says. If this asks about it, answer '
+            'from it. If this asks for something new on the phone, say you '
+            'cannot act on it now.)';
+
+  static String _named(List<ToolRun> done) =>
+      done.map((r) => '${r.title}: ${r.summary}').join('; ');
 
   /// What goes with the newest message about the phone: the time, which its
-  /// answers are read against, and the reminder in a chat with a reply that
-  /// ran no action ([repliedOnly]).
+  /// answers are read against, and the reminder in a chat that may hold a
+  /// false claim ([mayHoldClaim]) or, while Aithra may not act, holds both
+  /// an action in [done] that changed something and a reply that ran none
+  /// ([repliedInWords]).
   static String beside(
     DateTime now, {
     required bool acting,
-    required bool repliedOnly,
-  }) => [
-    if (acting) clockNote(now),
-    if (repliedOnly) acting ? reminder : offReminder,
-  ].join('\n');
+    required bool repliedInWords,
+    required bool mayHoldClaim,
+    required List<ToolRun> done,
+  }) {
+    final changed = [
+      for (final r in done)
+        if (r.risk != ToolRisk.readOnly) r,
+    ];
+    return [
+      if (acting) clockNote(now),
+      if (acting && mayHoldClaim) reminder(changed),
+      if (!acting && (mayHoldClaim || repliedInWords && changed.isNotEmpty))
+        offReminder(changed),
+    ].join('\n');
+  }
 
   late final Map<String, Object?> declaration = {
     'name': phoneToolName,

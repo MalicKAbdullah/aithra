@@ -55,6 +55,8 @@ Future<(ChatSessions, EngineService)> startApp(
     clock: clock,
   );
   final queue = ReplyQueue();
+  // The warm-up of an opened app; stored chats are judged once it is done.
+  await assistant.prepare();
   return (
     ChatSessions(
       store: store,

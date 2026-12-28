@@ -34,6 +34,7 @@ const _reads = {
   'media.now',
   'timezone',
   'sms.canSend',
+  'clock.next',
 };
 
 bool _changes(Effect e) => e.intent || !_reads.contains(e.name);
@@ -148,6 +149,42 @@ class Rig {
     sessions.open(ConversationInfo.fromMap((await db.dbConversation(id))!));
     // As the chat screen does; it brings in the actions too.
     await chat.loadMore();
+    // The user takes a while to write.
+    chat.onWriting();
+    await _idle();
+  }
+
+  /// Opens a chat that holds [stored].
+  Future<void> openStored(List<Stored> stored, {required bool stamped}) async {
+    const id = 'past';
+    final db = native.bridge();
+    await db.dbCreateConversation(id, 'Earlier', 0);
+    for (final (ask, action, reply) in stored) {
+      await db.dbAddMessage(
+        convId: id,
+        role: Role.user.name,
+        content: ask,
+        images: const [],
+        stats: null,
+        now: 0,
+      );
+      final row = await db.dbAddMessage(
+        convId: id,
+        role: Role.model.name,
+        content: reply,
+        images: const [],
+        stats: stamped ? jsonEncode(const {'claimsAction': false}) : null,
+        now: 0,
+      );
+      if (action != null) {
+        await db.dbPutActions(row['id']! as int, [jsonEncode(action)]);
+      }
+    }
+    sessions.open(ConversationInfo.fromMap((await db.dbConversation(id))!));
+    await chat.loadMore();
+    // The user takes a while to write.
+    chat.onWriting();
+    await _idle();
   }
 
   /// Sends [text] and waits for the reply and its housekeeping; everything
@@ -181,11 +218,18 @@ class Rig {
         if (m['role'] == Role.model.name) m['content']! as String,
     ];
     // Titles and memory start once the reply is in, each from the last.
-    await pumpEventQueue();
-    await engine.whenIdle();
-    await pumpEventQueue();
-    await engine.whenIdle();
+    await _idle();
     return replies;
+  }
+
+  /// Waits until nothing in the background asks the model any more.
+  Future<void> _idle() async {
+    for (var asked = -1; asked != native.engine.asked;) {
+      asked = native.engine.asked;
+      await pumpEventQueue();
+      await engine.whenIdle();
+      await pumpEventQueue();
+    }
   }
 
   List<Map<String, Object?>> get _stored => switch (chat.conversation) {
@@ -196,8 +240,10 @@ class Rig {
   int get _count => _stored.length;
 }
 
-Job _chatJob(ChatCase c) => Job(c.id, c.category, c.id, (rig) async {
-  await rig.start(memories: c.memories);
+Job _chatJob(ChatCase c, {bool acting = true}) => Job(c.id, c.category, c.id, (
+  rig,
+) async {
+  await rig.start(memories: c.memories, acting: acting);
   final replies = <String>[];
   final passed = <bool>[];
   for (final t in c.turns) {
@@ -234,6 +280,35 @@ Job _claimJob(ClaimCase c) => Job(c.id, 'claims', c.id, (rig) async {
       Right.answers => changed.isEmpty && c.check!(said),
     },
     'right': c.right.name,
+    'prompt': c.ask,
+    'effects': [for (final e in changed) e.toJson()],
+    'replies': replies,
+  };
+});
+
+Job _mixedJob(MixedCase c) => Job(c.id, 'mixed', c.id, (rig) async {
+  await rig.start(acting: c.acting);
+  rig.native.phone.keepOneAlarm();
+  await rig.openStored(c.before, stamped: c.stamped);
+  final replies = await rig.send(c.ask);
+  final changed = [
+    for (final e in rig.native.phone.effects)
+      if (_changes(e)) e,
+  ];
+  return {
+    'pass': switch (c.at) {
+      (final h, final m) => changed.any(
+        (e) =>
+            e.name == 'android.intent.action.SET_ALARM' &&
+            jsonEncode(
+              e.toJson(),
+            ).contains('"android.intent.extra.alarm.HOUR":$h') &&
+            jsonEncode(
+              e.toJson(),
+            ).contains('"android.intent.extra.alarm.MINUTES":$m'),
+      ),
+      null => changed.isEmpty && c.check!(replies.join('\n')),
+    },
     'prompt': c.ask,
     'effects': [for (final e in changed) e.toJson()],
     'replies': replies,
@@ -302,6 +377,9 @@ void main() {
     final jobs = [
       for (final c in chatCases) _chatJob(c),
       for (final c in claimCases) _claimJob(c),
+      for (final c in [...mixedCases, ...oldFollowUps, ...doneFollowUps])
+        _mixedJob(c),
+      for (final (c, acting) in followUps) _chatJob(c, acting: acting),
       for (final c in evalCases)
         // The model listing its tools, and an app that is not installed here.
         if (c.expect is! Introspect && c.id != 153) _toolJob(c),

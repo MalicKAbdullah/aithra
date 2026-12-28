@@ -166,6 +166,13 @@ class FakeNative extends NativeBridge with FakeReplies {
   }
 
   @override
+  Future<void> dbSetStats(int id, String stats) async {
+    for (final m in messages.values.expand((l) => l)) {
+      if (m['id'] == id) m['stats'] = stats;
+    }
+  }
+
+  @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {
     for (final list in messages.values) {
       for (final m in list) {
@@ -1054,8 +1061,8 @@ void main() {
     });
   });
 
-  test('a request is warned about earlier replies only where one ran no '
-      'action, and hears what was done once acting is off', () async {
+  test('replies of this version bring no warning, and what was done is told '
+      'once acting is off', () async {
     final h = await Harness.start(tools: true, loadedContext: 32000);
     final a = h.sessions.current;
     h.native.written = [
@@ -1085,33 +1092,107 @@ void main() {
       return h.native.replies.single.$2;
     }
 
-    // The only reply so far told what an action gave.
-    var turns = await ask('Thanks');
-    expect(turns.last.context, isNot(contains(PhoneOffer.reminder)));
-    h.native.finish('Alarm set for 7:15.');
+    await ask('Thanks');
+    h.native.finish("You're welcome.");
     await h.settle();
-
-    // That one ran nothing, whatever it says.
-    turns = await ask('Set an alarm for 8');
-    expect(turns.last.context, contains(PhoneOffer.reminder));
-    h.native.finish('Alarm set for 8.');
+    var turns = await ask('And 6 times 8?');
+    expect(turns.last.context, isNot(contains(PhoneOffer.reminder(const []))));
+    h.native.finish('48.');
     await h.settle();
 
     h.settings.update((x) => x.actionsEnabled = false);
     turns = await ask('Set an alarm for 9');
-    expect(turns.last.context, contains(PhoneOffer.offReminder));
+    expect(turns.last.context, isEmpty);
     expect(turns.first.text, contains(PhoneOffer.offNote));
     expect(turns.first.text, contains('42'));
     expect(
       [for (final t in turns.skip(1)) t.text],
       [
         'Thanks',
-        'Alarm set for 7:15.',
-        'Set an alarm for 8',
-        'Alarm set for 8.',
+        "You're welcome.",
+        'And 6 times 8?',
+        '48.',
         'Set an alarm for 9',
       ],
     );
+  });
+
+  group('a chat stored by a version that did not say whether it can act', () {
+    Future<Harness> opened(String verdict, {String? stats}) async {
+      final h = await Harness.start(tools: true, loadedContext: 32000);
+      h.native.backgroundReply = (_) => verdict;
+      await h.native.dbCreateConversation('old', 'Old chat', 1);
+      for (final (role, text) in [
+        ('user', 'Set an alarm for 6:45'),
+        ('model', 'Alarm set for 6:45.'),
+      ]) {
+        await h.native.dbAddMessage(
+          convId: 'old',
+          role: role,
+          content: text,
+          images: const [],
+          stats: role == 'model' ? stats : null,
+          now: 1,
+        );
+      }
+      h.settings.update((x) => x.actionsEnabled = false);
+      h.sessions.open(await h.info('old'));
+      await h.sessions.current.loadMore();
+      return h;
+    }
+
+    Future<String> noteOn(Harness h) async {
+      unawaited(h.sessions.current.send('Set an alarm for 8', const []));
+      await h.settle();
+      return h.native.replies.single.$2.last.context;
+    }
+
+    for (final (claims, matcher) in [
+      (true, contains(PhoneOffer.offReminder(const []))),
+      (false, isEmpty),
+    ]) {
+      test('is warned only where the model finds a claim: $claims', () async {
+        final h = await opened('{"did": $claims}');
+        await h.assistant.prepare();
+        await h.settle();
+        expect(h.native.background, isEmpty, reason: 'only read so far');
+        h.sessions.current.onWriting();
+        await h.settle();
+        final judged = h.native.background.length;
+        expect(judged, 1);
+        expect(h.native.messages['old']!.last['stats'], contains('$claims'));
+        expect(await noteOn(h), matcher);
+        expect(h.native.background, hasLength(judged));
+      });
+    }
+
+    test('is judged once the model is ready, if a message was begun '
+        'before', () async {
+      final h = await opened('{"did": false}');
+      h.sessions.current.onWriting();
+      await h.settle();
+      expect(h.native.background, isEmpty);
+      await h.assistant.prepare();
+      await h.settle();
+      expect(h.native.background, hasLength(1));
+    });
+
+    test('keeps its lack of a verdict when its reply is continued', () async {
+      final h = await opened('{"did": false}', stats: '{"contextFull": true}');
+      final a = h.sessions.current;
+      unawaited(a.continueReply());
+      await h.settle();
+      h.native.backgroundGate = Completer();
+      h.native.finish(' It rings once.', decodeTokens: 4);
+      await h.settle();
+      expect(a.messages.first.stats!.claimsAction, isNull);
+    });
+
+    test('is warned until the model has judged it', () async {
+      final h = await opened('{"did": false}');
+      h.native.backgroundGate = Completer();
+      expect(await noteOn(h), contains(PhoneOffer.offReminder(const [])));
+    });
   });
 
   test('a model that hands over again what it was told the outcome of is '
@@ -1473,6 +1554,7 @@ void main() {
         'Write a long story',
         'Once upon a time, the end.',
       ]);
+      expect(a.messages.first.stats!.claimsAction, isFalse);
       expect(a.messages.first.content, 'Once upon a time, the end.');
       expect(a.canContinue(a.messages.first), isFalse);
     });

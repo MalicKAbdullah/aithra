@@ -21,6 +21,7 @@ class RunMetrics {
     this.contextFull,
     this.direct,
     this.backend,
+    this.claimsAction,
   });
 
   factory RunMetrics.fromMap(Map<String, Object?> m) => RunMetrics(
@@ -37,6 +38,7 @@ class RunMetrics {
     contextFull: m['contextFull'] as bool?,
     direct: m['direct'] as bool?,
     backend: m['backend'] as String?,
+    claimsAction: m['claimsAction'] as bool?,
   );
 
   /// Prompt tokens prefilled by this run; [reusedTokens] more were already
@@ -73,22 +75,44 @@ class RunMetrics {
   /// replies written before it was recorded.
   final String? backend;
 
+  /// Whether the reply says that something was done on the phone although it
+  /// ran no action; null for replies nobody judged, which were written by a
+  /// version that did not tell the model whether it can act.
+  final bool? claimsAction;
+
+  /// The metrics of a chat's reply. The model was told whether it can act, so
+  /// the reply claims nothing.
   RunMetrics withRun({required bool direct, required String? backend}) =>
-      RunMetrics(
-        promptTokens: promptTokens,
-        prefillMs: prefillMs,
-        ttftMs: ttftMs,
-        decodeTokens: decodeTokens,
-        decodeMs: decodeMs,
-        contextTokens: contextTokens,
-        peakRssMb: peakRssMb,
-        peakOwnedMb: peakOwnedMb,
-        note: note,
-        reusedTokens: reusedTokens,
-        contextFull: contextFull,
-        direct: direct,
-        backend: backend,
-      );
+      _with(direct: direct, backend: backend, claimsAction: false);
+
+  /// What is stored for a reply whose run was not measured. As in
+  /// [withRun], it claims nothing.
+  static const RunMetrics unmeasured = RunMetrics(claimsAction: false);
+
+  /// The same metrics with another verdict, null for none.
+  RunMetrics judged({required bool? claimsAction}) =>
+      _with(direct: direct, backend: backend, claimsAction: claimsAction);
+
+  RunMetrics _with({
+    required bool? direct,
+    required String? backend,
+    required bool? claimsAction,
+  }) => RunMetrics(
+    promptTokens: promptTokens,
+    prefillMs: prefillMs,
+    ttftMs: ttftMs,
+    decodeTokens: decodeTokens,
+    decodeMs: decodeMs,
+    contextTokens: contextTokens,
+    peakRssMb: peakRssMb,
+    peakOwnedMb: peakOwnedMb,
+    note: note,
+    reusedTokens: reusedTokens,
+    contextFull: contextFull,
+    direct: direct,
+    backend: backend,
+    claimsAction: claimsAction,
+  );
 
   double? get prefillTps => tokensPerSecond(promptTokens, prefillMs);
   double? get decodeTps => tokensPerSecond(decodeTokens, decodeMs);
@@ -107,6 +131,7 @@ class RunMetrics {
     'contextFull': contextFull,
     'direct': direct,
     'backend': backend,
+    'claimsAction': claimsAction,
   };
 }
 

@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../engine/run_metrics.dart';
 import '../assistant.dart';
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
@@ -157,7 +159,7 @@ Future<ConversationInfo> saveNoteAsChat({
       role: 'model',
       content: result.trim(),
       images: const [],
-      stats: null,
+      stats: jsonEncode(RunMetrics.unmeasured.toJson()),
       now: now + 1,
     );
   }

@@ -69,10 +69,22 @@ results. While it is off, the exchanges that ran them leave the prompt and the
 opening lists what was done, because a model shown a request that was carried
 out says that the next one was too.
 
-A reply that ran no action may still claim one. Where a chat holds a reply
-without an action, the newest message carries one line beside it, on or off,
-that such a claim is no proof (`PhoneOffer.beside`). It depends on what the app
-stored for each reply, never on what the reply says.
+A chat can hold a false claim: a reply from a version of Aithra that did not
+tell the model whether it can act. Every reply is stored with whether it claims
+an action it did not run (`RunMetrics.claimsAction`). A reply of this version is
+stored as claiming none. One without a verdict is judged by the model once
+(`ClaimJudge`), in the background, when the user begins to write in its chat;
+a chat that is only read is never judged.
+
+The newest message carries a note beside it (`PhoneOffer.beside`) that names
+what was really done and says that nothing else was:
+
+- where the chat holds a claim, or a reply still to be judged;
+- while acting is off, where the chat holds both a real action and replies in
+  words. Without the note the model denies the action there.
+
+No other chat carries it, because the note also draws the answers to ordinary
+messages towards the phone.
 
 A model that asks to act while acting is off gets no answer written for it: the
 chat shows that acting is off, with a button that turns it on and runs the

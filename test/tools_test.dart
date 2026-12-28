@@ -795,4 +795,56 @@ void main() {
       expect(parseCallResult('{}', app: app, known: const {}).ok, isFalse);
     });
   });
+
+  group('the note beside a message', () {
+    ToolRun run(String title, String summary, ToolRisk risk) => ToolRun(
+      name: title,
+      arguments: const {},
+      app: 'clock',
+      title: title,
+      verb: title,
+      summary: summary,
+      risk: risk,
+      state: RunState.done,
+    );
+    final alarm = run('Set an alarm', 'Tue 8 Dec, 06:45', ToolRisk.confirm);
+    final look = run('Alarms', '', ToolRisk.readOnly);
+    final now = DateTime(2026, 12, 7, 20);
+
+    for (final acting in [false, true]) {
+      String note(List<ToolRun> done) => PhoneOffer.beside(
+        now,
+        acting: acting,
+        repliedInWords: true,
+        mayHoldClaim: true,
+        done: done,
+      );
+
+      test('names what was really done, acting ${acting ? 'on' : 'off'}', () {
+        expect(note([look, alarm]), contains('Set an alarm: Tue 8 Dec, 06:45'));
+        expect(note([look, alarm]), isNot(contains('Alarms:')));
+        expect(note([look]), note(const []));
+      });
+    }
+
+    test('goes only where a claim may stand or, once acting is off, '
+        'something was done among other replies', () {
+      String note({
+        required bool acting,
+        bool inWords = true,
+        List<ToolRun> done = const [],
+      }) => PhoneOffer.beside(
+        now,
+        acting: acting,
+        repliedInWords: inWords,
+        mayHoldClaim: false,
+        done: done,
+      );
+      expect(note(acting: false), isEmpty);
+      expect(note(acting: false, done: [look]), isEmpty);
+      expect(note(acting: false, done: [alarm], inWords: false), isEmpty);
+      expect(note(acting: false, done: [alarm]), contains('06:45'));
+      expect(note(acting: true, done: [alarm]), note(acting: true));
+    });
+  });
 }

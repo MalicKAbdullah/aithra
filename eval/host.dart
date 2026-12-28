@@ -91,6 +91,9 @@ class HostEngine {
   final Map<int, Completer<Map<String, Object?>>> _waiting = {};
   int _next = 1;
 
+  /// How many requests were made so far.
+  int get asked => _next - 1;
+
   /// Names the case being run in the trace.
   String tag = '';
 
@@ -245,6 +248,7 @@ class HostNative {
       'db.createConversation' => _create(a),
       'db.addMessage' => _add(a),
       'db.updateMessage' => _update(a),
+      'db.setStats' => _setStats(a),
       'db.messages' => [
         for (final m in messages[a['convId']]!.reversed)
           if ((m['seq']! as int) < (a['beforeSeq']! as int)) m,
@@ -426,6 +430,13 @@ class HostNative {
       'versionCount': 1,
     });
     return {'id': id, 'seq': seq, 'version': 0, 'versionCount': 1};
+  }
+
+  Object? _setStats(Map<String, Object?> a) {
+    for (final m in messages.values.expand((l) => l)) {
+      if (m['id'] == a['id']) m['stats'] = a['stats'];
+    }
+    return null;
   }
 
   Object? _update(Map<String, Object?> a) {

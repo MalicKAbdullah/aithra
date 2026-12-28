@@ -258,6 +258,8 @@ class FakeNative extends NativeBridge {
   @override
   Future<void> dbUpdateMessage(int id, String content, String? stats) async {}
   @override
+  Future<void> dbSetStats(int id, String stats) async {}
+  @override
   Future<void> dbTruncate(
     String convId,
     int fromSeq, {

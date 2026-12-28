@@ -140,6 +140,20 @@ class ChatMessage {
     versionCount: m['versionCount']! as int,
   );
 
+  ChatMessage withStats(RunMetrics stats) => ChatMessage(
+    id: id,
+    seq: seq,
+    role: role,
+    content: content,
+    imageIds: imageIds,
+    created: created,
+    stats: stats,
+    tokens: tokens,
+    tokensModel: tokensModel,
+    version: version,
+    versionCount: versionCount,
+  );
+
   final int id;
   final int seq;
   final Role role;

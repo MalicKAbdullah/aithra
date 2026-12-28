@@ -508,6 +508,11 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "aithra.db", null, 8)
         return result
     }
 
+    /** Replaces what is kept about how message [id] was written, and nothing else. */
+    fun setStats(id: Long, stats: String) {
+        writableDatabase.update("messages", ContentValues().apply { put("stats", stats) }, "id = ?", arrayOf(id.toString()))
+    }
+
     fun updateMessage(id: Long, content: String, stats: String?) {
         writableDatabase.transaction {
             // The text changed, so its vector is stale; the indexer redoes it.

@@ -300,7 +300,10 @@ class AskController extends ChangeNotifier {
       role: 'model',
       content: result,
       images: const [],
-      stats: _metrics == null ? null : jsonEncode(_metrics!.toJson()),
+      stats: jsonEncode(
+        _metrics?.judged(claimsAction: false).toJson() ??
+            RunMetrics.unmeasured.toJson(),
+      ),
       now: now + 1,
     );
     await native.askOpenChat(id);

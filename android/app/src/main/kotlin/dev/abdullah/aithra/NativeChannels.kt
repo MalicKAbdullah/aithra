@@ -494,6 +494,9 @@ class NativeChannels(
             "db.updateMessage" -> onDb(result) {
                 db.updateMessage(call.argument<Number>("id")!!.toLong(), call.argument<String>("content")!!, call.argument<String>("stats"))
             }
+            "db.setStats" -> onDb(result) {
+                db.setStats(call.argument<Number>("id")!!.toLong(), call.argument<String>("stats")!!)
+            }
             "db.setTokens" -> onDb(result) {
                 val counts = (call.argument<Map<String, Int>>("counts")!!).mapKeys { it.key.toLong() }
                 db.setTokens(counts, call.argument<String>("model")!!)
