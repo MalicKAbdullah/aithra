@@ -8,33 +8,56 @@ import 'prompts.dart';
 
 /// A closed ```plot or ```chart fence in a reply that cannot be drawn.
 class BrokenChart {
-  const BrokenChart(this.language, this.source, this.reason);
+  const BrokenChart(this.language, this.source, this.reason, {this.line});
 
   final String language;
   final String source;
 
   /// The parser's message saying why the spec cannot be drawn.
   final String reason;
+
+  /// The line of the reply its fence opens on.
+  final int? line;
 }
 
 /// Asks the model to fix chart specs it wrote wrongly. The parser reads
 /// only well-defined syntax, so what it rejects is repaired by the model
 /// that meant it, and the result is accepted only if it then parses.
 abstract final class ChartRepair {
-  /// The closed chart fences in [content] that fail to parse, in order.
+  /// The closed chart fences in [content] that fail to parse, in order. An
+  /// empty one is left out: there is nothing to repair it from, and a model
+  /// asked to would make its numbers up.
   static List<BrokenChart> broken(String content) => [
     for (final b in parseMarkdown(content))
-      if (b is MdCode && b.closed && ChartSpec.languages.contains(b.language))
-        ?check(b.language, b.code),
+      if (b is MdCode &&
+          b.closed &&
+          b.code.trim().isNotEmpty &&
+          ChartSpec.languages.contains(b.language))
+        ?check(b.language, b.code, line: b.line),
   ];
 
+  /// [content] with the block [chart] holding [spec]. Blocks are replaced
+  /// from the last to the first, so that the lines of the others stand.
+  static String replaced(String content, BrokenChart chart, String spec) {
+    final lines = content.split('\n');
+    final open = chart.line!;
+    final indent = lines[open].length - lines[open].trimLeft().length;
+    final pad = ' ' * indent;
+    final fence = RegExp('`{3,}|~{3,}').firstMatch(lines[open])![0]!;
+    lines.replaceRange(open + 1, open + 1 + chart.source.split('\n').length, [
+      for (final l in spec.split('\n')) '$pad$l',
+    ]);
+    lines[open] = '$pad$fence${chart.language}';
+    return lines.join('\n');
+  }
+
   /// Why [source] cannot be drawn, or null when it can.
-  static BrokenChart? check(String language, String source) {
+  static BrokenChart? check(String language, String source, {int? line}) {
     try {
       ChartSpec.parse(language, source);
       return null;
     } on FormatException catch (e) {
-      return BrokenChart(language, source, e.message);
+      return BrokenChart(language, source, e.message, line: line);
     }
   }
 

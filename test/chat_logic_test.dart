@@ -232,7 +232,7 @@ void main() {
       final system = buildSystemPrompt(
         SystemContext(now: DateTime(2026, 12, 8)),
       );
-      expect(system.length, lessThanOrEqualTo(3420));
+      expect(system.length, lessThanOrEqualTo(3440));
     });
 
     test('system prompt includes instructions, memories, summary', () {

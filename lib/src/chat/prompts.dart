@@ -25,7 +25,7 @@ const String chartFormat =
     'pie has one series).';
 
 /// What Aithra can draw, for the end of the full system message: the line
-/// formats are read by `Visual`, the ✓ by `splitTick`. Each example stands
+/// formats are read by `Visual`. Each example stands
 /// in a fence of its own, because a model copies what it is shown: JSON
 /// written on the line that opens a fence is lost.
 const String drawingPrompt =
@@ -37,14 +37,31 @@ const String drawingPrompt =
     '- days or dates to lay out: timeline\n'
     '- something broken to fix: decide\n'
     '- numbers over time, or what money or a day goes on: chart\n'
-    '- things to compare: a table, ✓ after the better cell\n'
-    'steps, cycle, timeline and decide hold a title, then one line each. '
-    'steps: step | detail. cycle: stage. timeline: date | event. decide: a '
-    'question, Yes: action | detail, No: action | detail, a last action.\n'
+    '- things to compare: a table\n'
+    'steps, cycle, timeline and decide hold a title, then one line each, as '
+    'here.\n'
     '```steps\n'
     'Make tea\n'
     'Boil the water\n'
     'Steep | three minutes\n'
+    '```\n'
+    '```cycle\n'
+    'Seasons\n'
+    'Spring\n'
+    'Summer\n'
+    'Autumn\n'
+    'Winter\n'
+    '```\n'
+    '```timeline\n'
+    'Trip\n'
+    'Monday | Pack\n'
+    'Friday | Fly\n'
+    '```\n'
+    '```decide\n'
+    'No light\n'
+    'Is it plugged in?\n'
+    'Yes: Change the bulb\n'
+    'No: Plug it in\n'
     '```\n'
     '```chart\n'
     '{"type":"bar","title":"Costs","labels":["A","B"],"series":[{"name":"May",'

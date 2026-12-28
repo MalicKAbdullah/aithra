@@ -113,12 +113,10 @@ bool _draws(MdBlock b) =>
             Visual.languages.contains(b.language));
 
 /// The kind of a drawing, whether it can be drawn, and whether it opens with
-/// a title. A table has no title line, and one is of the kind asked for when
-/// the model marked a better cell.
+/// a title, which a table has none of.
 (String, bool, bool) _read(MdBlock b) {
   if (b is MdTable) {
-    final marked = b.rows.any((r) => r.any((cell) => splitTick(cell).ticked));
-    return (marked ? 'table' : 'table without a mark', true, true);
+    return ('table', true, true);
   }
   final code = b as MdCode;
   if (Visual.languages.contains(code.language)) {
@@ -128,10 +126,10 @@ bool _draws(MdBlock b) =>
         !_marker.hasMatch(first) &&
         !(code.language == 'decide' && _question.hasMatch(first));
     try {
-      Visual.parse(code.language, code.code);
-      return (code.language, true, titled);
+      final visual = Visual.parse(code.language, code.code);
+      return (_kindOf(code.language), true, titled && visual.title.isNotEmpty);
     } on FormatException {
-      return (code.language, false, titled);
+      return (_kindOf(code.language), false, titled);
     }
   }
   try {
@@ -144,12 +142,17 @@ bool _draws(MdBlock b) =>
   }
 }
 
+String _kindOf(String language) => language == 'decision' ? 'decide' : language;
+
 /// What a block says, without the numbers of a list.
 String _words(MdBlock b) => switch (b) {
   MdHeading(:final text) ||
   MdParagraph(:final text) ||
   MdListItem(:final text) ||
   MdQuote(:final text) => text,
+  // The commas of a chart's lists separate values, not thousands.
+  MdCode(:final language, :final code) when language == 'chart' =>
+    code.replaceAll(',', ', '),
   MdCode(:final code) =>
     code.split('\n').map((l) => l.replaceFirst(_marker, '')).join('\n'),
   MdTable(:final header, :final rows) => [

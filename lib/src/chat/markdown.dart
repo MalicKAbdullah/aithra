@@ -23,7 +23,11 @@ class MdParagraph extends MdBlock {
 }
 
 class MdCode extends MdBlock {
-  const MdCode(this.language, this.code, {required this.closed});
+  const MdCode(this.language, this.code, {required this.closed, this.line});
+
+  /// Where the fence opens in the text [parseMarkdown] read, or null for a
+  /// block of a reply still streaming.
+  final int? line;
 
   /// The first word of the fence's info string, without attribute syntax
   /// (`{.python}` reads as `python`).
@@ -88,6 +92,10 @@ final _task = RegExp(r'^\[([ xX])\](?:[ \t]+(.*))?$');
 final _rule = RegExp(r'^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$');
 final _quote = RegExp(r'^ {0,3}> ?(.*)$');
 final _delimiterRow = RegExp(r'^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$');
+
+/// Whether [line] is the row under a table's column names.
+bool isDelimiterRow(String line) =>
+    line.contains('|') && _delimiterRow.hasMatch(line);
 
 int _indentWidth(String ws) {
   var w = 0;
@@ -227,6 +235,7 @@ List<MdBlock> parseMarkdown(String source) {
       final close = _fenceClose(fence[2]!);
       final code = <String>[];
       var closed = false;
+      final opens = i;
       for (i++; i < lines.length; i++) {
         if (close.hasMatch(lines[i])) {
           closed = true;
@@ -234,7 +243,14 @@ List<MdBlock> parseMarkdown(String source) {
         }
         code.add(_dedent(lines[i], indent));
       }
-      blocks.add(MdCode(_language(fence[3]!), code.join('\n'), closed: closed));
+      blocks.add(
+        MdCode(
+          _language(fence[3]!),
+          code.join('\n'),
+          closed: closed,
+          line: opens,
+        ),
+      );
       continue;
     }
     if (line.trim().isEmpty) {
@@ -951,7 +967,8 @@ String plainCode(String language, String code) {
       ].join('\n'),
     };
   } on FormatException {
-    return code;
+    final held = language == 'chart' ? DataChart.numbersIn(code) : const [];
+    return held.isEmpty ? code : held.join('\n');
   }
 }
 

@@ -8,6 +8,9 @@ import '../aithra_type.dart';
 import 'numbered_chip.dart';
 import 'visual_card.dart';
 
+/// What a saved picture of a drawing without a title is called.
+const _names = {'steps': 'Steps', 'cycle': 'Cycle', 'timeline': 'Timeline'};
+
 /// A ```steps, ```cycle, ```timeline or ```decide fence, drawn line by line
 /// as it is written. A block that cannot be drawn is shown as a plain list
 /// of what it says.
@@ -29,10 +32,10 @@ class VisualBlock extends StatelessWidget {
     try {
       visual = Visual.parse(language, source, closed: closed);
     } on FormatException {
-      return _Listed(Visual.readable(source));
+      return ListedLines(Visual.readable(source));
     }
-    // The card appears with its title.
-    if (visual.title.isEmpty) return const SizedBox.shrink();
+    // The card appears with its first line.
+    if (visual.isEmpty) return const SizedBox.shrink();
     final drawing = switch (visual) {
       Steps(:final steps) => _Numbered(steps),
       // The circle's shape depends on how many stages there are, so it is
@@ -47,7 +50,7 @@ class VisualBlock extends StatelessWidget {
     return ContentDirection(
       content: source,
       child: VisualCard(
-        name: visual.title,
+        name: visual.title.isEmpty ? _names[language]! : visual.title,
         title: visual.title,
         copyText: visual.text,
         child: Semantics(
@@ -61,8 +64,8 @@ class VisualBlock extends StatelessWidget {
 }
 
 /// The content of a block that cannot be drawn.
-class _Listed extends StatelessWidget {
-  const _Listed(this.lines);
+class ListedLines extends StatelessWidget {
+  const ListedLines(this.lines, {super.key});
 
   final List<String> lines;
 
