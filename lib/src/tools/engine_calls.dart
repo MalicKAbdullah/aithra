@@ -40,7 +40,7 @@ WriteCalls engineCalls(
   await sub.cancel();
   if (generation.cancelled) return null;
   if (inFull != null) {
-    if (jsonObjectIn(text.toString()) case final arguments?) {
+    if (argumentsIn(text.toString()) case final arguments?) {
       return WrittenCalls([RawCall(inFull.name, arguments)], '');
     }
   }
@@ -53,6 +53,13 @@ WriteCalls engineCalls(
       RawCall(c['name']! as String, c['arguments']),
     for (final c in generation.unreadableCalls) unreadableCall(c),
   ], text.toString());
+};
+
+/// The arguments the model wrote as JSON in [raw]; null when there are none.
+/// Asked for them alone, it can write the whole call around them.
+Map<String, Object?>? argumentsIn(String raw) => switch (jsonObjectIn(raw)) {
+  {'arguments': final Map<String, Object?> inside} => inside,
+  final written => written,
 };
 
 const String _inFull =

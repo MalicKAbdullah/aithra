@@ -6,12 +6,12 @@
 - Chats no longer end. When one gets long, Aithra keeps notes on its older part and goes on, with no need to start a new chat.
 - Say "remember that…" and Aithra stores it before it answers, so "I'll remember" means it was kept.
 - Charts are easier to read. Ask for a chart, steps, a cycle, a timeline or a yes/no diagram, and Aithra tries to draw it. Numbered lists have a clearer look.
-- "Thanks" gets a friendly answer. It no longer sets off an action or ends in silence.
-- Short requests such as "Remind me to call Ana at 6" keep both the time and the text.
+- "Thanks" gets a short, friendly answer, not an empty one.
+- When an alarm or reminder misses its time or its text, Aithra tries once more and keeps what it already had.
 - If an alarm, reminder or event can't be set, a card says so or asks for what is missing.
 - The model leaves your phone's memory when you leave Aithra, and loads again when you come back. A reply that is being written is finished first.
-- Fixed: Aithra could say it had set an alarm, a timer or a reminder when nothing was set. This could happen while **Act on your phone** was off, and also while it was on, in chats that already held phone actions or such a reply.
-- When you ask for something on the phone while **Act on your phone** is off, Aithra says that it is turned off.
+- Aithra rarely says now that it set an alarm, a timer or a reminder when nothing was set. Trust the card: without one, nothing was set.
+- When you ask for something on the phone while **Act on your phone** is off, Aithra usually says that it is turned off.
 - Chats from earlier versions are covered too: when you write in one, Aithra checks its old replies once, on the phone, for things it said it did but did not do.
 - Fixed: in chats that already held phone actions, some requests ended in a program error while **Act on your phone** was off.
 

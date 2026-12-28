@@ -19,6 +19,7 @@ import 'package:aithra/src/tools/plan.dart';
 import 'package:aithra/src/tools/schema.dart';
 import 'package:aithra/src/tools/tool.dart';
 import 'package:aithra/src/tools/tool_history.dart';
+import 'package:aithra/src/tools/engine_calls.dart';
 import 'package:aithra/src/tools/tool_protocol.dart';
 import 'package:aithra/src/tools/tool_registry.dart';
 import 'package:aithra/src/tools/tool_run.dart';
@@ -39,6 +40,19 @@ void main() {
     }
     expect(jsonObjectIn('{"text": "a } b"}'), {'text': 'a } b'});
     expect(jsonObjectIn('{"text": '), isNull);
+  });
+
+  test('arguments are read with or without the call around them', () {
+    const wanted = {'text': 'call Ana at 6:00'};
+    expect(argumentsIn('{"text": "call Ana at 6:00"}'), wanted);
+    expect(
+      argumentsIn(
+        '{"tool_name": "set_reminder", '
+        '"arguments": {"text": "call Ana at 6:00"}}',
+      ),
+      wanted,
+    );
+    expect(argumentsIn('No time was given.'), isNull);
   });
 
   test('a call the engine could not parse keeps its tool name and tells '

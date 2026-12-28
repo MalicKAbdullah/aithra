@@ -4,4 +4,4 @@
 • Clearer charts, plus steps and timelines
 • Small talk gets a friendly answer
 
-Fixed: Aithra could say it had set an alarm, timer or reminder when nothing was set. If you saw no card for one, please check your clock app and reminders.
+Aithra rarely says now that it set an alarm, timer or reminder when nothing was set. Trust the card: without one, nothing was set. Please check your clock app and reminders for older ones.
