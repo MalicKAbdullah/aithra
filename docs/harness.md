@@ -95,26 +95,33 @@ only mentions is noticed in the background and not announced.
 ## Drawings
 
 A reply draws by writing a fenced block, or, for a comparison, an ordinary
-Markdown table.
+Markdown table. The numbers of an ordered list are chips joined by a rail.
 
 | Fence | Draws | Written as |
 |---|---|---|
 | `chart` | rows (`bar`), upright columns (`column`), a line, one split bar (`pie`), points (`scatter`) | one JSON object |
 | `plot` | graphs of functions of x | one JSON object |
-| `steps` | numbered steps | title, then `step \| detail` |
-| `cycle` | a circle of three to six stages, else a column with an arrow back | title, then one stage per line |
-| `timeline` | dated events | title, then `date \| event` |
-| `decide` | a yes/no diagram | title, question, two `Answer: action \| detail` lines, what to do after either |
+| `steps` | numbered steps | `step \| detail` per line |
+| `cycle` | a circle of three to six stages, else a column with an arrow back | one stage per line |
+| `timeline` | dated events | `date \| event` per line |
+| `decide` | a yes/no diagram | the question, two `Answer: action \| detail` lines, what to do after either |
 
 `bar` or `column` is the model's choice, because data cannot say whether its
 labels run in order. A ✓ after a table cell marks the better option of its row,
 a ✓ after a timeline event marks it done, and a bold event is the one that
 matters. The app never works these out.
 
+No line of these four is a title, because a model that leaves a title out
+would have its first entry read as one. The sentence around the block says what
+it is; words after the fence name are shown as a title, though the prompt does
+not ask for them.
+
 The line formats (`lib/src/chat/visual_spec.dart`) are drawn line by line
 while they are written. A block that cannot be drawn is shown as a list of what
-it says. A `chart` or `plot` spec that cannot be drawn goes back to the model
-with the reason before the reply is stored, and the screen says that a chart is
+it says. A Markdown table inside a block gives its rows as entries, and
+`decision` is read as `decide`. A `chart` or `plot` spec that cannot be drawn goes back to the model
+with the reason before the reply is stored (a chart that stays broken
+lists its numbers), and the screen says that a chart is
 being drawn until then; the spec itself is never shown. A model that has tools
 may write a chart as a call named after the fence; both are the same spec.
 

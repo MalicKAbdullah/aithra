@@ -203,14 +203,14 @@ class DataChart extends ChartSpec {
     };
   }
 
-  /// The numbers of a chart that cannot be drawn, a line each, under its
-  /// title; empty when it holds none or is not JSON.
-  static List<String> numbersIn(String source) {
+  /// The title and the numbers, a line each, of a chart that cannot be drawn;
+  /// no lines when it holds none or is not JSON.
+  static (String, List<String>) numbersIn(String source) {
     final Object? json;
     try {
       json = parseJson5(source);
     } on FormatException {
-      return const [];
+      return ('', const []);
     }
     final lines = <String>[];
     void read(String name, Object? v, List<Object?>? labels) {
@@ -250,9 +250,7 @@ class DataChart extends ChartSpec {
     }
 
     read('', json, null);
-    if (lines.isEmpty) return const [];
-    final title = json is Map<String, Object?> ? _string(json['title']) : '';
-    return [if (title.isNotEmpty) title, ...lines];
+    return (json is Map<String, Object?> ? _string(json['title']) : '', lines);
   }
 
   final ChartType type;

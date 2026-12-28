@@ -38,8 +38,7 @@ Sleep and work take two thirds of it.'''),
 
 The train, unless the 90 minutes matter.'''),
   Sample('How do I clean a kettle?', '''
-```steps
-Clean a kettle
+```steps Clean a kettle
 Fill it halfway | Equal parts water and white vinegar
 Boil, then wait an hour | Leave the lid closed
 Pour it out and rinse | Three times with fresh water
@@ -48,8 +47,7 @@ Boil clean water once | Throw this water away
 
 About 80 minutes, mostly waiting.'''),
   Sample('Explain the water cycle', '''
-```cycle
-The water cycle
+```cycle The water cycle
 The sun warms the sea
 Water rises as vapour
 Clouds form and cool
@@ -58,8 +56,7 @@ Rain falls and flows back
 
 The same water goes round again and again.'''),
   Sample('Plan my move for this week', '''
-```timeline
-Your move
+```timeline Your move
 Today | Book the van ✓
 Fri 2 Jan | Pack the kitchen
 Sat 3 Jan | Pick up the keys
@@ -68,8 +65,7 @@ Sun 4 Jan | **Moving day**
 
 Shall I add these to your calendar?'''),
   Sample('My internet is down, what now?', '''
-```decide
-Internet is down
+```decide Internet is down
 Is the power light on?
 Yes: Restart the router | Wait two minutes
 No: Check the plug | Try another socket
@@ -132,22 +128,19 @@ final hardSamples = <(String, List<Sample>)>[
 | Works without a connection | ✅ | ✅ |
 | Shares a whole conversation with the people you choose | ❌ | ✅ |'''),
       Sample('Long steps', '''
-```steps
-Descale the machine before the first use in a hard water area
+```steps Descale the machine before the first use in a hard water area
 Read the manual's page about descaling and water hardness | Older machines need it every month, newer ones every three months, depending on the water
 Internationalisation | Supercalifragilisticexpialidocious
 ```'''),
       Sample('Long cycle', '''
-```cycle
-The product development cycle
+```cycle The product development cycle
 Research what people actually need
 Design and prototype several approaches
 Build, test and measure the chosen one
 Release, listen and collect feedback
 ```'''),
       Sample('Six stages', '''
-```cycle
-Butterfly
+```cycle Butterfly
 Egg
 Caterpillar
 Chrysalis
@@ -156,8 +149,7 @@ Mating
 Laying
 ```'''),
       Sample('Five stages', '''
-```cycle
-Habit loop
+```cycle Habit loop
 Cue
 Craving
 Response
@@ -165,15 +157,13 @@ Reward
 Repeat
 ```'''),
       Sample('Long dates', '''
-```timeline
-Renovation
+```timeline Renovation
 Monday 14 September 2026 | Order the materials and confirm the delivery window with the supplier ✓
 In about three or four weeks | Paint
 2027 | **Move back in**
 ```'''),
       Sample('Long decision', '''
-```decide
-The washing machine will not drain
+```decide The washing machine will not drain
 Can you hear the pump running when the cycle reaches the drain?
 Yes: Clean the filter behind the lower front panel | Put a shallow tray and towels underneath first
 No: Disconnect the power and check the drain hose | Look for kinks, blockages and a connection that has slipped
@@ -208,30 +198,26 @@ If it still holds water, stop and call a repair technician
 | کرایہ | 3,800 ✓ | 19,000 |
 | وقت | 18 گھنٹے | 2 گھنٹے ✓ |'''),
       Sample('مراحل', '''
-```steps
-چائے بنانا
+```steps چائے بنانا
 پانی ابالیں | دو کپ پانی لیں
 پتی ڈالیں | ایک چمچ فی کپ
 دودھ ملائیں
 ```'''),
       Sample('چکر', '''
-```cycle
-پانی کا چکر
+```cycle پانی کا چکر
 سورج سمندر کو گرم کرتا ہے
 پانی بھاپ بن کر اٹھتا ہے
 بادل بنتے ہیں
 بارش برستی ہے
 ```'''),
       Sample('وقت', '''
-```timeline
-گھر کی منتقلی
+```timeline گھر کی منتقلی
 آج | گاڑی بک کریں ✓
 جمعہ | باورچی خانہ باندھیں
 اتوار | **منتقلی کا دن**
 ```'''),
       Sample('فیصلہ', '''
-```decide
-انٹرنیٹ بند ہے
+```decide انٹرنیٹ بند ہے
 کیا بتی جل رہی ہے؟
 ہاں: راؤٹر دوبارہ چلائیں | دو منٹ انتظار کریں
 نہیں: تار دیکھیں | دوسرا ساکٹ آزمائیں
@@ -244,32 +230,32 @@ If it still holds water, stop and call a repair technician
     const [
       Sample(
         'Title only',
-        '```steps\nClean a kettle\nFill it ha',
+        '```steps Clean a kettle\nFill it ha',
         streaming: true,
       ),
       Sample(
         'Two steps and a half',
-        '```steps\nClean a kettle\nFill it halfway | Equal parts water and white vinegar\nBoil, then wait an hour\nPour it o',
+        '```steps Clean a kettle\nFill it halfway | Equal parts water and white vinegar\nBoil, then wait an hour\nPour it o',
         streaming: true,
       ),
       Sample(
         'Cycle being written',
-        '```cycle\nThe water cycle\nThe sun warms the sea\nWater rises as vapour\nClouds fo',
+        '```cycle The water cycle\nThe sun warms the sea\nWater rises as vapour\nClouds fo',
         streaming: true,
       ),
       Sample(
         'Timeline being written',
-        '```timeline\nYour move\nToday | Book the van ✓\nFri 2 Jan | Pack the kitchen\nSat 3 J',
+        '```timeline Your move\nToday | Book the van ✓\nFri 2 Jan | Pack the kitchen\nSat 3 J',
         streaming: true,
       ),
       Sample(
         'Question only',
-        '```decide\nInternet is down\nIs the power light on?\nYes: Rest',
+        '```decide Internet is down\nIs the power light on?\nYes: Rest',
         streaming: true,
       ),
       Sample(
         'One answer',
-        '```decide\nInternet is down\nIs the power light on?\nYes: Restart the router | Wait two minutes\nNo: Ch',
+        '```decide Internet is down\nIs the power light on?\nYes: Restart the router | Wait two minutes\nNo: Ch',
         streaming: true,
       ),
       Sample(
@@ -283,14 +269,12 @@ If it still holds water, stop and call a repair technician
         streaming: true,
       ),
       Sample('Unreadable timeline', '''
-```timeline
-Your move
+```timeline Your move
 Book the van
 Sun 4 Jan | **Moving day**
 ```'''),
       Sample('Unreadable decision', '''
-```decide
-Internet is down
+```decide Internet is down
 Restart the router
 ```'''),
     ],

@@ -55,10 +55,9 @@ class ChartBlock extends StatelessWidget {
   /// The numbers a chart holds, where it cannot be drawn and was not
   /// repaired.
   Widget _undrawable() {
-    final held = language == 'chart'
-        ? DataChart.numbersIn(source)
-        : const <String>[];
-    return held.isEmpty ? const _Undrawable() : ListedLines(held);
+    if (language != 'chart') return const _Undrawable();
+    final (title, held) = DataChart.numbersIn(source);
+    return held.isEmpty ? const _Undrawable() : ListedLines(held, title: title);
   }
 }
 

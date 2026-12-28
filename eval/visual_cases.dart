@@ -112,24 +112,20 @@ bool _draws(MdBlock b) =>
         (ChartSpec.languages.contains(b.language) ||
             Visual.languages.contains(b.language));
 
-/// The kind of a drawing, whether it can be drawn, and whether it opens with
-/// a title, which a table has none of.
+/// The kind of a drawing, whether it can be drawn, and whether it has the
+/// title its format asks for, which only a chart's does.
 (String, bool, bool) _read(MdBlock b) {
   if (b is MdTable) {
     return ('table', true, true);
   }
   final code = b as MdCode;
   if (Visual.languages.contains(code.language)) {
-    final first = code.code.trim().split('\n').first.trim();
-    final titled =
-        !first.contains('|') &&
-        !_marker.hasMatch(first) &&
-        !(code.language == 'decide' && _question.hasMatch(first));
+    // These have no title line for a model to leave out.
     try {
-      final visual = Visual.parse(code.language, code.code);
-      return (_kindOf(code.language), true, titled && visual.title.isNotEmpty);
+      Visual.parse(code.language, code.code);
+      return (_kindOf(code.language), true, true);
     } on FormatException {
-      return (_kindOf(code.language), false, titled);
+      return (_kindOf(code.language), false, true);
     }
   }
   try {
@@ -172,4 +168,3 @@ final _number = RegExp(r'\d+(?:\.\d+)?');
 final _thousands = RegExp(r'(?<=\d),(?=\d{3}(?!\d))');
 final _marker = RegExp(r'^\s*(?:[-*•]|\d+[.)])\s+');
 final _sentence = RegExp(r'[.!?۔؟]$');
-final _question = RegExp(r'[?؟]$');

@@ -344,11 +344,12 @@ class _BlockColumn extends StatelessWidget {
           source: code,
           closed: closed || caret == null,
         ),
-      MdCode(:final language, :final code, :final closed)
+      MdCode(:final language, :final code, :final closed, :final title)
           when Visual.languages.contains(language) =>
         VisualBlock(
           language: language,
           source: code,
+          title: title,
           closed: closed || caret == null,
         ),
       MdCode(:final language, :final code) => CodeBlock(

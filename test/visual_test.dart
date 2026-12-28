@@ -17,15 +17,32 @@ void main() {
   group('line formats', () {
     test('steps, with a list marker the model added', () {
       final s =
-          Visual.parse('steps', 'Kettle\n1. **Fill** it | Halfway\n2. Boil')
+          Visual.parse(
+                'steps',
+                '1. **Fill** it | Halfway\n2. Boil',
+                title: 'Kettle',
+              )
               as Steps;
       expect(s.title, 'Kettle');
       expect(s.steps, [('Fill it', 'Halfway'), ('Boil', '')]);
       expect(s.text, 'Kettle\n1. Fill it: Halfway\n2. Boil');
     });
 
+    test('every line is an entry', () {
+      final s = Visual.parse('steps', 'Loosen the nuts\nLift') as Steps;
+      expect(s.title, '');
+      expect(s.steps, [('Loosen the nuts', ''), ('Lift', '')]);
+      expect(s.text, '1. Loosen the nuts\n2. Lift');
+    });
+
+    test('the words on the fence line are the title', () {
+      final b = parseMarkdown('```steps Clean a kettle\nFill\n```').single;
+      expect((b as MdCode).title, 'Clean a kettle');
+      expect(plainCode(b), 'Clean a kettle\n1. Fill');
+    });
+
     test('a number that is part of the words stays', () {
-      final t = Visual.parse('timeline', 'May\n2. May | Move') as Timeline;
+      final t = Visual.parse('timeline', '2. May | Move') as Timeline;
       expect(t.events.single.date, '2. May');
     });
 
@@ -33,7 +50,7 @@ void main() {
       final t =
           Visual.parse(
                 'timeline',
-                'Move\nToday | Book the van ✓\nFri | Pack\nSun | **Move**',
+                'Today | Book the van ✓\nFri | Pack\nSun | **Move**',
               )
               as Timeline;
       expect(
@@ -48,23 +65,31 @@ void main() {
 
     test('its words as plain text need no language of their own', () {
       expect(
-        Visual.parse('cycle', 'Water\nRain\nVapour').text,
-        'Water\n1. Rain\n2. Vapour\n↩ 1',
+        Visual.parse('cycle', 'Rain\nVapour').text,
+        '1. Rain\n2. Vapour\n↩ 1',
       );
       expect(
-        Visual.parse('timeline', 'Move\nToday | Van ✓\nSun | Move').text,
-        'Move\nToday: Van ✓\nSun: Move',
+        Visual.parse('timeline', 'Today | Van ✓\nSun | Move').text,
+        'Today: Van ✓\nSun: Move',
       );
       expect(
-        plainCode('timeline', 'Move\nNo date here\nNor here'),
+        plainCode(
+          const MdCode(
+            'timeline',
+            'No date here\nNor here',
+            closed: true,
+            title: 'Move',
+          ),
+        ),
         'Move\n• No date here\n• Nor here',
       );
     });
 
     test('a decision in any language', () {
       final d =
-          Visual.parse('decide', 'T\nQ?\nہاں: A | b\nنہیں: C\nThen call')
+          Visual.parse('decide', 'Q?\nہاں: A | b\nنہیں: C\nThen call')
               as Decision;
+      expect(d.question, 'Q?');
       expect(
         [for (final b in d.branches) (b.answer, b.action, b.detail)],
         [('ہاں', 'A', 'b'), ('نہیں', 'C', '')],
@@ -73,19 +98,18 @@ void main() {
     });
 
     test('a block being written is read up to its last whole line', () {
-      final s =
-          Visual.parse('steps', 'Kettle\nFill\nBo', closed: false) as Steps;
+      final s = Visual.parse('steps', 'Fill\nBo', closed: false) as Steps;
       expect(s.steps, [('Fill', '')]);
-      expect(Visual.parse('decide', 'T', closed: false).title, '');
+      expect(Visual.parse('decide', 'Q', closed: false).isEmpty, isTrue);
     });
 
     test('what cannot be drawn is refused and can still be read', () {
       for (final (language, source) in [
-        ('steps', 'Only a title'),
-        ('cycle', 'Title\nOne stage'),
-        ('timeline', 'Move\nNo date here'),
-        ('decide', 'T\nQ?\nYes: a'),
-        ('decide', 'T\nQ?\nno colon\nNo: b'),
+        ('steps', ''),
+        ('cycle', 'One stage'),
+        ('timeline', 'No date here'),
+        ('decide', 'Q?\nYes: a'),
+        ('decide', 'Q?\nno colon\nNo: b'),
       ]) {
         expect(
           () => Visual.parse(language, source),
@@ -135,8 +159,8 @@ void main() {
 
   group('plain text and export', () {
     const reply =
-        '```steps\nKettle\nFill | Halfway\n```\n\nDone.\n\n'
-        '```timeline\nMove\nNo date\n```';
+        '```steps Kettle\nFill | Halfway\n```\n\nDone.\n\n'
+        '```timeline Move\nNo date\n```';
 
     test('copy and share give the words, never the block', () {
       expect(
@@ -217,7 +241,7 @@ void main() {
     });
 
     testWidgets('a block grows line by line', (tester) async {
-      const open = '```steps\nKettle\nFill it\nBoil';
+      const open = '```steps Kettle\nFill it\nBoil';
       await tester.pumpWidget(host(open, streaming: true));
       expect(find.text('Fill it'), findsOneWidget);
       expect(find.text('Boil'), findsNothing);
@@ -226,7 +250,7 @@ void main() {
     });
 
     testWidgets('an unreadable block is a list, not code', (tester) async {
-      await tester.pumpWidget(host('```timeline\nMove\nNo date here\n```'));
+      await tester.pumpWidget(host('```timeline Move\nNo date here\n```'));
       expect(find.text('No date here'), findsOneWidget);
       // The title is a line of its own, so only the entry has a bullet.
       expect(find.text('•'), findsOneWidget);
@@ -235,7 +259,7 @@ void main() {
     });
 
     testWidgets('a cycle goes round only where its labels fit', (tester) async {
-      const reply = '```cycle\nC\nAlpha beta\nMetamorphosis\nThree\n```';
+      const reply = '```cycle C\nAlpha beta\nMetamorphosis\nThree\n```';
       double x(String s) => tester.getCenter(find.text(s)).dx;
       await tester.pumpWidget(host(reply, width: 560));
       expect(x('1'), isNot(x('2')));
@@ -244,16 +268,35 @@ void main() {
     });
 
     testWidgets('a right-to-left drawing is mirrored', (tester) async {
-      await tester.pumpWidget(host('```steps\nچائے\nپانی ابالیں\n```'));
+      await tester.pumpWidget(host('```steps چائے\nپانی ابالیں\n```'));
       expect(
         tester.getCenter(find.text('1')).dx,
         greaterThan(tester.getCenter(find.text('پانی ابالیں')).dx),
       );
     });
 
+    testWidgets('a drawing without a title keeps clear of the menu', (
+      tester,
+    ) async {
+      const long = 'Loosen every nut on the wheel before the car goes up';
+      for (final reply in [
+        '```steps\n$long\n```',
+        '```timeline\nMonday | $long\n```',
+      ]) {
+        await tester.pumpWidget(host(reply, width: 280));
+        expect(
+          tester.getRect(find.text(long)).right,
+          lessThanOrEqualTo(
+            tester.getRect(find.byTooltip('Copy, share or save')).left,
+          ),
+          reason: reply,
+        );
+      }
+    });
+
     testWidgets('a screen reader hears the words', (tester) async {
       final handle = tester.ensureSemantics();
-      await tester.pumpWidget(host('```steps\nKettle\nFill it\n```'));
+      await tester.pumpWidget(host('```steps Kettle\nFill it\n```'));
       expect(
         find.bySemanticsLabel(RegExp('Kettle\n1. Fill it')),
         findsOneWidget,
@@ -274,7 +317,7 @@ void main() {
           return null;
         },
       );
-      await tester.pumpWidget(host('```steps\nKettle\nFill it\n```'));
+      await tester.pumpWidget(host('```steps Kettle\nFill it\n```'));
       await tester.tap(find.byTooltip('Copy, share or save'));
       await tester.pumpAndSettle();
       expect(find.text('Share image'), findsOneWidget);

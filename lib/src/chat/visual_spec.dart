@@ -2,8 +2,9 @@ import 'markdown.dart';
 
 /// What a ```steps, ```cycle, ```timeline or ```decide fence asks Aithra to
 /// draw. The format is line-based, because a small model writes lines far
-/// more reliably than nested JSON: the first line is the title, then one
-/// entry per line, with `|` between the parts of an entry.
+/// more reliably than nested JSON: one entry per line, with `|` between the
+/// parts of an entry. No line of the block is a title, so none can be taken
+/// for one; a title is the words after the fence name.
 sealed class Visual {
   const Visual(this.title);
 
@@ -12,72 +13,60 @@ sealed class Visual {
   /// Fence languages that hold one.
   static const languages = {'steps', 'cycle', 'timeline', 'decide', 'decision'};
 
-  /// Reads the lines of a [language] fence. While the block is still being
-  /// written ([closed] is false) the unfinished last line is left out and
-  /// what has not arrived yet is not asked for. Throws a [FormatException]
-  /// when the lines cannot be drawn.
-  static Visual parse(String language, String source, {bool closed = true}) {
+  /// Reads the lines of a [language] fence with [title] on its opening line.
+  /// While the block is still being written ([closed] is false) the
+  /// unfinished last line is left out and what has not arrived yet is not
+  /// asked for. Throws a [FormatException] when the lines cannot be drawn.
+  static Visual parse(
+    String language,
+    String source, {
+    String title = '',
+    bool closed = true,
+  }) {
     var lines = source.split('\n');
     if (!closed) lines = lines.sublist(0, lines.length - 1);
-    lines = [
+    lines = _untabled([
       for (final l in lines)
         if (l.trim().isNotEmpty) l.trim(),
-    ];
-    final (rows, namesFirst) = _untabled(lines);
-    lines = rows;
-    if (lines.isEmpty) {
-      if (closed) throw const FormatException('The block is empty');
-      return switch (language) {
-        'steps' => const Steps('', []),
-        'cycle' => const Cycle('', []),
-        'timeline' => const Timeline('', []),
-        _ => const Decision('', '', []),
-      };
-    }
-    // A first line shaped like the entries after it is one of them.
-    final untitled =
-        language != 'decide' &&
-        language != 'decision' &&
-        (namesFirst || lines.every((l) => l.contains('|')));
-    final title = untitled ? '' : _clean(lines.first);
-    final body = untitled ? lines : lines.sublist(1);
-    void need(bool enough) {
-      if (closed && !enough) {
+    ]);
+    final name = _clean(title);
+    void need(int entries) {
+      if (closed && lines.length < entries) {
         throw const FormatException('The block is incomplete');
       }
     }
 
     switch (language) {
       case 'steps':
-        need(body.isNotEmpty);
-        return Steps(title, [
-          for (final l in _unmarked(body))
+        need(1);
+        return Steps(name, [
+          for (final l in _unmarked(lines))
             switch (_split(l)) {
               (final head, final detail) => (_clean(head), _clean(detail)),
             },
         ]);
       case 'cycle':
-        need(body.length > 1);
-        return Cycle(title, [for (final l in _unmarked(body)) _clean(l)]);
+        need(2);
+        return Cycle(name, [for (final l in _unmarked(lines)) _clean(l)]);
       case 'timeline':
-        need(body.isNotEmpty);
-        return Timeline(title, [
-          for (final l in _unmarked(body)) TimelineEvent._read(l),
+        need(1);
+        return Timeline(name, [
+          for (final l in _unmarked(lines)) TimelineEvent._read(l),
         ]);
       case 'decide' || 'decision':
-        need(body.length > 2);
+        need(3);
         // An answer line that asks something is a question of its own.
-        if (body
+        if (lines
             .skip(1)
             .take(2)
             .any((l) => _asks.hasMatch(l.split(':').first))) {
           throw const FormatException('A decision has one question');
         }
         return Decision(
-          title,
-          body.isEmpty ? '' : _clean(body.first),
-          [for (final l in body.skip(1).take(2)) Branch._read(l)],
-          then: [for (final l in body.skip(3)) _clean(l)].join(' '),
+          name,
+          lines.isEmpty ? '' : _clean(lines.first),
+          [for (final l in lines.skip(1).take(2)) Branch._read(l)],
+          then: [for (final l in lines.skip(3)) _clean(l)].join(' '),
         );
       default:
         throw FormatException('No drawing is called $language');
@@ -90,7 +79,7 @@ sealed class Visual {
     for (final l in _untabled([
       for (final l in source.split('\n'))
         if (l.trim().isNotEmpty) l.trim(),
-    ]).$1)
+    ]))
       [
         for (final part in l.split('|'))
           if (part.trim().isNotEmpty) _clean(part),
@@ -215,7 +204,7 @@ class Decision extends Visual {
   final List<Branch> branches;
 
   @override
-  bool get isEmpty => title.isEmpty;
+  bool get isEmpty => title.isEmpty && question.isEmpty;
 
   /// What to do after either answer, which may be empty.
   final String then;
@@ -231,18 +220,14 @@ class Decision extends Visual {
 }
 
 /// [lines] without the column names and the row under them, when a model
-/// wrote the entries as a Markdown table, and whether the table opened the
-/// block.
-(List<String>, bool) _untabled(List<String> lines) {
+/// wrote the entries as a Markdown table.
+List<String> _untabled(List<String> lines) {
   final at = lines.indexWhere(isDelimiterRow);
-  if (at < 1) return (lines, false);
-  return (
-    [
-      for (final (i, l) in lines.indexed)
-        if (i != at && i != at - 1) l.replaceAll(_outerPipes, '').trim(),
-    ],
-    at == 1,
-  );
+  if (at < 1) return lines;
+  return [
+    for (final (i, l) in lines.indexed)
+      if (i != at && i != at - 1) l.replaceAll(_outerPipes, '').trim(),
+  ];
 }
 
 final _outerPipes = RegExp(r'^\||\|$');

@@ -8,9 +8,6 @@ import '../aithra_type.dart';
 import 'numbered_chip.dart';
 import 'visual_card.dart';
 
-/// What a saved picture of a drawing without a title is called.
-const _names = {'steps': 'Steps', 'cycle': 'Cycle', 'timeline': 'Timeline'};
-
 /// A ```steps, ```cycle, ```timeline or ```decide fence, drawn line by line
 /// as it is written. A block that cannot be drawn is shown as a plain list
 /// of what it says.
@@ -18,21 +15,23 @@ class VisualBlock extends StatelessWidget {
   const VisualBlock({
     required this.language,
     required this.source,
+    required this.title,
     required this.closed,
     super.key,
   });
 
   final String language;
   final String source;
+  final String title;
   final bool closed;
 
   @override
   Widget build(BuildContext context) {
     final Visual visual;
     try {
-      visual = Visual.parse(language, source, closed: closed);
+      visual = Visual.parse(language, source, title: title, closed: closed);
     } on FormatException {
-      return ListedLines(Visual.readable(source));
+      return ListedLines(Visual.readable(source), title: title);
     }
     // The card appears with its first line.
     if (visual.isEmpty) return const SizedBox.shrink();
@@ -47,16 +46,37 @@ class VisualBlock extends StatelessWidget {
       Timeline(:final events) => _TimelineDrawing(events),
       final Decision d => _DecisionDrawing(d),
     };
+    // Without a title the drawing starts beside the menu, and keeps clear of
+    // it: on both sides where it is centred.
+    final clear = visual.title.isNotEmpty
+        ? EdgeInsetsDirectional.zero
+        : switch (visual) {
+            Cycle() || Decision() => const EdgeInsetsDirectional.symmetric(
+              horizontal: VisualCard.menuRoom,
+            ),
+            Steps() || Timeline() => const EdgeInsetsDirectional.only(
+              end: VisualCard.menuRoom,
+            ),
+          };
     return ContentDirection(
-      content: source,
+      content: '$title\n$source',
       child: VisualCard(
-        name: visual.title.isEmpty ? _names[language]! : visual.title,
+        name: visual.title.isNotEmpty
+            ? visual.title
+            : switch (visual) {
+                Steps() => 'Steps',
+                Cycle() => 'Cycle',
+                Timeline() => 'Timeline',
+                Decision() => 'Decision',
+              },
         title: visual.title,
         copyText: visual.text,
         child: Semantics(
           container: true,
           label: visual.text,
-          child: ExcludeSemantics(child: drawing),
+          child: ExcludeSemantics(
+            child: Padding(padding: clear, child: drawing),
+          ),
         ),
       ),
     );
@@ -65,22 +85,22 @@ class VisualBlock extends StatelessWidget {
 
 /// The content of a block that cannot be drawn.
 class ListedLines extends StatelessWidget {
-  const ListedLines(this.lines, {super.key});
+  const ListedLines(this.lines, {this.title = '', super.key});
 
   final List<String> lines;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
     final c = SuiteColors.of(context);
     final style = AithraType.body.copyWith(color: c.textPrimary);
     return ContentDirection(
-      content: lines.join(' '),
+      content: '$title ${lines.join(' ')}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // The first line of a block is its title.
-          for (final line in lines.take(1)) Text(line, style: style),
-          for (final line in lines.skip(1))
+          if (title.isNotEmpty) Text(title, style: style),
+          for (final line in lines)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
               child: Row(

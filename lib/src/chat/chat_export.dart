@@ -50,9 +50,9 @@ Map<String, Object?> _pdfBlock(MdBlock block) => switch (block) {
   },
   MdQuote(:final text) => {'kind': 'quote', 'text': _plain(text)},
   // A drawing is its words; a chart's data keeps its columns in code type.
-  MdCode(:final language, :final code) => {
-    'kind': Visual.languages.contains(language) ? 'text' : 'code',
-    'text': plainCode(language, code),
+  final MdCode code => {
+    'kind': Visual.languages.contains(code.language) ? 'text' : 'code',
+    'text': plainCode(code),
   },
   MdMath(:final tex) => {'kind': 'code', 'text': tex},
   MdTable() => {'kind': 'code', 'text': tableTsv(block)},

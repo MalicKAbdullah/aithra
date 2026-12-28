@@ -55,11 +55,34 @@ Is the light bulb intact? Yes: Replace the bulb. No: Replace the bulb.
 ```
 The lamp will not turn on if any of the preceding conditions are not met.''';
 
+const _tyre = r'''
+```steps
+Loosen the lug nuts
+Raise the vehicle
+Remove the wheel
+Place the spare tire on the axle
+Hand-tighten the lug nuts
+Lower the vehicle
+Remove the spare tire and put the flat tire back on
+Tighten the lug nuts with the correct torque
+Drive slowly to a service station
+```
+This is the procedure for changing a flat tyre.''';
+
+const _butterfly = r'''
+```steps
+Egg
+Larva (Caterpillar)
+Pupa (Chrysalis)
+Adult Butterfly
+```
+The life cycle of a butterfly involves four main stages: egg, larva (caterpillar), pupa (chrysalis), and adult butterfly.''';
+
 MdCode _block(String reply) => parseMarkdown(reply).whereType<MdCode>().single;
 
 Visual _visual(String reply) {
   final b = _block(reply);
-  return Visual.parse(b.language, b.code);
+  return Visual.parse(b.language, b.code, title: b.title);
 }
 
 DataChart _chart(String reply) =>
@@ -89,7 +112,7 @@ void main() {
     }
   });
 
-  test('a first line shaped like the entries is an entry', () {
+  test('the first line of a block is an entry', () {
     final t = _visual(_x05) as Timeline;
     expect(t.title, '');
     expect(
@@ -110,6 +133,15 @@ void main() {
     expect(Visual.readable(b.code), hasLength(3));
   });
 
+  test('a block without a title keeps its first step', () {
+    final s = _visual(_tyre) as Steps;
+    expect(s.title, '');
+    expect(s.steps, hasLength(9));
+    expect(s.steps.first.$1, 'Loosen the lug nuts');
+    final c = _visual(_butterfly) as Steps;
+    expect(c.steps.first.$1, 'Egg');
+  });
+
   test('a repaired spec takes the place of its own block', () {
     const block = '```chart\n{"a":1}\n```';
     const reply = 'A\n\n$block\n\nB\n\n$block\nC';
@@ -128,14 +160,16 @@ void main() {
   });
 
   test('a chart that cannot be drawn still shows its numbers', () {
-    expect(
-      DataChart.numbersIn('{"title":"T","labels":["a","b"],"values":[1,2]}'),
-      ['T', 'a: 1', 'b: 2'],
+    final (title, lines) = DataChart.numbersIn(
+      '{"title":"T","labels":["a","b"],"values":[1,2]}',
     );
-    expect(DataChart.numbersIn('{"slices":[{"label":"Rent","value":900}]}'), [
-      'Rent: 900',
-    ]);
-    expect(DataChart.numbersIn('{"type":"bar"}'), isEmpty);
-    expect(DataChart.numbersIn('{"type":'), isEmpty);
+    expect(title, 'T');
+    expect(lines, ['a: 1', 'b: 2']);
+    expect(
+      DataChart.numbersIn('{"slices":[{"label":"Rent","value":900}]}').$2,
+      ['Rent: 900'],
+    );
+    expect(DataChart.numbersIn('{"type":"bar"}').$2, isEmpty);
+    expect(DataChart.numbersIn('{"type":').$2, isEmpty);
   });
 }
