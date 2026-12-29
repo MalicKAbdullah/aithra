@@ -136,7 +136,8 @@ class PhoneOffer {
     'description':
         'For a request to do something on the phone: a reminder, alarm, '
         'timer, event, call, message, app or setting. It is turned off, and '
-        'the app tells the user. Not for questions, advice, texts or charts.',
+        'the app tells the user. Not for questions, also about what you did '
+        'earlier in this chat: answer those. Not for advice, texts or charts.',
     'parameters': {'type': 'object', 'properties': <String, Object?>{}},
   };
 
