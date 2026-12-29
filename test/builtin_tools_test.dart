@@ -68,6 +68,7 @@ void main() {
       for (final (args, hour, minute) in [
         ({'in': 'PT20M'}, 9, 50),
         ({'in': 'PT15M', 'which': '06:45'}, 7, 0),
+        ({'in': 'PT15M', 'which': '06:45', 'day': 'today'}, 7, 0),
         ({'in': 'PT15M', 'time': '06:45'}, 7, 0),
         ({'in': 'PT20M', 'time': '09:50'}, 9, 50),
         ({'in': 'PT30M', 'which': '23:45'}, 0, 15),

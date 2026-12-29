@@ -1411,7 +1411,10 @@ void main() {
       final sent = a.send('Remember my Spanish and my sister', const []);
       await h.settle();
       expect(h.native.declaredTools.last, contains('"remember"'));
-      expect(h.native.declaredTools.last, isNot(contains(phoneToolName)));
+      expect(
+        h.native.declaredTools.last,
+        contains(jsonEncode(PhoneOffer.offDeclaration)),
+      );
       h.native.finish('', toolCalls: const [call]);
       await h.settle();
       expect(h.memories.pending.map((p) => p.text), [
@@ -1433,7 +1436,10 @@ void main() {
       final a = h.sessions.current;
       unawaited(a.send('Remember my Spanish', const []));
       await h.settle();
-      expect(h.native.declaredTools.last, isNull);
+      expect(
+        h.native.declaredTools.last,
+        jsonEncode([PhoneOffer.offDeclaration]),
+      );
       expect(
         h.native.replies.single.$2.first.text,
         isNot(contains(Remember.note)),

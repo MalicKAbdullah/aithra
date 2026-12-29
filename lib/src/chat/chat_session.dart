@@ -27,6 +27,7 @@ import '../tools/tool_protocol.dart';
 import '../tools/tool.dart';
 import '../tools/tool_run.dart';
 import 'chart_repair.dart';
+import 'chart_spec.dart';
 import 'chat_actions.dart';
 import 'chat_export.dart';
 import 'chat_folder.dart';
@@ -643,7 +644,7 @@ class ChatSession extends ChangeNotifier {
       final known = [
         ...tierPrompts(draft),
         ...turnContextCandidates(related: profile.related, recalled: recalled),
-        if (_remembering) jsonEncode([Remember.declaration]),
+        ?_declarations(null),
         for (final mayHoldClaim in [false, true])
           PhoneOffer.beside(
             draft.now,
@@ -906,7 +907,10 @@ class ChatSession extends ChangeNotifier {
         said = streaming.full;
       }
       final (text: written, calls: rawCalls) = ChartRepair.fenced(said, called);
-      final shownText = await _drawable(written);
+      final shownText = await _drawable(
+        written,
+        question: history.lastWhere(_isUser).content,
+      );
       final toKeep = [
         if (opening.remembers)
           for (final c in rawCalls)
@@ -1284,6 +1288,20 @@ class ChatSession extends ChangeNotifier {
         phone: toolsPrompt(null, ToolMode.native, remember: _remembering),
       );
 
+  /// The tools a runtime with native tool calling is given, or null for none.
+  /// While acting is off the phone is declared as switched off; in a context
+  /// too small for the tools it is not declared at all.
+  String? _declarations(PhoneOffer? phone) {
+    final offered = [
+      if (_remembering) Remember.declaration,
+      if (phone != null)
+        phone.declaration
+      else if (!_assistant.settings.actionsEnabled)
+        PhoneOffer.offDeclaration,
+    ];
+    return offered.isEmpty ? null : jsonEncode(offered);
+  }
+
   /// The system message and declared tool a prompt opens with, fitted to
   /// the loaded model's context.
   Future<_Opening> _openingFor(
@@ -1332,13 +1350,7 @@ class ChatSession extends ChangeNotifier {
         firstCost: fullTokens,
         cost: counted.cost,
       );
-      final offered = [
-        if (_remembering) Remember.declaration,
-        ?phone?.declaration,
-      ];
-      final declarations = native && offered.isNotEmpty
-          ? jsonEncode(offered)
-          : null;
+      final declarations = native ? _declarations(phone) : null;
       return _Opening(
         system: system,
         tier: tier,
@@ -1711,23 +1723,15 @@ class ChatSession extends ChangeNotifier {
   /// told why, for as long as it gives an answer not refused before. Part of
   /// the reply: the user sees the chart being drawn, never a failed try. One
   /// it cannot fix stays as written, for the model to read in the next turn.
-  Future<String> _drawable(String reply) async {
+  Future<String> _drawable(String reply, {required String question}) async {
     var text = reply;
     for (final broken in ChartRepair.broken(reply).reversed) {
       final tried = {broken.source};
       BrokenChart? chart = broken;
       while (chart != null && !_stopRequested) {
-        final fix = _generation = _assistant.engine.generate(
-          ChartRepair.prompt(chart),
-          temperature: 0,
-        );
-        final out = StringBuffer();
-        final sub = fix.text.listen(out.write);
-        await fix.done;
-        await sub.cancel();
-        if (fix.cancelled) return text;
-        final spec = ChartRepair.specIn('$out');
-        chart = ChartRepair.check(broken.language, spec);
+        final spec = await _corrected(chart, question);
+        if (spec == null) return text;
+        chart = ChartRepair.check(ChartRepair.languageFor(spec, broken), spec);
         if (chart == null) {
           text = ChartRepair.replaced(text, broken, spec);
         } else if (!tried.add(spec)) {
@@ -1735,7 +1739,30 @@ class ChatSession extends ChangeNotifier {
         }
       }
     }
+    for (final chart in ChartRepair.points(text).reversed) {
+      if (_stopRequested) return text;
+      final spec = await _corrected(chart, question);
+      if (spec == null) return text;
+      // Anything but a formula leaves the points as they were written.
+      if (ChartSpec.languageOf(spec, closed: true) == 'plot' &&
+          ChartRepair.check('plot', spec) == null) {
+        text = ChartRepair.replaced(text, chart, spec);
+      }
+    }
     return text;
+  }
+
+  /// What the model makes of [chart], or null when it was stopped.
+  Future<String?> _corrected(BrokenChart chart, String question) async {
+    final fix = _generation = _assistant.engine.generate(
+      ChartRepair.prompt(chart, question: question),
+      temperature: 0,
+    );
+    final out = StringBuffer();
+    final sub = fix.text.listen(out.write);
+    await fix.done;
+    await sub.cancel();
+    return fix.cancelled ? null : ChartRepair.specIn('$out');
   }
 
   /// The chat's documents, with any scanned pages read first by the vision

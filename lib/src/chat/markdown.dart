@@ -203,6 +203,30 @@ String _language(String info) {
   return word.replaceAll(RegExp(r'^[{.]+|[},]+$'), '');
 }
 
+/// The block of a fence whose opening line says [info]. A model often gives
+/// the JSON of a chart another name, or begins it on the opening line; both
+/// are read as the chart they hold.
+MdCode _fenced(String info, String code, {required bool closed, int? line}) {
+  final spec = info.indexOf('{');
+  final named = _language(spec > 0 ? info.substring(0, spec) : info);
+  final language = ChartType.values.any((t) => t.name == named)
+      ? 'chart'
+      : named;
+  final chart = ChartSpec.languages.contains(language);
+  final source = chart && spec > 0
+      ? [info.substring(spec).trimRight(), if (code.isNotEmpty) code].join('\n')
+      : code;
+  return MdCode(
+    chart || language == 'json' || language.isEmpty
+        ? ChartSpec.languageOf(source, closed: closed) ?? language
+        : language,
+    source,
+    closed: closed,
+    title: chart && spec > 0 ? '' : _fenceTitle(info),
+    line: line,
+  );
+}
+
 /// What follows the language on a fence line.
 String _fenceTitle(String info) {
   final words = info.trim();
@@ -260,13 +284,7 @@ List<MdBlock> parseMarkdown(String source) {
         code.add(_dedent(lines[i], indent));
       }
       blocks.add(
-        MdCode(
-          _language(fence[3]!),
-          code.join('\n'),
-          closed: closed,
-          title: _fenceTitle(fence[3]!),
-          line: opens,
-        ),
+        _fenced(fence[3]!, code.join('\n'), closed: closed, line: opens),
       );
       continue;
     }
@@ -1216,15 +1234,13 @@ class _OpenFence {
   _OpenFence(this.start, RegExpMatch open)
     : _indent = open[1]!.length,
       _close = _fenceClose(open[2]!),
-      _lang = _language(open[3]!),
-      _title = _fenceTitle(open[3]!);
+      _info = open[3]!;
 
   /// Where the fence line begins in the reply.
   final int start;
   final int _indent;
   final RegExp _close;
-  final String _lang;
-  final String _title;
+  final String _info;
 
   /// The whole code lines so far, joined.
   final StringBuffer _code = StringBuffer();
@@ -1252,7 +1268,7 @@ class _OpenFence {
       (false, null) => _code.toString(),
       (false, final String l) => '$_code\n$l',
     };
-    return MdCode(_lang, code, closed: closed, title: _title);
+    return _fenced(_info, code, closed: closed);
   }
 }
 

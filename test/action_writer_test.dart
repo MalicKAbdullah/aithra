@@ -211,6 +211,18 @@ void main() {
     },
   );
 
+  test('a part written with what it covers is that part', () {
+    final read = readHandoff(
+      PhoneOffer(registry(), builtInAreas),
+      const RawCall(phoneToolName, {
+        'part': 'device:volume',
+        'request': 'alarm volume all the way up',
+      }),
+    );
+    expect(read.error, isNull);
+    expect(read.handoff.part, 'device');
+  });
+
   test('a malformed hand-over is refused with its reason', () {
     final offer = PhoneOffer(registry(), builtInAreas);
     final read = readHandoff(

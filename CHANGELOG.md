@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.1
+
+- Fixed: Aithra could say "this chart shows…" and give only numbers. Charts and graphs you ask for are now drawn far more often, also the ones already in your chats.
+- When a chart really can't be drawn, Aithra says so above its numbers.
+- Fixed: "Plot y = x^2 - 3" could draw a wrong curve from points the model guessed. Aithra now draws the formula itself.
+- Fixed: with **Act on your phone** off, asking for a reminder saved a note, and Aithra could say the reminder was set. Now you're told that acting is off, with a button to turn it on.
+- Fixed: "alarm volume all the way up" could change nothing while Aithra said it was done.
+- "Remind me to call Ana at 6" and "Set another one 15 minutes later" get their time right more often.
+
 ## 0.11.0
 
 - A faster model on phones whose GPU runs it exactly. New users get the right one for their phone. If you already use Aithra, it offers the switch in Models: it downloads the new file and then removes the old one.

@@ -105,7 +105,11 @@ void main() {
 
     test('the request carries the bad spec, the reason and the format', () {
       final chart = ChartRepair.broken('```chart\n$bad\n```').single;
-      final text = ChartRepair.prompt(chart).single.text;
+      final text = ChartRepair.prompt(
+        chart,
+        question: 'Chart my costs',
+      ).single.text;
+      expect(text, contains('Chart my costs'));
       expect(text, contains(bad));
       expect(text, contains(chart.reason));
       expect(text, contains('"type" is bar (categories), column'));

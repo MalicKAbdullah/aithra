@@ -284,6 +284,16 @@ Future<List<ToolRun>> writeHandoffs(
   return runs;
 }
 
+/// [arguments] with the part under its own name. The declaration lists each as
+/// "device: volume, …", and the model may write "device:volume" back.
+Object? _partNamed(PhoneOffer offer, Object? arguments) {
+  if (arguments case {'part': final String part}) {
+    final id = part.split(':').first.trim();
+    if (offer.area(id) != null) return {...arguments, 'part': id};
+  }
+  return arguments;
+}
+
 /// [call] as a [Handoff], checked against the declaration, with why it is
 /// not a good one.
 ({Handoff handoff, String? error}) readHandoff(PhoneOffer offer, RawCall call) {
@@ -293,7 +303,12 @@ Future<List<ToolRun>> writeHandoffs(
   final malformed =
       call.error ??
       (call.name == phoneToolName
-          ? checkArguments(phoneToolName, parameters, call.arguments, out)
+          ? checkArguments(
+              phoneToolName,
+              parameters,
+              _partNamed(offer, call.arguments),
+              out,
+            )
           : 'There is no tool "${call.name}"; the tool is $phoneToolName.');
   final error = malformed == null
       ? null

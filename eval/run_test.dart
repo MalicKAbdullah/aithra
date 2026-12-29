@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:aithra/src/chat/chat_models.dart';
 import 'package:aithra/src/chat/chat_session.dart';
+import 'package:aithra/src/chat/context_builder.dart';
 import 'package:aithra/src/chat/chat_sessions.dart';
 import 'package:aithra/src/engine/engine_service.dart';
 import 'package:aithra/src/docs/documents.dart';
@@ -241,7 +242,12 @@ class Rig {
       },
     );
     await answerCards(chat);
-    if (chat.error case final e?) throw StateError(e);
+    // The switched-off notice is what the user reads as the answer.
+    if (chat.error case final e?) {
+      if (chat.errorAction != ErrorAction.actOnPhone) throw StateError(e);
+      await _idle();
+      return [e];
+    }
     final replies = [
       for (final m in _stored.skip(before))
         if (m['role'] == Role.model.name) m['content']! as String,

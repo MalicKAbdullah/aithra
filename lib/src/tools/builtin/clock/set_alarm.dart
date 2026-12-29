@@ -33,6 +33,12 @@ class SetAlarm extends Tool {
     if (after == null && args['time'] != null) {
       return settleRing(args, env.now());
     }
+    if (args['in'] == null && args['which'] != null) {
+      return const Unresolved(
+        '"which" only says what "in" counts from, and "in" is missing: write '
+        'how long after it.',
+      );
+    }
     if (args['in'] == null) {
       return const Unresolved(
         'No time was given. Ask for what time.',
@@ -47,7 +53,9 @@ class SetAlarm extends Tool {
     }
     return settleRing({
       for (final MapEntry(:key, :value) in args.entries)
-        if (key != 'in' && key != 'which') key: value,
+        // The day of the alarm it counts from is part of the wait.
+        if (key != 'in' && key != 'which' && !(after != null && key == 'day'))
+          key: value,
       'time': clock(after ?? env.now().add(wait)),
     }, env.now());
   }

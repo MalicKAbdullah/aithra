@@ -236,18 +236,26 @@ class ToolRun {
   bool get resolved => state != RunState.pending && state != RunState.running;
 
   /// What the model reads as this call's result.
-  String get modelResult => state == RunState.done && risk != ToolRisk.readOnly
-      ? '$told\nThe user sees this on a card, so do not repeat it. Go on '
-            'with what else they asked for, or write nothing.'
-      : told;
+  String get modelResult => switch (state) {
+    RunState.done when risk != ToolRisk.readOnly =>
+      '$told\nThe user sees this on a card, so do not repeat it. Go on '
+          'with what else they asked for, or write nothing.',
+    // Asked for a chart, a model that looked up a sum first writes the sum
+    // up in words.
+    RunState.done =>
+      '$told\nNow give the user what they asked for. If that is a chart or '
+          'graph, draw it.',
+    _ => told,
+  };
 
   /// What came of this call, in words.
   String get told => switch (state) {
     // The user sees no more than that nothing was done, so the model tells
     // them why.
     RunState.rejected when failure == null =>
-      '$result Nothing was done. Tell the user, or ask them for what is '
-          'missing.',
+      '$result Nothing was done on the phone. If they asked for a chart, '
+          'graph or text, give it now. Otherwise tell them, or ask for what '
+          'is missing.',
     // Without this, a model asked to delete something takes having read it
     // for having deleted it.
     RunState.done when risk == ToolRisk.readOnly =>

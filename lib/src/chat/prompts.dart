@@ -63,8 +63,8 @@ const String drawingPrompt =
     '{"type":"bar","title":"Costs","labels":["A","B"],"series":[{"name":"May",'
     '"data":[3,5]}]}\n'
     '```\n'
-    'A chart "type" is bar, column (over time), line, pie or scatter. ```plot '
-    'holds {"fn":["sin(x)"],"x":[-6,6]}.';
+    'A chart "type" is bar, column (over time), line, pie or scatter. A formula '
+    'to draw goes in ```plot, not math: {"fn":["sin(x)"],"x":[-6,6]}.';
 
 /// The rule for what Aithra knows about the user, in every variant.
 const String useQuietly =

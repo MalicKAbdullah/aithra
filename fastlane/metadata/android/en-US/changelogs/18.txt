@@ -1,0 +1,7 @@
+Fixed: Aithra could say "this chart shows…" and give only numbers. Charts you ask for are now drawn far more often, also in your older chats. Formulas are drawn from the formula itself, so the curve is right.
+
+Fixed: with "Act on your phone" off, Aithra could say a reminder was set. Now it tells you that acting is off, with a button to turn it on.
+
+Fixed: "alarm volume all the way up" could change nothing.
+
+"Remind me to call Ana at 6" and "15 minutes later" get their time right more often.
