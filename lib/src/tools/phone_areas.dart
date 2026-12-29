@@ -114,7 +114,8 @@ class PhoneOffer {
       'you to do something on this phone now, or to look up something that is '
       'on it ("Am I free on Monday?"). Never say that you cannot, or have no '
       'access: the tool will tell you. Talk, advice, how-tos, trips and plans '
-      'to think up, texts they want written here and photos need no call. One '
+      'to think up, texts they want written here and photos need no call. A '
+      'chart or graph is never a call: draw it in the answer. One '
       'call for each thing asked. Say something was done only when the tool '
       'answered that it was.';
 

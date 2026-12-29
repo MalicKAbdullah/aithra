@@ -57,7 +57,15 @@ class ChartBlock extends StatelessWidget {
   Widget _undrawable() {
     if (language != 'chart') return const _Undrawable();
     final (title, held) = DataChart.numbersIn(source);
-    return held.isEmpty ? const _Undrawable() : ListedLines(held, title: title);
+    if (held.isEmpty) return const _Undrawable();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppSpacing.sm,
+      children: [
+        const _Undrawable(),
+        ListedLines(held, title: title),
+      ],
+    );
   }
 }
 

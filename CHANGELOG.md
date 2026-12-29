@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: Aithra could say "this chart shows…" and give only numbers. Charts and graphs you ask for are now drawn far more often, also the ones already in your chats.
+- When a chart really can't be drawn, Aithra says so above its numbers.
+
 ## 0.11.0
 
 - A faster model on phones whose GPU runs it exactly. New users get the right one for their phone. If you already use Aithra, it offers the switch in Models: it downloads the new file and then removes the old one.

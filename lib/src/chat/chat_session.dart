@@ -906,7 +906,10 @@ class ChatSession extends ChangeNotifier {
         said = streaming.full;
       }
       final (text: written, calls: rawCalls) = ChartRepair.fenced(said, called);
-      final shownText = await _drawable(written);
+      final shownText = await _drawable(
+        written,
+        question: history.lastWhere(_isUser).content,
+      );
       final toKeep = [
         if (opening.remembers)
           for (final c in rawCalls)
@@ -1711,14 +1714,14 @@ class ChatSession extends ChangeNotifier {
   /// told why, for as long as it gives an answer not refused before. Part of
   /// the reply: the user sees the chart being drawn, never a failed try. One
   /// it cannot fix stays as written, for the model to read in the next turn.
-  Future<String> _drawable(String reply) async {
+  Future<String> _drawable(String reply, {required String question}) async {
     var text = reply;
     for (final broken in ChartRepair.broken(reply).reversed) {
       final tried = {broken.source};
       BrokenChart? chart = broken;
       while (chart != null && !_stopRequested) {
         final fix = _generation = _assistant.engine.generate(
-          ChartRepair.prompt(chart),
+          ChartRepair.prompt(chart, question: question),
           temperature: 0,
         );
         final out = StringBuffer();

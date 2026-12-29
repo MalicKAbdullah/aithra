@@ -25,16 +25,19 @@ class BrokenChart {
 /// that meant it, and the result is accepted only if it then parses.
 abstract final class ChartRepair {
   /// The closed chart fences in [content] that fail to parse, in order. An
-  /// empty one is left out: there is nothing to repair it from, and a model
-  /// asked to would make its numbers up.
+  /// empty one, or data without a number, is left out: there is nothing to
+  /// repair it from, and a model asked to would make its numbers up.
   static List<BrokenChart> broken(String content) => [
     for (final b in parseMarkdown(content))
       if (b is MdCode &&
           b.closed &&
+          ChartSpec.languages.contains(b.language) &&
           b.code.trim().isNotEmpty &&
-          ChartSpec.languages.contains(b.language))
+          (b.language == 'plot' || b.code.contains(_digit)))
         ?check(b.language, b.code, line: b.line),
   ];
+
+  static final _digit = RegExp(r'\p{Nd}', unicode: true);
 
   /// [content] with the block [chart] holding [spec]. Blocks are replaced
   /// from the last to the first, so that the lines of the others stand.
@@ -44,7 +47,10 @@ abstract final class ChartRepair {
     final indent = lines[open].length - lines[open].trimLeft().length;
     final pad = ' ' * indent;
     final fence = RegExp('`{3,}|~{3,}').firstMatch(lines[open])![0]!;
-    lines.replaceRange(open + 1, open + 1 + chart.source.split('\n').length, [
+    // A spec that begins on the opening line has one line fewer below it.
+    final below =
+        chart.source.split('\n').length - (lines[open].contains('{') ? 1 : 0);
+    lines.replaceRange(open + 1, open + 1 + below, [
       for (final l in spec.split('\n')) '$pad$l',
     ]);
     lines[open] = '$pad$fence${chart.language}';
@@ -84,10 +90,16 @@ abstract final class ChartRepair {
     );
   }
 
-  static List<EngineTurn> prompt(BrokenChart chart) => [
+  /// The request to correct [chart], drawn for [question]: what the block
+  /// left out is often there.
+  static List<EngineTurn> prompt(
+    BrokenChart chart, {
+    required String question,
+  }) => [
     EngineTurn(
       'user',
-      'This ```${chart.language} block could not be drawn.\n\n'
+      'The user asked: $question\n\n'
+          'This ```${chart.language} block in the answer could not be drawn.\n\n'
           'Problem: ${chart.reason}\n\n'
           'Block:\n${chart.source}\n\n'
           '$chartFormat\n\n'

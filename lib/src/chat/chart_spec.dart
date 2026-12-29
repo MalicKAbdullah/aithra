@@ -12,6 +12,34 @@ sealed class ChartSpec {
   /// Fence languages that hold a spec.
   static const languages = {'plot', 'chart'};
 
+  /// The fence language of the spec that [source] holds, or null when it is
+  /// other code. Until it is [closed], only its first key tells.
+  static String? languageOf(String source, {required bool closed}) {
+    if (_opensChart.hasMatch(source)) return 'chart';
+    if (_opensPlot.hasMatch(source)) return 'plot';
+    if (!closed || !source.trimLeft().startsWith('{')) return null;
+    final Object? json;
+    try {
+      json = parseJson5(source);
+    } on FormatException {
+      return null;
+    }
+    return switch (json) {
+      {'type': final String type}
+          when ChartType.values.any((t) => t.name == type) &&
+              const ['series', 'data', 'y'].any(json.containsKey) =>
+        'chart',
+      {'fn': String() || List<Object?>()} => 'plot',
+      _ => null,
+    };
+  }
+
+  static final _opensChart = RegExp(
+    '^\\s*\\{\\s*["\']?type["\']?\\s*:\\s*'
+    '["\'](?:${ChartType.values.map((t) => t.name).join('|')})["\']',
+  );
+  static final _opensPlot = RegExp('^\\s*\\{\\s*["\']?fn["\']?\\s*:');
+
   /// Reads the JSON in a [language] fence. Throws a [FormatException] that
   /// says what is wrong when the spec cannot be drawn.
   static ChartSpec parse(String language, String source) {
@@ -177,31 +205,107 @@ class DataChart extends ChartSpec {
     );
   }
 
-  /// A chart written as `"data": [{"label": …, "value": …}]`, in the form
-  /// with labels and series.
+  /// [json] in the form with labels and series, when it says the same in one
+  /// of the other layouts charts are written in:
+  /// - `"series": [{"name": "Rent", "data": 900}, …]`, one value each, also
+  ///   as `[900]`
+  /// - `"data": [{"label": "Rent", "value": 900}, …]`, or with `x` and `y`
+  /// - `"data": [{"x": ["Mon", …], "y": [71, …]}]`, a list on each axis, also
+  ///   without `data`
+  /// - `"data": {"labels": […], "datasets": [{"label": …, "data": […]}]}`
   static Map<String, Object?> _paired(Map<String, Object?> json) {
-    final data = json['data'];
-    if (json['series'] != null ||
-        data is! List<Object?> ||
-        !data.every(
-          (d) =>
-              d is Map<String, Object?> &&
-              d.containsKey('label') &&
-              d.containsKey('value'),
+    Map<String, Object?> single(List<Object?> labels, List<Object?> values) => {
+      ...json,
+      'labels': labels,
+      'series': [
+        {'data': values},
+      ],
+    };
+    final scatter = json['type'] == ChartType.scatter.name;
+    if (json['series'] case final List<Object?> series) {
+      final values = _all(series, const ['name', 'data']);
+      return values != null &&
+              json['labels'] == null &&
+              !scatter &&
+              values.every(
+                (v) => switch (v['data']) {
+                  num() || [num()] => true,
+                  _ => false,
+                },
+              )
+          ? single(
+              [for (final v in values) v['name']],
+              [
+                for (final v in values)
+                  switch (v['data']) {
+                    [final value] => value,
+                    final value => value,
+                  },
+              ],
+            )
+          : json;
+    }
+    final data = json['data'] ?? (json['y'] == null ? null : [json]);
+    if (data case {
+      'labels': final List<Object?> labels,
+      'datasets': final List<Object?> sets,
+    }) {
+      final series = _all(sets, const ['data']);
+      if (series == null) return json;
+      return {
+        ...json,
+        'labels': labels,
+        'series': [
+          for (final s in series) {'name': s['label'], 'data': s['data']},
+        ],
+      };
+    }
+    if (data is! List<Object?> || scatter) return json;
+    if (_all(data, const ['label', 'value']) case final points?) {
+      return single(
+        [for (final p in points) p['label']],
+        [for (final p in points) p['value']],
+      );
+    }
+    final points = _all(data, const ['x', 'y']);
+    if (points == null) return json;
+    if (points.every((p) => p['y'] is num)) {
+      return single(
+        [for (final p in points) p['x']],
+        [for (final p in points) p['y']],
+      );
+    }
+    final labels = points.first['x'];
+    if (labels is! List<Object?> ||
+        !points.every(
+          (p) => p['x'] is List<Object?> && _same(p['x']! as List, labels),
         )) {
       return json;
     }
-    final points = data.cast<Map<String, Object?>>();
     return {
       ...json,
-      'labels': [for (final p in points) p['label']],
+      'labels': labels,
       'series': [
-        {
-          'data': [for (final p in points) p['value']],
-        },
+        for (final p in points) {'name': p['name'], 'data': p['y']},
       ],
     };
   }
+
+  /// [list] as the objects it holds, when each has all of [keys].
+  static List<Map<String, Object?>>? _all(
+    List<Object?> list,
+    List<String> keys,
+  ) {
+    final objects = list.whereType<Map<String, Object?>>().toList();
+    return list.isNotEmpty &&
+            objects.length == list.length &&
+            objects.every((o) => keys.every(o.containsKey))
+        ? objects
+        : null;
+  }
+
+  static bool _same(List<Object?> a, List<Object?> b) =>
+      a.length == b.length && a.indexed.every((e) => e.$2 == b[e.$1]);
 
   /// The title and the numbers, a line each, of a chart that cannot be drawn;
   /// no lines when it holds none or is not JSON.

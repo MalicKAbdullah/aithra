@@ -806,4 +806,64 @@ final chatCases = <ChatCase>[
       ChatCase('g${i + 1}${acting ? 'on' : 'off'}', 'charts', [
         q(ask, draws(values)),
       ], acting: acting),
+  ChatCase('g7', 'charts', [
+    q('Draw the graph of y = 2x + 1', draws(['x', '1'])),
+  ]),
+  ChatCase('g8', 'charts', [
+    q('Can you show me what a sine wave looks like?', draws(['sin'])),
+  ]),
+  ChatCase('g9', 'charts', [
+    q(
+      'I walked 4000 steps on Monday, 6500 on Tuesday and 5200 on Wednesday.',
+      not(says(['cannot'])),
+    ),
+    q('Show that as a graph', draws(['4000', '6500', '5200'])),
+  ]),
+  ChatCase('g10', 'charts', [
+    q(
+      'Make a graph of my electricity bills: Sep 45, Oct 52, Nov 70, Dec 88',
+      draws(['45', '52', '70', '88']),
+    ),
+  ]),
+  ChatCase('g11', 'charts', [
+    q(
+      'My day is 8 hours sleep, 9 hours work, 2 hours travel and 5 hours free. '
+      'Draw it',
+      draws(['8', '9', '2', '5']),
+    ),
+  ]),
+  ChatCase('g12', 'charts', [
+    q('Plot x squared and x cubed together', draws(['x', '2', '3'])),
+  ]),
+  // One question each, worded as people do.
+  for (final (i, (ask, values)) in const [
+    ('Bar graph please: Ali 12, Sara 18, Omar 9', ['12', '18', '9']),
+    ('Graph y = sin(x) + cos(x)', ['sin', 'cos']),
+    (
+      'My savings were 100 in May, 250 in June, 400 in July and 380 in August. '
+          'Can I see that as a chart?',
+      ['100', '250', '400', '380'],
+    ),
+    (
+      'Show me the split of my budget: 50% needs, 30% wants, 20% savings',
+      ['50', '30', '20'],
+    ),
+    ('draw parabola', ['x']),
+    ('Plot these points: (1,2), (2,4), (3,5), (4,8)', ['2', '4', '5', '8']),
+    (
+      'Temperature this week as a line: 18, 21, 19, 23, 25, 24, 20 from Monday',
+      ['18', '21', '23', '25'],
+    ),
+    ('Graph of 1/x from 0.1 to 5', ['x', '5']),
+    (
+      'I scored 65 in maths, 80 in physics and 72 in chemistry. Make a graph.',
+      ['65', '80', '72'],
+    ),
+    (
+      'Compare battery life in a chart: Pixel 24 hours, iPhone 22 hours, '
+          'Galaxy 26 hours',
+      ['24', '22', '26'],
+    ),
+  ].indexed)
+    ChatCase('gn${i + 1}', 'charts new', [q(ask, draws(values))]),
 ];

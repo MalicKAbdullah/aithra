@@ -155,7 +155,8 @@ void main() {
     );
   });
 
-  test('an empty block is not sent for repair', () {
+  test('a block without numbers is not sent for repair', () {
+    expect(ChartRepair.broken('```chart\n```'), isEmpty);
     expect(ChartRepair.broken('```chart {"type":"bar"}\n```'), isEmpty);
   });
 

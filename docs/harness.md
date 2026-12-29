@@ -137,11 +137,20 @@ not ask for them.
 The line formats (`lib/src/chat/visual_spec.dart`) are drawn line by line
 while they are written. A block that cannot be drawn is shown as a list of what
 it says. A Markdown table inside a block gives its rows as entries, and
-`decision` is read as `decide`. A `chart` or `plot` spec that cannot be drawn goes back to the model
-with the reason before the reply is stored (a chart that stays broken
-lists its numbers), and the screen says that a chart is
-being drawn until then; the spec itself is never shown. A model that has tools
-may write a chart as a call named after the fence; both are the same spec.
+`decision` is read as `decide`.
+
+The model writes one chart in many ways, and each that says the same is drawn:
+in a `json` fence, begun on the fence line, under `plot` instead of `chart`,
+or in another layout (`DataChart._paired` lists them). This is decided from the
+spec alone, so old chats draw too. A spec that cannot be drawn goes back to the
+model with the reason and the user's question before the reply is stored, and
+the screen says that a chart is being drawn until then; the spec itself is
+never shown. A chart that stays broken says so and lists its numbers. One that
+holds no numbers is not sent back, because the model would make them up. A
+model that has tools may write a chart as a call named after the fence; both
+are the same spec. The note on the phone says that a chart is never a call:
+without it, a request for a pie chart went to the calculator and the reply
+described a chart that was not there.
 
 ## Long chats
 
