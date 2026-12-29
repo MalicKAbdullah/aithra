@@ -643,7 +643,7 @@ class ChatSession extends ChangeNotifier {
       final known = [
         ...tierPrompts(draft),
         ...turnContextCandidates(related: profile.related, recalled: recalled),
-        if (_remembering) jsonEncode([Remember.declaration]),
+        ?_declarations(null),
         for (final mayHoldClaim in [false, true])
           PhoneOffer.beside(
             draft.now,
@@ -1287,6 +1287,20 @@ class ChatSession extends ChangeNotifier {
         phone: toolsPrompt(null, ToolMode.native, remember: _remembering),
       );
 
+  /// The tools a runtime with native tool calling is given, or null for none.
+  /// While acting is off the phone is declared as switched off; in a context
+  /// too small for the tools it is not declared at all.
+  String? _declarations(PhoneOffer? phone) {
+    final offered = [
+      if (_remembering) Remember.declaration,
+      if (phone != null)
+        phone.declaration
+      else if (!_assistant.settings.actionsEnabled)
+        PhoneOffer.offDeclaration,
+    ];
+    return offered.isEmpty ? null : jsonEncode(offered);
+  }
+
   /// The system message and declared tool a prompt opens with, fitted to
   /// the loaded model's context.
   Future<_Opening> _openingFor(
@@ -1335,13 +1349,7 @@ class ChatSession extends ChangeNotifier {
         firstCost: fullTokens,
         cost: counted.cost,
       );
-      final offered = [
-        if (_remembering) Remember.declaration,
-        ?phone?.declaration,
-      ];
-      final declarations = native && offered.isNotEmpty
-          ? jsonEncode(offered)
-          : null;
+      final declarations = native ? _declarations(phone) : null;
       return _Opening(
         system: system,
         tier: tier,

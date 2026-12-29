@@ -2,6 +2,7 @@ import '../engine/engine_service.dart';
 import '../model_output.dart';
 import '../platform/native.dart';
 import 'action_writer.dart';
+import 'schema.dart';
 import 'tool.dart';
 import 'tool_protocol.dart';
 
@@ -26,7 +27,7 @@ WriteCalls engineCalls(
             : '${prompt.system}\n${toolInstructions(declarations)}',
       ),
       for (final t in prompt.turns) ..._turns(t, native: native),
-      if (inFull != null) const EngineTurn('user', _inFull),
+      if (inFull != null) EngineTurn('user', askInFull(inFull)),
     ],
     temperature: 0,
     maxTokens: prompt.room,
@@ -62,9 +63,24 @@ Map<String, Object?>? argumentsIn(String raw) => switch (jsonObjectIn(raw)) {
   final written => written,
 };
 
-const String _inFull =
-    'Write the arguments of that call as JSON, every one of them. Take each '
-    'from what the user said, and write null for what they did not say.';
+/// Asks for every argument of [tool] by name, with the form of those that
+/// have one. A model left to choose the keys leaves out the one it was told
+/// is missing, and a schema that would hold it to them is not applied on every
+/// GPU.
+String askInFull(Tool tool) =>
+    'Write the arguments of that call as one JSON object with all of these '
+    'keys, in this order: '
+    '${[for (final MapEntry(:key, :value) in askedProperties(tool.inputSchema).entries) '"$key"${_form(value)}'].join(', ')}. '
+    'Take each from what the user said, and write null for what they did not '
+    'say.';
+
+String _form(Object? property) => switch (property) {
+  {'format': 'local-time'} => ' (24-hour HH:MM)',
+  {'format': 'duration'} => ' (like PT10M or PT1H30M)',
+  {'format': 'date'} => ' (MM-DD or YYYY-MM-DD)',
+  {'format': 'day'} => ' (today, tomorrow or a weekday)',
+  _ => '',
+};
 
 List<EngineTurn> _turns(CallTurn turn, {required bool native}) =>
     switch (turn) {

@@ -127,6 +127,19 @@ class PhoneOffer {
       'say that you cannot, because acting on the phone is turned off in '
       'Settings. Never write as if it was done.';
 
+  /// What is declared while Aithra may not act. The app answers this call
+  /// itself, with the switch that turns acting on. Without it a request for a
+  /// reminder became a call to remember, the only one there was, and the
+  /// reply said that the reminder was set.
+  static const Map<String, Object?> offDeclaration = {
+    'name': phoneToolName,
+    'description':
+        'For a request to do something on the phone: a reminder, alarm, '
+        'timer, event, call, message, app or setting. It is turned off, and '
+        'the app tells the user. Not for questions, advice, texts or charts.',
+    'parameters': {'type': 'object', 'properties': <String, Object?>{}},
+  };
+
   /// Goes with a message in a chat that may hold a false claim: a reply that
   /// says something was set when nothing was, which the model repeats over
   /// what the opening says. What was really [done] is named, or the model

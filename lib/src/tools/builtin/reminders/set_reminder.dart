@@ -22,7 +22,10 @@ class SetReminder extends Tool {
   Map<String, Object?> get inputSchema => objectSchema(
     {
       ...reminderTimeProps,
-      'text': stringProp('What to remind of, such as "water the plants".'),
+      'text': stringProp(
+        'What to remind of, such as "water the plants", without the time, '
+        'which goes in "time".',
+      ),
     },
     required: ['text'],
   );
