@@ -1738,7 +1738,7 @@ class ChatSession extends ChangeNotifier {
         await sub.cancel();
         if (fix.cancelled) return text;
         final spec = ChartRepair.specIn('$out');
-        chart = ChartRepair.check(broken.language, spec);
+        chart = ChartRepair.check(ChartRepair.languageFor(spec, broken), spec);
         if (chart == null) {
           text = ChartRepair.replaced(text, broken, spec);
         } else if (!tried.add(spec)) {

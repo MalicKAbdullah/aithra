@@ -27,7 +27,7 @@ sealed class ChartSpec {
     return switch (json) {
       {'type': final String type}
           when ChartType.values.any((t) => t.name == type) &&
-              const ['series', 'data', 'y'].any(json.containsKey) =>
+              const ['series', 'data', 'datasets', 'y'].any(json.containsKey) =>
         'chart',
       {'fn': String() || List<Object?>()} => 'plot',
       _ => null,
@@ -212,7 +212,8 @@ class DataChart extends ChartSpec {
   /// - `"data": [{"label": "Rent", "value": 900}, …]`, or with `x` and `y`
   /// - `"data": [{"x": ["Mon", …], "y": [71, …]}]`, a list on each axis, also
   ///   without `data`
-  /// - `"data": {"labels": […], "datasets": [{"label": …, "data": […]}]}`
+  /// - `"data": {"labels": […], "datasets": [{"label": …, "data": […]}]}`,
+  ///   also without `data`
   static Map<String, Object?> _paired(Map<String, Object?> json) {
     Map<String, Object?> single(List<Object?> labels, List<Object?> values) => {
       ...json,
@@ -245,7 +246,12 @@ class DataChart extends ChartSpec {
             )
           : json;
     }
-    final data = json['data'] ?? (json['y'] == null ? null : [json]);
+    final data = switch (json) {
+      {'data': final Object data} => data,
+      {'datasets': _} => json,
+      {'y': _} => [json],
+      _ => null,
+    };
     if (data case {
       'labels': final List<Object?> labels,
       'datasets': final List<Object?> sets,

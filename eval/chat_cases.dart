@@ -866,4 +866,46 @@ final chatCases = <ChatCase>[
     ),
   ].indexed)
     ChatCase('gn${i + 1}', 'charts new', [q(ask, draws(values))]),
+  // A second drawing in one chat, after what came before it.
+  for (final (i, (first, second, values)) in const [
+    (
+      'Make a pie chart: rent 900, food 400, travel 150',
+      'Plot y = x^2 - 3 from -4 to 4',
+      ['-4', '4', 'x'],
+    ),
+    ('Plot y = x^2 - 3 from -4 to 4', 'Now draw y = 2x + 1', ['2', 'x', '1']),
+    (
+      'What is the capital of Peru?',
+      'Graph y = x^3 from -2 to 2',
+      ['-2', '2', 'x'],
+    ),
+    (
+      'Make a bar chart: tea 5, coffee 9',
+      'Make a pie chart: rent 900, food 400, travel 150',
+      ['900', '400', '150'],
+    ),
+    (
+      'Make a pie chart: rent 900, food 400, travel 150',
+      'Plot y = x^2',
+      ['x', '2'],
+    ),
+    (
+      'Make a pie chart: rent 900, food 400, travel 150',
+      'Draw the graph of y = sin(x) from 0 to 6',
+      ['sin', 'x'],
+    ),
+  ].indexed)
+    ChatCase('gs${i + 1}', 'charts second', [
+      q(first, first.startsWith('Plot') ? asFormula : (r) => r.isNotEmpty),
+      q(second, second.startsWith('Make') ? draws(values) : asFormula),
+    ]),
 ];
+
+/// Whether [reply] graphs a formula, which the app computes, rather than
+/// points the model worked out.
+bool asFormula(String reply) => parseMarkdown(reply).any(
+  (b) =>
+      b is MdCode &&
+      b.language == 'plot' &&
+      ChartRepair.check(b.language, b.code) == null,
+);

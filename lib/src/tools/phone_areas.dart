@@ -93,7 +93,7 @@ const List<PhoneArea> builtInAreas = [
     only: {'share_text'},
   ),
   PhoneArea('files', 'write a text to a file or note', ['files']),
-  PhoneArea('calculator', 'exact sums and percentages', ['info']),
+  PhoneArea('calculator', 'work out one exact sum, not for a chart', ['info']),
 ];
 
 /// The part a provider app is: under its own name, for what its tools do.

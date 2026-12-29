@@ -53,7 +53,7 @@ abstract final class ChartRepair {
     lines.replaceRange(open + 1, open + 1 + below, [
       for (final l in spec.split('\n')) '$pad$l',
     ]);
-    lines[open] = '$pad$fence${chart.language}';
+    lines[open] = '$pad$fence${languageFor(spec, chart)}';
     return lines.join('\n');
   }
 
@@ -103,10 +103,17 @@ abstract final class ChartRepair {
           'Problem: ${chart.reason}\n\n'
           'Block:\n${chart.source}\n\n'
           '$chartFormat\n\n'
+          'If the user asked for a formula, use "fn" with that formula, not '
+          'points. '
           'Reply with the corrected spec only: one JSON object, no fence '
           'and no other text.',
     ),
   ];
+
+  /// The fence language for the corrected [spec] of [chart]: a formula first
+  /// written as points comes back as a formula.
+  static String languageFor(String spec, BrokenChart chart) =>
+      ChartSpec.languageOf(spec, closed: true) ?? chart.language;
 
   /// The spec in a model [reply], without the fence it may have put around
   /// it anyway.

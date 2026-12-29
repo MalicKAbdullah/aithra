@@ -83,7 +83,24 @@ void main() {
         '\n```',
       );
       expect(sets.series.map((s) => s.name), ['2024', '2025']);
+      final bare = chart(
+        '```chart\n{"type":"pie","labels":["Rent","Food"],'
+        '"datasets":[{"data":[900,400]}]}\n```',
+      );
+      expect(bare.labels, ['Rent', 'Food']);
     });
+  });
+
+  test('points that cannot be drawn may come back as the formula', () {
+    const reply = '```chart\n{"type":"line","data":[{"x":[-2,2],}\n```\nDone.';
+    final broken = ChartRepair.broken(reply).single;
+    const formula = '{"fn":["x^3"],"x":[-2,2]}';
+    final language = ChartRepair.languageFor(formula, broken);
+    expect(ChartRepair.check(language, formula), isNull);
+    expect(
+      ChartRepair.replaced(reply, broken, formula),
+      '```plot\n$formula\n```\nDone.',
+    );
   });
 
   test('other JSON stays code, and lists of unlike lengths go to repair', () {
