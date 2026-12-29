@@ -46,6 +46,8 @@ them. The request may write no more than its calls can take
 
 A call that does not fit its tool goes back with the error and is written
 again once, as JSON with every field in it, null where the user said nothing.
+The question names each field and its form (`askInFull`): left to choose, the
+model skips the missing one or writes "6" for a time.
 What was right in the first call is kept under the second, because the model
 tends to give the missing field and drop the other. The engine is not asked to
 hold the reply to a schema: on the GPU, LiteRT-LM 0.21.0 ignores one.
@@ -68,11 +70,13 @@ and nothing of the separate request is shown or read aloud.
 ## Acting off
 
 Acting is off until the user turns on **Act on your phone** (Settings, and the
-chat's menu). While it is off, `use_phone` is not declared, no second request is
-ever made, and the opening says that Aithra cannot act on the phone: without
-it the model claims to have set the alarm it was asked for. The prompt equals
-byte for byte that of an Aithra with no tools; the "acting off" tests in
-`test/chat_sessions_test.dart` hold it to that.
+chat's menu). While it is off, no second request is ever made, and the opening
+says that Aithra cannot act on the phone. `use_phone` is declared as switched
+off, with no arguments (`PhoneOffer.offDeclaration`). When the model calls it,
+the app itself says that acting is turned off and offers the switch, and the
+model adds no words. Without that declaration, `remember` is the only tool there
+is: a request for a reminder is kept as a fact, and the reply says that the
+reminder was set.
 
 Past actions are told by what the app stored, never as words inside the
 model's own replies: words there are what the model writes at the next
