@@ -15,22 +15,31 @@ sealed class ChartSpec {
   /// The fence language of the spec that [source] holds, or null when it is
   /// other code. Until it is [closed], only its first key tells.
   static String? languageOf(String source, {required bool closed}) {
-    if (_opensChart.hasMatch(source)) return 'chart';
-    if (_opensPlot.hasMatch(source)) return 'plot';
-    if (!closed || !source.trimLeft().startsWith('{')) return null;
+    final opening = _opensChart.hasMatch(source)
+        ? 'chart'
+        : _opensPlot.hasMatch(source)
+        ? 'plot'
+        : null;
+    if (!closed || !source.trimLeft().startsWith('{')) return opening;
     final Object? json;
     try {
       json = parseJson5(source);
     } on FormatException {
-      return null;
+      return opening;
     }
     return switch (json) {
+      {'fn': String() || List<Object?>()} => 'plot',
       {'type': final String type}
           when ChartType.values.any((t) => t.name == type) &&
-              const ['series', 'data', 'datasets', 'y'].any(json.containsKey) =>
+              const [
+                'series',
+                'data',
+                'slices',
+                'datasets',
+                'y',
+              ].any(json.containsKey) =>
         'chart',
-      {'fn': String() || List<Object?>()} => 'plot',
-      _ => null,
+      _ => opening,
     };
   }
 
@@ -207,47 +216,19 @@ class DataChart extends ChartSpec {
 
   /// [json] in the form with labels and series, when it says the same in one
   /// of the other layouts charts are written in:
-  /// - `"series": [{"name": "Rent", "data": 900}, …]`, one value each, also
-  ///   as `[900]`
-  /// - `"data": [{"label": "Rent", "value": 900}, …]`, or with `x` and `y`
+  /// - `"data": [{"label": "Rent", "value": 900}, …]`, a name and a number
+  ///   each ([_point]), also under `series` or `slices`
   /// - `"data": [{"x": ["Mon", …], "y": [71, …]}]`, a list on each axis, also
-  ///   without `data`
+  ///   without `data` or with an object for each axis
   /// - `"data": {"labels": […], "datasets": [{"label": …, "data": […]}]}`,
   ///   also without `data`
+  /// - `"series": [{"name": …, "data": [{"x": "Mon", "y": 71}, …]}]`
   static Map<String, Object?> _paired(Map<String, Object?> json) {
-    Map<String, Object?> single(List<Object?> labels, List<Object?> values) => {
-      ...json,
-      'labels': labels,
-      'series': [
-        {'data': values},
-      ],
-    };
-    final scatter = json['type'] == ChartType.scatter.name;
-    if (json['series'] case final List<Object?> series) {
-      final values = _all(series, const ['name', 'data']);
-      return values != null &&
-              json['labels'] == null &&
-              !scatter &&
-              values.every(
-                (v) => switch (v['data']) {
-                  num() || [num()] => true,
-                  _ => false,
-                },
-              )
-          ? single(
-              [for (final v in values) v['name']],
-              [
-                for (final v in values)
-                  switch (v['data']) {
-                    [final value] => value,
-                    final value => value,
-                  },
-              ],
-            )
-          : json;
-    }
+    if (json['type'] == ChartType.scatter.name) return json;
     final data = switch (json) {
+      {'series': final Object series} => series,
       {'data': final Object data} => data,
+      {'slices': final Object slices} => slices,
       {'datasets': _} => json,
       {'y': _} => [json],
       _ => null,
@@ -266,24 +247,26 @@ class DataChart extends ChartSpec {
         ],
       };
     }
-    if (data is! List<Object?> || scatter) return json;
-    if (_all(data, const ['label', 'value']) case final points?) {
-      return single(
-        [for (final p in points) p['label']],
-        [for (final p in points) p['value']],
-      );
+    if (data is! List<Object?>) return json;
+    if (json['labels'] == null) {
+      if (_points(data) case final points?) {
+        return {
+          ...json,
+          'labels': [for (final (name, _) in points) name],
+          'series': [
+            {
+              'data': [for (final (_, value) in points) value],
+            },
+          ],
+        };
+      }
     }
-    final points = _all(data, const ['x', 'y']);
-    if (points == null) return json;
-    if (points.every((p) => p['y'] is num)) {
-      return single(
-        [for (final p in points) p['x']],
-        [for (final p in points) p['y']],
-      );
-    }
-    final labels = points.first['x'];
-    if (labels is! List<Object?> ||
-        !points.every(
+    if (json['series'] != null) return _named(json, data);
+    final axes = _all(data, const ['x', 'y']) ?? _axes(data);
+    final labels = axes?.first['x'];
+    if (axes == null ||
+        labels is! List<Object?> ||
+        !axes.every(
           (p) => p['x'] is List<Object?> && _same(p['x']! as List, labels),
         )) {
       return json;
@@ -292,9 +275,71 @@ class DataChart extends ChartSpec {
       ...json,
       'labels': labels,
       'series': [
-        for (final p in points) {'name': p['name'], 'data': p['y']},
+        for (final p in axes) {'name': p['name'], 'data': p['y']},
       ],
     };
+  }
+
+  /// [json] whose [series] hold points with a name each, the same names in
+  /// every series, with those names as its labels.
+  static Map<String, Object?> _named(
+    Map<String, Object?> json,
+    List<Object?> series,
+  ) {
+    final sets = _all(series, const ['data']);
+    final points = [
+      for (final s in sets ?? const <Map<String, Object?>>[])
+        if (s['data'] case final List<Object?> data) ?_points(data),
+    ];
+    if (sets == null || points.length != sets.length) return json;
+    final labels = [for (final (name, _) in points.first) name];
+    if (!points.every((p) => _same([for (final (n, _) in p) n], labels))) {
+      return json;
+    }
+    return {
+      ...json,
+      'labels': labels,
+      'series': [
+        for (final (i, s) in sets.indexed)
+          {
+            'name': s['name'],
+            'data': [for (final (_, value) in points[i]) value],
+          },
+      ],
+    };
+  }
+
+  /// [list] as points, when each of it is one.
+  static List<(Object, num)>? _points(List<Object?> list) {
+    final points = [for (final o in list) ?_point(o)];
+    return points.isNotEmpty && points.length == list.length ? points : null;
+  }
+
+  /// The name and the number in [o]: `{"label": "Rent", "value": 900}`, by
+  /// any of the keys the two are written under, the number also as `[900]`.
+  static (Object, num)? _point(Object? o) {
+    if (o is! Map<String, Object?>) return null;
+    final name = o['label'] ?? o['name'] ?? o['x'];
+    final value = o['value'] ?? o['data'] ?? o['y'];
+    return switch ((name, value)) {
+      (final String n, final num v) => (n, v),
+      (final num n, final num v) => (n, v),
+      (final String n, [final num v]) => (n, v),
+      _ => null,
+    };
+  }
+
+  /// The one object that the parts in [list] make up, when no key is in two
+  /// of them and there is an `x` and a `y`.
+  static List<Map<String, Object?>>? _axes(List<Object?> list) {
+    final whole = <String, Object?>{};
+    for (final part in list) {
+      if (part is! Map<String, Object?> || part.keys.any(whole.containsKey)) {
+        return null;
+      }
+      whole.addAll(part);
+    }
+    return _all([whole], const ['x', 'y']);
   }
 
   /// [list] as the objects it holds, when each has all of [keys].

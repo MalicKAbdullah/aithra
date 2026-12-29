@@ -27,6 +27,7 @@ import '../tools/tool_protocol.dart';
 import '../tools/tool.dart';
 import '../tools/tool_run.dart';
 import 'chart_repair.dart';
+import 'chart_spec.dart';
 import 'chat_actions.dart';
 import 'chat_export.dart';
 import 'chat_folder.dart';
@@ -1728,16 +1729,8 @@ class ChatSession extends ChangeNotifier {
       final tried = {broken.source};
       BrokenChart? chart = broken;
       while (chart != null && !_stopRequested) {
-        final fix = _generation = _assistant.engine.generate(
-          ChartRepair.prompt(chart, question: question),
-          temperature: 0,
-        );
-        final out = StringBuffer();
-        final sub = fix.text.listen(out.write);
-        await fix.done;
-        await sub.cancel();
-        if (fix.cancelled) return text;
-        final spec = ChartRepair.specIn('$out');
+        final spec = await _corrected(chart, question);
+        if (spec == null) return text;
         chart = ChartRepair.check(ChartRepair.languageFor(spec, broken), spec);
         if (chart == null) {
           text = ChartRepair.replaced(text, broken, spec);
@@ -1746,7 +1739,30 @@ class ChatSession extends ChangeNotifier {
         }
       }
     }
+    for (final chart in ChartRepair.points(text).reversed) {
+      if (_stopRequested) return text;
+      final spec = await _corrected(chart, question);
+      if (spec == null) return text;
+      // Anything but a formula leaves the points as they were written.
+      if (ChartSpec.languageOf(spec, closed: true) == 'plot' &&
+          ChartRepair.check('plot', spec) == null) {
+        text = ChartRepair.replaced(text, chart, spec);
+      }
+    }
     return text;
+  }
+
+  /// What the model makes of [chart], or null when it was stopped.
+  Future<String?> _corrected(BrokenChart chart, String question) async {
+    final fix = _generation = _assistant.engine.generate(
+      ChartRepair.prompt(chart, question: question),
+      temperature: 0,
+    );
+    final out = StringBuffer();
+    final sub = fix.text.listen(out.write);
+    await fix.done;
+    await sub.cancel();
+    return fix.cancelled ? null : ChartRepair.specIn('$out');
   }
 
   /// The chat's documents, with any scanned pages read first by the vision

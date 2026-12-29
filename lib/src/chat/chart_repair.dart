@@ -6,15 +6,26 @@ import 'chart_spec.dart';
 import 'markdown.dart';
 import 'prompts.dart';
 
-/// A closed ```plot or ```chart fence in a reply that cannot be drawn.
+/// A closed ```plot or ```chart fence in a reply that cannot be drawn, or
+/// that may be drawn wrong ([points]).
 class BrokenChart {
-  const BrokenChart(this.language, this.source, this.reason, {this.line});
+  const BrokenChart(
+    this.language,
+    this.source,
+    this.reason, {
+    this.line,
+    this.points = false,
+  });
 
   final String language;
   final String source;
 
   /// The parser's message saying why the spec cannot be drawn.
   final String reason;
+
+  /// Whether it can be drawn, as a line through points at numbers. For a
+  /// formula the model works such points out itself, and gets them wrong.
+  final bool points;
 
   /// The line of the reply its fence opens on.
   final int? line;
@@ -55,6 +66,33 @@ abstract final class ChartRepair {
     ]);
     lines[open] = '$pad$fence${languageFor(spec, chart)}';
     return lines.join('\n');
+  }
+
+  /// The charts in [content] that are a line through points at numbers.
+  static List<BrokenChart> points(String content) => [
+    for (final b in parseMarkdown(content))
+      if (b is MdCode &&
+          b.closed &&
+          b.language == 'chart' &&
+          _throughNumbers(b.code))
+        BrokenChart(
+          b.language,
+          b.code,
+          'A formula must be given as "fn", not as points',
+          line: b.line,
+          points: true,
+        ),
+  ];
+
+  static bool _throughNumbers(String source) {
+    try {
+      final chart = ChartSpec.parse('chart', source);
+      return chart is DataChart &&
+          chart.type == ChartType.line &&
+          chart.labels.every((l) => num.tryParse(l) != null);
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Why [source] cannot be drawn, or null when it can.
@@ -99,12 +137,13 @@ abstract final class ChartRepair {
     EngineTurn(
       'user',
       'The user asked: $question\n\n'
-          'This ```${chart.language} block in the answer could not be drawn.\n\n'
+          'This ```${chart.language} block in the answer '
+          '${chart.points ? 'may be wrong' : 'could not be drawn'}.\n\n'
           'Problem: ${chart.reason}\n\n'
           'Block:\n${chart.source}\n\n'
           '$chartFormat\n\n'
           'If the user asked for a formula, use "fn" with that formula, not '
-          'points. '
+          'points. If they gave the numbers, keep them. '
           'Reply with the corrected spec only: one JSON object, no fence '
           'and no other text.',
     ),

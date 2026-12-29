@@ -91,6 +91,52 @@ void main() {
     });
   });
 
+  group('says the same in other words', () {
+    void reads(String name, String json, {List<double>? values}) =>
+        test(name, () {
+          final c = ChartSpec.parse('chart', json) as DataChart;
+          expect(c.labels, ['Mon', 'Tue']);
+          expect(c.series.single.values.map((v) => v.$2), values ?? [3, 5]);
+        });
+    reads(
+      'slices',
+      '{"type":"pie","slices":[{"label":"Mon","value":3},'
+          '{"label":"Tue","value":5}]}',
+    );
+    reads(
+      'a label with data',
+      '{"type":"line","data":[{"label":"Mon","data":[3]},'
+          '{"label":"Tue","data":5}]}',
+    );
+    reads(
+      'an object for each axis',
+      '{"type":"line","data":[{"x":["Mon","Tue"]},{"y":[3,5]}]}',
+    );
+    reads(
+      'points in a series',
+      '{"type":"line","series":[{"name":"W","data":[{"x":"Mon","y":3},'
+          '{"x":"Tue","y":5}]}]}',
+    );
+    test('a formula with a chart type is a formula', () {
+      const source = '{"type":"line","title":"y","fn":["x^2"],"x":[-4,4]}';
+      expect(ChartSpec.languageOf(source, closed: true), 'plot');
+    });
+  });
+
+  test('only a line through points at numbers may be a formula', () {
+    String line(String x) =>
+        '```chart\n{"type":"line","data":[{"x":$x,"y":[13,-3,13]}]}\n```';
+    expect(ChartRepair.points(line('[-4,0,4]')).single.points, isTrue);
+    expect(ChartRepair.points(line('["Mon","Tue","Wed"]')), isEmpty);
+    expect(
+      ChartRepair.points(
+        '```chart\n{"type":"bar","labels":[2024,2025],'
+        '"series":[{"data":[3,5]}]}\n```',
+      ),
+      isEmpty,
+    );
+  });
+
   test('points that cannot be drawn may come back as the formula', () {
     const reply = '```chart\n{"type":"line","data":[{"x":[-2,2],}\n```\nDone.';
     final broken = ChartRepair.broken(reply).single;
